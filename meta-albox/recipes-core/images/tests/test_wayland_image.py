@@ -15,7 +15,7 @@ TARBALL = COMPOSITOR.parent / 'files/albox-compositor-0.1.0.tar.gz'
 LAUNCHER = ROOT / 'meta-albox/recipes-albox/albox-launcher/albox-launcher-wayland_0.1.0.bb'
 LAUNCHER_TARBALL = LAUNCHER.parent / 'files/albox-launcher-wayland-0.1.0.tar.gz'
 LAUNCHER_COMMIT = '4845cd0273143e0b1188d83c00b82a88f97d94e6'
-COMMIT = '334260d5c6ea4913d8b364b0ec14802b7aafe954'
+COMMIT = '96a9f650623a4fd7a512e75daaaf81a1abd5313d'
 
 
 def test_distro_enables_wayland_without_removing_it():
