@@ -1,0 +1,5 @@
+# Default albox-compositor app-start config. Entry 0 is the kiosk app.
+[[apps]]
+command = "/usr/bin/albox-launcher"
+args = []
+restart = "always"

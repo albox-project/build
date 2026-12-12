@@ -15,7 +15,7 @@ TARBALL = COMPOSITOR.parent / 'files/albox-compositor-0.1.0.tar.gz'
 LAUNCHER = ROOT / 'meta-albox/recipes-albox/albox-launcher/albox-launcher-wayland_0.1.0.bb'
 LAUNCHER_TARBALL = LAUNCHER.parent / 'files/albox-launcher-wayland-0.1.0.tar.gz'
 LAUNCHER_COMMIT = '2880dd79ff47b35ecb6d7552a727a7318d6d4db8'
-COMMIT = '96a9f650623a4fd7a512e75daaaf81a1abd5313d'
+COMMIT = 'a21f57087eb00e2eb2c5e76499b12624c967788a'
 
 
 def test_distro_enables_wayland_without_removing_it():
@@ -75,6 +75,17 @@ def test_compositor_build_and_crate_checksums():
     assert 'crate://crates.io/smithay/0.7.0' in crates
     assert 'SRC_URI[smithay-0.7.0.sha256sum]' in crates
     assert crates.count('crate://crates.io/') == crates.count('.sha256sum] =')
+
+
+def test_compositor_ships_roleless_default_config():
+    import tomllib
+    text = COMPOSITOR.read_text()
+    assert 'file://compositor.toml' in text
+    assert '${D}${sysconfdir}/albox/compositor.toml' in text
+    cfg = tomllib.loads((COMPOSITOR.parent / 'files/compositor.toml').read_text())
+    assert len(cfg['apps']) == 1
+    assert 'role' not in cfg['apps'][0]
+    assert cfg['apps'][0]['command'] == '/usr/bin/albox-launcher'
 
 
 def test_headless_does_not_autostart_compositor():
