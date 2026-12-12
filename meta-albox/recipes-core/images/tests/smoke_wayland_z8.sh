@@ -3,10 +3,14 @@
 # it is never installed into the root filesystem.
 set -u
 
+# Pinned albox-compositor build (meta-albox recipe ALBOX_GIT_HASH, T750).
+COMPOSITOR_PIN="b01d3666aa999d85e8fa3ba8a7ea0bc1984e83e4"
+SHUTDOWN_POLLS=100
+
 RUN_TAG="wayland-smoke-$$"
 RUN_DIR="/run/${RUN_TAG}"
-COMPOSITOR_LOG="${RUN_DIR}/compositor.log"
-CLIENT_LOG="${RUN_DIR}/client.log"
+COMPOSITOR_LOG=""
+CLIENT_LOG=""
 DETAILS="${RUN_DIR}/details"
 COMPOSITOR_PID=""
 CLIENT_PID=""
@@ -24,10 +28,11 @@ fail() {
     note "SMOKE_FAIL $*"
     note "--- diagnostics ---"
     cat "$DETAILS" 2>/dev/null || true
-    note "--- compositor log ---"
-    cat "$COMPOSITOR_LOG" 2>/dev/null || true
-    note "--- client log ---"
-    cat "$CLIENT_LOG" 2>/dev/null || true
+    for log in "$RUN_DIR"/*.log; do
+        [ -f "$log" ] || continue
+        note "--- ${log##*/} ---"
+        cat "$log" 2>/dev/null || true
+    done
     note "--- end diagnostics ---"
     exit 1
 }
@@ -50,15 +55,37 @@ cleanup() {
     exit $status
 }
 
+# Pure checks: no output, no exit. fail() callers add the diagnostics.
+check_stamp() {
+    [ -n "$2" ] && [ "$1" = "$2" ]
+}
+
+check_pin() {
+    [ "${EXPECTED_COMPOSITOR_HASH:-}" = "$COMPOSITOR_PIN" ]
+}
+
+check_version() {
+    [ "$1" = "albox-compositor 0.1.0 $COMPOSITOR_PIN" ]
+}
+
 check_build() {
     [ -n "${EXPECTED_BUILD:-}" ] || fail "EXPECTED_BUILD is unset"
     actual=""
     if [ -r /etc/albox-build ]; then
         read -r actual < /etc/albox-build || true
     fi
-    [ "$actual" = "$EXPECTED_BUILD" ] || \
+    check_stamp "$actual" "$EXPECTED_BUILD" || \
         fail "build stamp mismatch observed=${actual:-missing} expected=$EXPECTED_BUILD"
     note "BUILD_OK build=$actual"
+}
+
+# True while the process exists and is not a zombie (an unreaped child still
+# answers kill -0).
+proc_alive() {
+    case "$(cat "/proc/$1/stat" 2>/dev/null)" in
+        "" | *") Z "*) return 1 ;;
+    esac
+    return 0
 }
 
 is_installed() {
@@ -107,6 +134,11 @@ preflight() {
     check_links "$compositor"
     check_links "$client"
     note "LINK_OK"
+
+    check_pin || fail "EXPECTED_COMPOSITOR_HASH=${EXPECTED_COMPOSITOR_HASH:-unset} is not the recipe pin $COMPOSITOR_PIN"
+    version_line=$("$compositor" --version 2>&1) || fail "$compositor --version failed: $version_line"
+    check_version "$version_line" || fail "compositor version mismatch observed='$version_line'"
+    note "VERSION_OK $version_line"
 
     libseat=""
     for candidate in /usr/lib/libseat.so.1 /lib/libseat.so.1; do
@@ -183,6 +215,15 @@ start_seatd() {
     note "SEATD_OK started (stock init, no boot changes)"
 }
 
+count_in() {
+    n=$(grep -c "$1" "$2" 2>/dev/null) || n=0
+    printf '%s\n' "$n"
+}
+
+line_of() {
+    grep -n "$1" "$2" | cut -d: -f1
+}
+
 wait_for_marker() {
     marker="$1"
     limit="$2"
@@ -191,7 +232,7 @@ wait_for_marker() {
         if grep -q "$marker" "$COMPOSITOR_LOG" 2>/dev/null; then
             return 0
         fi
-        if ! kill -0 "$COMPOSITOR_PID" 2>/dev/null; then
+        if ! proc_alive "$COMPOSITOR_PID"; then
             fail "compositor exited before $marker"
         fi
         sleep 0.1
@@ -200,65 +241,13 @@ wait_for_marker() {
     fail "timed out waiting for $marker"
 }
 
-start_and_probe() {
-    if pidof simple-graphics-controller >/dev/null 2>&1; then
-        fail "simple-graphics-controller holds DRM; stop it by hand, then rerun"
-    fi
-
-    start_seatd
-
-    mkdir -p "$RUN_DIR"
-    chmod 0700 "$RUN_DIR"
-    : > "$COMPOSITOR_LOG"
-    : > "$CLIENT_LOG"
-
-    XDG_RUNTIME_DIR="$RUN_DIR"
-    export XDG_RUNTIME_DIR
-    WAYLAND_DISPLAY=albox-compositor-0
-    export WAYLAND_DISPLAY
-    LIBSEAT_BACKEND=seatd
-    export LIBSEAT_BACKEND
-    unset ALBOX_BOARD_CLIENT
-
-    for candidate in /run/seatd.sock /tmp/seatd.sock "$RUN_DIR/seatd.sock"; do
-        if [ -S "$candidate" ]; then
-            SEATD_SOCK="$candidate"
-            export SEATD_SOCK
-            detail "SEATD_SOCK=$SEATD_SOCK"
-            break
-        fi
-    done
-
-    "$compositor" > "$COMPOSITOR_LOG" 2>&1 &
-    COMPOSITOR_PID=$!
-    note "COMPOSITOR_STARTED pid=$COMPOSITOR_PID"
-
-    polls=0
-    while [ "$polls" -lt 100 ] && [ ! -S "$RUN_DIR/albox-compositor-0" ]; do
-        if ! kill -0 "$COMPOSITOR_PID" 2>/dev/null; then
-            fail "compositor exited before opening Wayland socket"
-        fi
-        sleep 0.1
-        polls=$((polls + 1))
-    done
-    [ -S "$RUN_DIR/albox-compositor-0" ] || fail "Wayland socket was not created"
-
-    wait_for_marker 'BOARD_DRM_HDMI connector=' 100
-    if grep -q 'BOARD_DRM_FATAL initialize HDMI output:' "$COMPOSITOR_LOG" 2>/dev/null; then
-        fail "compositor rejected the HDMI plane format"
-    fi
-    wait_for_marker 'BOARD_DRM_MODE connector=' 100
-    grep -q 'BOARD_DRM_MODE connector=' "$COMPOSITOR_LOG" 2>/dev/null || \
-        fail "BOARD_DRM_MODE missing after initialize_output"
-    mode_line=$(grep 'BOARD_DRM_MODE connector=' "$COMPOSITOR_LOG" 2>/dev/null || true)
-    note "KMS_MODE_OK $mode_line"
-
+probe_client() {
     "$client" > "$CLIENT_LOG" 2>&1 &
     CLIENT_PID=$!
     (
         polls=0
         while [ "$polls" -lt 100 ]; do
-            if ! kill -0 "$CLIENT_PID" 2>/dev/null; then
+            if ! proc_alive "$CLIENT_PID"; then
                 exit 0
             fi
             sleep 0.1
@@ -277,13 +266,159 @@ start_and_probe() {
     CLIENT_PID=""
     [ "$client_status" -eq 0 ] || fail "wayland-info exited $client_status"
     note "WAYLAND_CLIENT_OK"
+}
 
-    kill -0 "$COMPOSITOR_PID" 2>/dev/null || fail "compositor exited after client"
-    seatd_running || fail "seatd exited during smoke"
-    note "PROCESSES_ALIVE_OK"
+# Signal the saved compositor PID and demand a clean exit inside the bound.
+# A watchdog SIGKILL is a failure, never a pass.
+shutdown_compositor() {
+    sig="$1"
+    kill "-$sig" "$COMPOSITOR_PID" 2>/dev/null || fail "$sig: could not signal compositor pid=$COMPOSITOR_PID"
+    (
+        polls=0
+        while [ "$polls" -lt "$SHUTDOWN_POLLS" ]; do
+            proc_alive "$COMPOSITOR_PID" || exit 0
+            sleep 0.1
+            polls=$((polls + 1))
+        done
+        kill -KILL "$COMPOSITOR_PID" 2>/dev/null || true
+        exit 1
+    ) &
+    WATCHDOG_PID=$!
+    wait "$WATCHDOG_PID"
+    watchdog_status=$?
+    WATCHDOG_PID=""
+    wait "$COMPOSITOR_PID"
+    compositor_status=$?
+    COMPOSITOR_PID=""
+    [ "$watchdog_status" -eq 0 ] || fail "$sig: compositor did not exit in time (forced SIGKILL)"
+    [ "$compositor_status" -eq 0 ] || fail "$sig: compositor exited with status $compositor_status"
+}
+
+# Whole log at signal time: one live launcher, nothing shut down yet.
+validate_pre_signal() {
+    for marker in '^BOARD_DRM_FATAL' '^BOARD_SHUTDOWN' '^LAUNCHER_REAPED' '^BOARD_DRM_TEARDOWN'; do
+        [ "$(count_in "$marker" "$COMPOSITOR_LOG")" -eq 0 ] || fail "$1: $marker present before signal"
+    done
+    [ "$(count_in '^LAUNCHER_SPAWNED pid=[0-9][0-9]* index=0 ' "$COMPOSITOR_LOG")" -eq 1 ] || \
+        fail "$1: expected exactly one LAUNCHER_SPAWNED index=0 before signal"
+}
+
+# Only the log suffix written after the signal counts.
+validate_post_signal() {
+    sig="$1"
+    suffix="$RUN_DIR/$tag.suffix"
+    tail -n "+$((pre_lines + 1))" "$COMPOSITOR_LOG" > "$suffix"
+    [ "$(count_in '^LAUNCHER_SPAWNED ' "$COMPOSITOR_LOG")" -eq 1 ] || fail "$sig: launcher restarted"
+    [ "$(count_in '^BOARD_DRM_FATAL' "$suffix")" -eq 0 ] || fail "$sig: BOARD_DRM_FATAL during shutdown"
+    shutdown_pat='^BOARD_SHUTDOWN signal$'
+    reaped_pat='^LAUNCHER_REAPED signal=[0-9-]* code=[0-9-]* index=0 '
+    teardown_pat='^BOARD_DRM_TEARDOWN connector='
+    for marker in "$shutdown_pat" "$reaped_pat" "$teardown_pat"; do
+        [ "$(count_in "$marker" "$suffix")" -eq 1 ] || fail "$sig: expected exactly one '$marker' after signal"
+    done
+    shutdown_line=$(line_of "$shutdown_pat" "$suffix")
+    reaped_line=$(line_of "$reaped_pat" "$suffix")
+    teardown_line=$(line_of "$teardown_pat" "$suffix")
+    { [ "$shutdown_line" -lt "$reaped_line" ] && [ "$reaped_line" -lt "$teardown_line" ]; } || \
+        fail "$sig: shutdown markers out of order"
+    printf 'RUN_%s %s\n' "$sig" "$(sed -n "${reaped_line}p" "$suffix")" >> "$PROOF"
+    printf 'RUN_%s %s\n' "$sig" "$(sed -n "${teardown_line}p" "$suffix")" >> "$PROOF"
+}
+
+# One independent compositor run: start, prove it up, signal it, prove the
+# clean shutdown. Private log, socket and PIDs; seatd is never touched.
+run_signal() {
+    sig="$1"
+    case "$sig" in
+        TERM) tag=term ;;
+        INT) tag=int ;;
+        *) fail "unsupported signal $sig" ;;
+    esac
+    runtime="$RUN_DIR/$tag"
+    COMPOSITOR_LOG="$RUN_DIR/$tag.log"
+    CLIENT_LOG="$RUN_DIR/$tag.client.log"
+    mkdir -p "$runtime"
+    chmod 0700 "$runtime"
+    : > "$COMPOSITOR_LOG"
+    : > "$CLIENT_LOG"
+
+    XDG_RUNTIME_DIR="$runtime"
+    export XDG_RUNTIME_DIR
+    WAYLAND_DISPLAY=albox-compositor-0
+    export WAYLAND_DISPLAY
+    LIBSEAT_BACKEND=seatd
+    export LIBSEAT_BACKEND
+    unset ALBOX_BOARD_CLIENT
+
+    for candidate in /run/seatd.sock /tmp/seatd.sock; do
+        if [ -S "$candidate" ]; then
+            SEATD_SOCK="$candidate"
+            export SEATD_SOCK
+            detail "SEATD_SOCK=$SEATD_SOCK"
+            break
+        fi
+    done
+
+    "$compositor" > "$COMPOSITOR_LOG" 2>&1 &
+    COMPOSITOR_PID=$!
+    note "COMPOSITOR_STARTED run=$sig pid=$COMPOSITOR_PID"
+
+    polls=0
+    while [ "$polls" -lt 100 ] && [ ! -S "$runtime/albox-compositor-0" ]; do
+        proc_alive "$COMPOSITOR_PID" || fail "$sig: compositor exited before opening Wayland socket"
+        sleep 0.1
+        polls=$((polls + 1))
+    done
+    [ -S "$runtime/albox-compositor-0" ] || fail "$sig: Wayland socket was not created"
+
+    wait_for_marker 'BOARD_DRM_HDMI connector=' 100
+    [ "$(count_in 'BOARD_DRM_FATAL initialize HDMI output:' "$COMPOSITOR_LOG")" -eq 0 ] || \
+        fail "$sig: compositor rejected the HDMI plane format"
+    wait_for_marker 'BOARD_DRM_MODE connector=' 100
+    note "KMS_MODE_OK run=$sig $(grep 'BOARD_DRM_MODE connector=' "$COMPOSITOR_LOG" | sed -n 1p)"
+    wait_for_marker '^LAUNCHER_SPAWNED pid=[0-9][0-9]* index=0 ' 100
+    launcher_pid=$(sed -n 's/^LAUNCHER_SPAWNED pid=\([0-9][0-9]*\) index=0 .*/\1/p' "$COMPOSITOR_LOG")
+    note "LAUNCHER_SPAWNED_OK run=$sig pid=$launcher_pid"
+
+    probe_client
+    proc_alive "$COMPOSITOR_PID" || fail "$sig: compositor exited after client"
+    seatd_running || fail "$sig: seatd exited during smoke"
+    validate_pre_signal "$sig"
+
+    pre_lines=$(wc -l < "$COMPOSITOR_LOG")
+    shutdown_compositor "$sig"
+    validate_post_signal "$sig"
+    ! proc_alive "$launcher_pid" || fail "$sig: launcher pid=$launcher_pid still alive"
+    [ ! -e "$runtime/albox-compositor-0" ] || fail "$sig: compositor socket still present"
+    seatd_running || fail "$sig: seatd gone after shutdown"
+    note "RUN_${sig}_PASSED"
+}
+
+# Success markers appear only after BOTH runs pass.
+run_shutdown_checks() {
+    PROOF="$RUN_DIR/proof"
+    : > "$PROOF"
+    run_signal TERM
+    run_signal INT
+    cat "$PROOF"
+    note "SHUTDOWN_SIGTERM_OK"
+    note "SHUTDOWN_SIGINT_OK"
+}
+
+start_and_probe() {
+    if pidof simple-graphics-controller >/dev/null 2>&1; then
+        fail "simple-graphics-controller holds DRM; stop it by hand, then rerun"
+    fi
+    start_seatd
+    run_shutdown_checks
 }
 
 trap cleanup EXIT INT TERM
+
+# Host fixtures source the functions above without running the board flow.
+if [ "${SMOKE_SOURCE_ONLY:-}" = "1" ]; then
+    return 0
+fi
 
 check_build
 mkdir -p "$RUN_DIR" || exit 1

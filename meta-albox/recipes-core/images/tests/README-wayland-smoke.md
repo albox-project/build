@@ -5,11 +5,11 @@ over ssh; it is not installed into the image. Run it from the repository root
 as root over ssh:
 
 ```sh
-ssh z8 "EXPECTED_BUILD=20261212032149 sh -s" < meta-albox/recipes-core/images/tests/smoke_wayland_z8.sh
+ssh z8 "EXPECTED_BUILD=<deployed stamp> EXPECTED_COMPOSITOR_HASH=b01d3666aa999d85e8fa3ba8a7ea0bc1984e83e4 sh -s" < meta-albox/recipes-core/images/tests/smoke_wayland_z8.sh
 ```
 
-`20261212032149` is the `/etc/albox-build` stamp inspected from the T726 WIC
-that was flashed to the board. Read the stamp from the deployed WIC before
+`<deployed stamp>` is the `/etc/albox-build` stamp read from the WIC/rootfs
+actually deployed to the board (T726 used `20261212032149`). Read the stamp from the deployed WIC before
 running; never guess it or change it to hide an older image. A wrong stamp such
 as `20261210233102` fails immediately with
 `SMOKE_FAIL build stamp mismatch observed=... expected=...` and makes no
@@ -28,6 +28,10 @@ running.
 ## Gates
 
 - `BUILD_OK` — exact `/etc/albox-build` match, before any side effect.
+- `VERSION_OK` — `EXPECTED_COMPOSITOR_HASH` must equal the recipe pin
+  (`ALBOX_GIT_HASH` in `albox-compositor_0.1.0.bb`) and
+  `albox-compositor --version` must print exactly
+  `albox-compositor 0.1.0 <pin>`, before seatd or the compositor starts.
 - `PACKAGES_OK`, `LINK_OK`, `LIBS_OK` — `opkg` status for seatd, wayland,
   wayland-utils and albox-compositor; the musl loader `--list` exits 0 and
   resolves both binaries with no `not found` entry; `libseat.so.1` and the
@@ -43,19 +47,48 @@ running.
 - `KMS_MODE_OK` — the log contains `BOARD_DRM_HDMI ... mode=...` and
   `BOARD_DRM_MODE ...` after `initialize_output`. HDMI/EGL/format lines alone
   are not sufficient.
+- `LAUNCHER_SPAWNED_OK` — exactly one `LAUNCHER_SPAWNED pid=<pid> index=0`
+  and no restart, `BOARD_DRM_FATAL`, `BOARD_SHUTDOWN`, `LAUNCHER_REAPED` or
+  `BOARD_DRM_TEARDOWN` before the signal.
 - `WAYLAND_CLIENT_OK` — a real `wayland-info` client connects to
   `albox-compositor-0` and exits 0 inside a bounded watchdog; the board's
   BusyBox has no `timeout` applet.
-- `PROCESSES_ALIVE_OK` — compositor and seatd survive the client.
+- `RUN_TERM_PASSED`, `RUN_INT_PASSED` — two independent compositor runs
+  (private log, socket directory and PIDs). Each is stopped with BusyBox
+  `kill -TERM` / `kill -INT` on the saved compositor PID, bounded by a
+  watchdog whose forced SIGKILL counts as failure. The compositor must exit
+  0, and the log written after the signal must hold exactly one
+  `BOARD_SHUTDOWN signal`, then `LAUNCHER_REAPED ... index=0`, then
+  `BOARD_DRM_TEARDOWN`, in that order; the launcher PID and the compositor
+  socket must be gone and seatd still alive. seatd is never stopped.
 
-Only then does the script print:
+Only after both runs pass does the script print the per-run
+`RUN_<SIG> LAUNCHER_REAPED ...` and `RUN_<SIG> BOARD_DRM_TEARDOWN ...` lines,
+`SHUTDOWN_SIGTERM_OK`, `SHUTDOWN_SIGINT_OK` and finally:
 
 ```text
-COMPOSITOR_LINK_START_OK build=20261212032149
+COMPOSITOR_LINK_START_OK build=<deployed stamp>
 ```
 
-Any failed gate prints `SMOKE_FAIL`, the collected diagnostics, compositor log
-and client log, then exits nonzero. No success line is printed on failure.
+Because the stamp alone does not prove a manually upgraded package, compare
+the deployed `/usr/bin/albox-compositor` and `/etc/albox/compositor.toml`
+sha256 against the IPK contents independently.
+
+Any failed gate prints `SMOKE_FAIL`, the collected diagnostics and every run
+log, then exits nonzero. No `SHUTDOWN_*_OK` or `COMPOSITOR_LINK_START_OK` line
+is printed on failure, including when the first run passed and the second
+failed.
+
+## Host fixtures
+
+`test_wayland_image.py` sources the script with `SMOKE_SOURCE_ONLY=1` (never
+set it over ssh) and executes the same functions under `busybox sh` against
+signal-aware stub compositors: TERM/INT success, missing, duplicate,
+out-of-order, stale or pre-signal markers, launcher restart, nonzero exit,
+hang, surviving launcher, wrong stamp/pin/version, and good-then-bad runs.
+These are host fixtures, not board evidence: the manager runs the ssh command
+above at gate G0 and posts that transcript, and a human witnesses first frame
+and remote keys.
 
 ## Current expected result
 
