@@ -836,6 +836,8 @@ def check_dropbear_overlay_guard(mutation=None):
         source = source.replace('/proc/self/mountinfo', str(mountinfo)).replace('/proc/mounts', str(mounts))
         source = source.replace('/usr/sbin/dropbear', str(bin_dir / 'dropbear'))
         source = source.replace('/var/run/dropbear.pid', str(path / 'var/run/dropbear.pid'))
+        run_dir = path / 'run/dropbear'
+        source = source.replace('/run/dropbear', str(run_dir))
         if mutation:
             before, after = mutation
             assert before in source
@@ -859,8 +861,38 @@ def check_dropbear_overlay_guard(mutation=None):
             refused = subprocess.run([str(init_script), 'start'], capture_output=True, text=True, timeout=5)
             assert refused.returncode == 0 and 'Dropbear skipped: persistent identity unavailable' in refused.stderr, (case, refused)
             assert not key.exists() and not daemon_log.exists(), case
+
+        # Plain read-only ext4 root with a writable tmpfs /run: per-boot RAM key.
+        plain = '/dev/fake / ext4 ro,relatime 0 0\ntmpfs /run tmpfs rw,nosuid 0 0\n'
+        ram_key = run_dir / 'dropbear_rsa_host_key'
+        (etc / 'default/dropbear').write_text(f'DROPBEAR_RSAKEY_DIR={etc / "dropbear"}\nDROPBEAR_RSAKEY={key}\n')
+        mounts.write_text(plain)
+        mountinfo.write_text('')
+        for action in ('start', 'restart'):
+            daemon_log.unlink(missing_ok=True)
+            ram_key.unlink(missing_ok=True)
+            ran = subprocess.run([str(init_script), action], capture_output=True, text=True, timeout=5)
+            assert ran.returncode == 0, (action, ran)
+            assert ram_key.exists() and (ram_key.stat().st_mode & 0o777) == 0o600, (action, ran)
+            assert (run_dir.stat().st_mode & 0o777) == 0o700 and not key.exists(), action
+            assert f'-r {ram_key}' in daemon_log.read_text(), action
+        # Unsafe fallbacks never start the daemon or write a key.
+        for case, mnt in (('ro-run', '/dev/fake / ext4 ro 0 0\ntmpfs /run tmpfs ro 0 0\n'),
+                          ('partial-overlay', 'overlay / overlay rw 0 0\ntmpfs /run tmpfs rw 0 0\n')):
+            mounts.write_text(mnt)
+            daemon_log.unlink(missing_ok=True)
+            ram_key.unlink(missing_ok=True)
+            refused = subprocess.run([str(init_script), 'start'], capture_output=True, text=True, timeout=5)
+            assert refused.returncode == 0 and 'Dropbear skipped' in refused.stderr, (case, refused)
+            assert not ram_key.exists() and not key.exists() and not daemon_log.exists(), case
+        mounts.write_text(plain)
+        shutil.rmtree(run_dir)
+        (path / 'elsewhere').mkdir()
+        run_dir.symlink_to(path / 'elsewhere')
+        refused = subprocess.run([str(init_script), 'start'], capture_output=True, text=True, timeout=5)
+        assert refused.returncode == 0 and not list((path / 'elsewhere').iterdir()) and not daemon_log.exists(), refused
     if mutation is None:
-        print('PASS Solovox Dropbear guard: rw identity bind starts with 0600 key; plain-ro, unbound, or ro data skips')
+        print('PASS Solovox Dropbear guard: persistent overlay; plain-ro RAM key; unsafe overlay refused')
 
 
 def mutation_killed(label, check):
@@ -921,6 +953,12 @@ def check_mp_mount_rewrite(source):
         assert profile_file.exists() and profile_file.read_text() == 'mp\n'
         assert sum(line.startswith('LABEL=data ') for line in fstab.splitlines()) == 1
         assert '/rootfs-B' not in fstab
+        assert fstab.splitlines().count('tmpfs /tmp tmpfs mode=1777,nodev,nosuid 0 0') == 1 and sum(l.split()[1:2] == ['/tmp'] for l in fstab.splitlines()) == 1
+        result, _, again = run('duo', fstab_text=fstab)
+        assert result.returncode == 0 and again.count('/tmp') == 1, result
+        for bad in ('tmpfs /tmp tmpfs defaults 0 0\n' + 'tmpfs /tmp tmpfs mode=1777,nodev,nosuid 0 0\n', '/dev/fake /tmp ext4 defaults 0 0\n'):
+            result, _, _ = run('duo', fstab_text=original_fstab + bad)
+            assert result.returncode != 0, bad
 
         result, _, single_fstab = run('single')
         assert result.returncode == 0 and 'LABEL=boot /boot' not in single_fstab, result
@@ -1121,6 +1159,8 @@ def main():
     check_dropbear_overlay_guard()
     mutation_killed('Dropbear persistent identity guard', lambda: check_dropbear_overlay_guard(
         ('! albox_persistent_identity_ready', 'false')))
+    mutation_killed('Dropbear RAM key fallback', lambda: check_dropbear_overlay_guard(
+        ('    chmod 700 ', '    return 1; chmod 700 ')))
     mutation_killed('dropbear ro key-dir fallback', lambda: check_dropbear_key_path(mutation='ignore-ro'))
     check_dropbear_disabled_at_boot()
     mutation_killed('dropbear boot-disable postprocess', lambda: check_dropbear_disabled_at_boot(mutation='skip-rm'))
@@ -1306,6 +1346,14 @@ def check_rootfs_tarball(tar_path):
         assert fstab_m is not None
         fstab_text = tf.extractfile(fstab_m).read().decode()
         assert any(line.split()[:3] == ['tmpfs', '/run', 'tmpfs'] for line in fstab_text.splitlines() if line.strip() and not line.strip().startswith('#'))
+        tmp_lines = [l.split() for l in fstab_text.splitlines() if l.split()[1:2] == ['/tmp']]
+        assert tmp_lines == [['tmpfs', '/tmp', 'tmpfs', 'mode=1777,nodev,nosuid', '0', '0']], tmp_lines
+        profile = members.get('etc/albox-boot-profile')
+        assert profile is not None and tf.extractfile(profile).read().decode().strip() in ('mp', 'dev')
+        if tf.extractfile(profile).read().decode().strip() == 'dev':
+            autostart = members.get('etc/rc5.d/S50dropbear')
+            assert autostart is not None and autostart.issym(), autostart
+        print(f'PASS MP rootfs {path.name}: tmpfs /tmp, boot profile, Dropbear autostart')
     print(f'PASS MP rootfs resolv.conf: {path.name} links /etc/resolv.conf -> /run/resolv.conf')
 
 

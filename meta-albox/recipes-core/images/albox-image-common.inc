@@ -72,16 +72,20 @@ albox_overlay_rootfs() {
 	[ "$(grep -Fxc '::sysinit:/bin/mount -a' "$inittab")" -eq 1 ] || bbfatal "Overlay BusyBox mount -a anchor changed"
 	sed -i 's|^::sysinit:/bin/mount -o remount,r[ow] /$|::sysinit:/sbin/albox-root-mount-policy|' "$inittab"
 	awk '
-		BEGIN { root=0; data=0 }
+		BEGIN { root=0; data=0; tmp=0 }
 		/^[[:space:]]*#/ { print; next }
 		NF >= 6 && $2 == "/" { if ($3 != "ext4") exit 1; $4="noauto,ro"; $5=0; $6=0; root++ }
 		NF >= 6 && $2 == "/mnt/data" { if ($3 != "ext4") exit 1; $4="defaults,noauto,nodev,nosuid"; data++ }
+		NF >= 6 && $2 == "/tmp" { if ($3 != "tmpfs") exit 1; tmp++ }
 		{ print }
-		END { if (root != 1 || data != 1) exit 1 }
+		END {
+			if (root != 1 || data != 1 || tmp > 1) exit 1
+			if (tmp == 0) print "tmpfs /tmp tmpfs mode=1777,nodev,nosuid 0 0"
+		}
 	' "$fstab" > "$fstab.overlay" || bbfatal "Overlay fstab anchors changed"
 	mv "$fstab.overlay" "$fstab"
 	printf '%s\n' "${ALBOX_BOOT_PROFILE}" > "$profile" || bbfatal "Cannot write boot profile"
-	install -d "$root/sbin" "$root/mnt/data" "$root/mnt/albox-lower" "$root/opt/apps" "$root/home" "$root/root" "$root/proc" "$root/sys" "$root/dev/pts" "$root/run"
+	install -d "$root/sbin" "$root/mnt/data" "$root/mnt/albox-lower" "$root/opt/apps" "$root/home" "$root/root" "$root/tmp" "$root/proc" "$root/sys" "$root/dev/pts" "$root/run"
 	ln -snf /run/resolv.conf "$root/etc/resolv.conf"
 	install -m 0755 "${ALBOX_OVERLAY_FILES_DIR}/albox-root-mount-policy" "$root/sbin/albox-root-mount-policy"
 	if [ "${ALBOX_BOOT_PROFILE}" = mp ]; then
