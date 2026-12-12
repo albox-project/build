@@ -12,6 +12,9 @@ DISTRO = ROOT / 'meta-albox/conf/distro/albox.conf'
 COMPOSITOR = ROOT / 'meta-albox/recipes-graphics/albox-compositor/albox-compositor_0.1.0.bb'
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
 TARBALL = COMPOSITOR.parent / 'files/albox-compositor-0.1.0.tar.gz'
+LAUNCHER = ROOT / 'meta-albox/recipes-albox/albox-launcher/albox-launcher-wayland_0.1.0.bb'
+LAUNCHER_TARBALL = LAUNCHER.parent / 'files/albox-launcher-wayland-0.1.0.tar.gz'
+LAUNCHER_COMMIT = '4845cd0273143e0b1188d83c00b82a88f97d94e6'
 COMMIT = '334260d5c6ea4913d8b364b0ec14802b7aafe954'
 
 
@@ -34,11 +37,12 @@ def test_image_reuses_headless_with_overlay_dev_profile():
     assert 'IMAGE_FEATURES:remove:solovox-z8pro = "read-only-rootfs"' in text
     for package in ('seatd', 'wayland', 'wayland-utils', 'libinput', 'libdrm', 'libgbm',
                     'mesa-megadriver', 'libegl-mesa', 'libgles2-mesa', 'libxkbcommon',
-                    'xkeyboard-config', 'ir-keytable', 'solovox-ir-keymap', 'albox-compositor'):
+                    'xkeyboard-config', 'ir-keytable', 'solovox-ir-keymap', 'albox-compositor',
+                    'albox-launcher-wayland', 'ttf-dejavu-sans'):
         assert package in text
-    for forbidden in ('sgc-examples', 'albox-launcher', 'flutter-drm-sgc-backend',
-                      'flutter-drm-sgc-so'):
+    for forbidden in ('sgc-examples', 'flutter-drm-sgc-backend', 'flutter-drm-sgc-so'):
         assert forbidden not in text
+    assert 'albox-launcher' not in text.replace('albox-launcher-wayland', '')
     assert 'rc5.d' not in text
     common = (IMAGE.parent / 'albox-image-common.inc').read_text()
     assert 'albox_overlay_rootfs()' in common
@@ -85,3 +89,18 @@ def test_old_graphics_image_keeps_sgc():
     text = SIMPLE.read_text()
     assert 'sgc-examples' in text
     assert 'albox-image-simple-graphics-common.inc' in text
+
+
+def test_wayland_launcher_recipe():
+    text = LAUNCHER.read_text()
+    assert LAUNCHER_COMMIT in text
+    assert 'git://' not in text and 'SRCREV' not in text
+    expected = hashlib.sha256(LAUNCHER_TARBALL.read_bytes()).hexdigest()
+    assert f'SRC_URI[sha256sum] = "{expected}"' in text
+    assert '--no-default-features --features backend-wayland,renderer-femtovg,renderer-software' in text
+    for dep in ('wayland', 'libxkbcommon', 'libgbm', 'libegl-mesa', 'libgles2-mesa',
+                'mesa-megadriver', 'ttf-dejavu-sans'):
+        assert dep in text.split('RDEPENDS:${PN}')[1].splitlines()[0]
+    assert 'RCONFLICTS:${PN} = "albox-launcher"' in text
+    assert 'init.d' not in text and 'rc5.d' not in text
+    assert 'albox-launcher-wayland-crates.inc' in text
