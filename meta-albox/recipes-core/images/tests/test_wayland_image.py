@@ -15,7 +15,8 @@ TARBALL = COMPOSITOR.parent / 'files/albox-compositor-0.1.0.tar.gz'
 LAUNCHER = ROOT / 'meta-albox/recipes-albox/albox-launcher/albox-launcher-wayland_0.1.0.bb'
 LAUNCHER_TARBALL = LAUNCHER.parent / 'files/albox-launcher-wayland-0.1.0.tar.gz'
 LAUNCHER_COMMIT = '2880dd79ff47b35ecb6d7552a727a7318d6d4db8'
-COMMIT = 'a21f57087eb00e2eb2c5e76499b12624c967788a'
+COMMIT = 'b01d3666aa999d85e8fa3ba8a7ea0bc1984e83e4'
+TARBALL_SHA256 = '47818801be6ad300180c6d3e755f31eb831e596d517800222176e71b214a968f'
 
 
 def test_distro_enables_wayland_without_removing_it():
@@ -56,7 +57,9 @@ def test_compositor_source_is_pinned_archive():
     assert 'git://' not in text and 'SRCREV' not in text
     assert 'file://albox-compositor-${PV}.tar.gz' in text
     expected = hashlib.sha256(TARBALL.read_bytes()).hexdigest()
+    assert expected == TARBALL_SHA256
     assert f'SRC_URI[sha256sum] = "{expected}"' in text
+    assert f'export ALBOX_GIT_HASH = "{COMMIT}"' in text
     with tarfile.open(TARBALL, 'r:gz') as archive:
         names = archive.getnames()
     for path in ('Cargo.lock', 'Cargo.toml', 'LICENSE', 'bins/albox-compositor/Cargo.toml',
