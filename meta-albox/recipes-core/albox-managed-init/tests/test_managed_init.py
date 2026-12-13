@@ -71,6 +71,15 @@ def test_getty_tty1_fragment() -> None:
 
 
 def test_static_ids_in_built_ipk(tmp_path: pathlib.Path) -> None:
+    # minimal table, and the real image shape where base-passwd already ships video
+    for name, seed in (("minimal", "root:x:0:\n"), ("preseeded", "root:x:0:\nvideo:x:44:\n")):
+        sub = tmp_path / name
+        sub.mkdir()
+        _check_static_ids(sub, seed)
+    print("STATIC_UID_GID PASS")
+
+
+def _check_static_ids(tmp_path: pathlib.Path, seed_group: str) -> None:
     ipks = sorted((ROOT / "tmp/deploy/ipk").glob("**/albox-managed-init_*.ipk"))
     assert ipks, "build albox-managed-init before checking its package accounts"
     control_archive = subprocess.run(
@@ -86,7 +95,7 @@ def test_static_ids_in_built_ipk(tmp_path: pathlib.Path) -> None:
     etc = root / "etc"
     etc.mkdir(parents=True)
     (etc / "passwd").write_text("root:x:0:0:root:/root:/bin/sh\n")
-    (etc / "group").write_text("root:x:0:\n")
+    (etc / "group").write_text(seed_group)
     (etc / "shadow").write_text("")
     (etc / "gshadow").write_text("")
 
@@ -122,7 +131,7 @@ def test_static_ids_in_built_ipk(tmp_path: pathlib.Path) -> None:
     )
     (tmp_path / "pseudo-state").mkdir()
     result = subprocess.run(
-        ["/bin/sh", str(preinst)],
+        [BUSYBOX, "sh", str(preinst)],
         env=env,
         check=True,
         capture_output=True,
@@ -143,6 +152,10 @@ def test_static_ids_in_built_ipk(tmp_path: pathlib.Path) -> None:
     assert groups["albox-sys"][2] == "1501"
     assert groups["seatd"][2] == "1502"
     assert groups["seatd"][3] == "albox-sys"
+    assert groups["video"][2] == "44"
+    assert groups["video"][3] == "albox-sys"
+    assert "albox" not in groups["video"][3].split(",")
+    assert "albox" not in groups["seatd"][3].split(",")
     installed_passwd = [
         line for line in passwd_lines
         if line.split(":", 1)[0] in {"albox", "albox-sys"}
@@ -153,4 +166,58 @@ def test_static_ids_in_built_ipk(tmp_path: pathlib.Path) -> None:
     ]
     print("\n".join(f"PASSWD {line}" for line in installed_passwd))
     print("\n".join(f"GROUP {line}" for line in installed_groups))
-    print("STATIC_UID_GID PASS")
+
+
+def _control_script(tmp_path: pathlib.Path, name: str) -> pathlib.Path:
+    ipks = sorted((ROOT / "tmp/deploy/ipk").glob("**/albox-managed-init_*.ipk"))
+    assert ipks, "build albox-managed-init before checking its package scripts"
+    archive = subprocess.run(
+        ["ar", "p", str(ipks[-1]), "control.tar.gz"], check=True, capture_output=True
+    ).stdout
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as control:
+        member = next(n for n in control.getnames() if n.endswith("/" + name))
+        script = tmp_path / name
+        script.write_bytes(control.extractfile(member).read())
+    return script
+
+
+def test_mdev_dri_rule_in_built_ipk(tmp_path: pathlib.Path) -> None:
+    postinst = _control_script(tmp_path, "postinst")
+    root = tmp_path / "root"
+    (root / "etc").mkdir(parents=True)
+    conf = root / "etc/mdev.conf"
+    # Generate the managed config the way busybox_%.bbappend does: insert the
+    # udev-db line before the find-touchscreen anchor.
+    anchor = "input/event.* 0:0 0660 @/etc/mdev/find-touchscreen.sh"
+    bbappend = "-input/event.* 0:0 0660 */etc/mdev/mdev-input-udev-db.sh"
+    assert bbappend in (ROOT / "meta-albox/recipes-core/busybox/busybox_%.bbappend").read_text()
+    base = (ROOT / "poky/meta/recipes-core/busybox/files/mdev.conf").read_text().splitlines()
+    base.insert(base.index(anchor), bbappend)
+    conf.write_text("\n".join(base) + "\n")
+    env = {"PATH": "/usr/bin:/bin", "D": str(root)}
+
+    def run():
+        return subprocess.run(
+            [BUSYBOX, "sh", str(postinst)], env=env, capture_output=True, text=True, timeout=15
+        )
+
+    assert run().returncode == 0
+    assert run().returncode == 0  # idempotent
+    lines = conf.read_text().splitlines()
+    assert lines.count("dri/.* 0:44 0660") == 1
+    assert lines[-1] == "dri/.* 0:44 0660"
+    assert lines.index(bbappend) + 1 == lines.index(anchor) < len(lines) - 1
+    conf.unlink()
+    assert run().returncode != 0
+    print("MDEV_DRI_RULE PASS")
+
+
+def test_video_group_membership_in_group_file() -> None:
+    groups = {
+        line.split(":")[0]: line.split(":")
+        for line in (RECIPE / "files/group").read_text().splitlines()
+    }
+    assert groups["video"][2] == "44"
+    recipe = (RECIPE / "albox-managed-init_0.1.0.bb").read_text()
+    assert "--groups seatd,video --shell /bin/false albox-sys" in recipe
+    assert "--gid albox --shell /bin/false albox;" in recipe
