@@ -1,0 +1,5 @@
+id = "launcher-fixture"
+name = "Launcher Fixture"
+version = "0.1.0"
+icon = "icon.svg"
+command = "/usr/apps/launcher-fixture/launcher-fixture"

@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+LAYER = Path(__file__).resolve().parents[3]
+RECIPE_DIR = Path(__file__).resolve().parents[1]
+RECIPE = RECIPE_DIR / "albox-launcher-fixture_0.1.0.bb"
+GENERATOR = LAYER / "files/generate-spawn-table.py"
+SPAWN_CLASS = LAYER / "classes/albox-spawn-table.bbclass"
+
+
+def write_app(apps: Path, dirname: str, app_id: str, command: str) -> None:
+    app = apps / dirname
+    app.mkdir(parents=True)
+    (app / "app.toml").write_text(
+        f'id = "{app_id}"\nname = "{app_id}"\ncommand = "{command}"\n'
+    )
+
+
+def test_pinned_dispatcher_revision() -> None:
+    assert 'SRCREV = "b9f5a1e219a8a83e23034dc92875c65f48843bb2"' in RECIPE.read_text()
+
+
+def test_spawn_table_matches_spawn_core_format(tmp_path: Path) -> None:
+    apps = tmp_path / "usr/apps"
+    write_app(apps, "launcher-fixture", "launcher-fixture", "/usr/apps/launcher-fixture/run --demo")
+    write_app(apps, "alpha-app", "alpha-app", "/usr/apps/alpha-app/start arg")
+    output = tmp_path / "etc/albox/spawn.table"
+    result = subprocess.run(
+        [sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == (
+        "alpha-app\t/usr/apps/alpha-app/start\targ\n"
+        "launcher-fixture\t/usr/apps/launcher-fixture/run\t--demo\n"
+    )
+    assert output.stat().st_mode & 0o777 == 0o644
+
+    (apps / "launcher-fixture/app.toml").write_text(
+        'id = "different-id"\nname = "Mismatch"\n'
+        'command = "/usr/apps/launcher-fixture/run"\n'
+    )
+    failed = subprocess.run(
+        [sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True
+    )
+    assert failed.returncode != 0
+    assert "must match directory launcher-fixture" in failed.stderr
+    print("SPAWN_TABLE_MATCH PASS")
+
+
+def load_rootfs_task():
+    source = SPAWN_CLASS.read_text()
+    match = re.search(r"^python albox_generate_spawn_table\(\) \{\n(.*?)^\}", source, re.M | re.S)
+    assert match, "class must define albox_generate_spawn_table"
+    body = textwrap.dedent(match.group(1))
+    namespace: dict[str, object] = {}
+    exec("def task(d):\n" + textwrap.indent(body, "    "), namespace)
+    return namespace["task"]
+
+
+class Data:
+    def __init__(self, image_root: Path, generator: Path = GENERATOR):
+        self.values = {"IMAGE_ROOTFS": str(image_root), "ALBOX_SPAWN_TABLE_GENERATOR": str(generator)}
+
+    def getVar(self, key: str) -> str:
+        return self.values[key]
+
+
+class FatalError(Exception):
+    pass
+
+
+def run_rootfs_task(image_root: Path, *, fatal_on_error: bool = True) -> None:
+    fake_bb = SimpleNamespace(fatal=lambda message: (_ for _ in ()).throw(FatalError(message)))
+    task = load_rootfs_task()
+    task.__globals__["bb"] = fake_bb
+    task(Data(image_root))
+
+
+def test_rootfs_class_generates_aggregate_table(tmp_path: Path) -> None:
+    apps = tmp_path / "image/usr/apps"
+    write_app(apps, "launcher-fixture", "launcher-fixture", "/usr/apps/launcher-fixture/run")
+    write_app(apps, "alpha-app", "alpha-app", "/usr/apps/alpha-app/start")
+    run_rootfs_task(tmp_path / "image")
+    table = tmp_path / "image/etc/albox/spawn.table"
+    assert table.read_text() == (
+        "alpha-app\t/usr/apps/alpha-app/start\n"
+        "launcher-fixture\t/usr/apps/launcher-fixture/run\n"
+    )
+    assert table.stat().st_mode & 0o777 == 0o644
+    print("ROOTFS_SPAWN_TABLE_MULTI_APP PASS")
+
+
+def test_rootfs_class_writes_empty_table_without_apps_dir(tmp_path: Path) -> None:
+    image = tmp_path / "image"
+    run_rootfs_task(image)
+    table = image / "etc/albox/spawn.table"
+    assert table.read_text() == ""
+    assert table.stat().st_mode & 0o777 == 0o644
+    print("ROOTFS_SPAWN_TABLE_EMPTY PASS")
+
+
+def test_rootfs_class_fails_on_mismatched_app_id(tmp_path: Path) -> None:
+    apps = tmp_path / "image/usr/apps"
+    write_app(apps, "alpha-app", "wrong-id", "/usr/apps/alpha-app/start")
+    with pytest.raises(FatalError, match="must match directory alpha-app"):
+        run_rootfs_task(tmp_path / "image")
+
+
+def test_recipe_and_class_wiring_and_no_old_launcher() -> None:
+    recipe = RECIPE.read_text()
+    spawn_class = SPAWN_CLASS.read_text()
+    assert "/etc/albox/spawn.table" not in recipe
+    assert "ROOTFS_POSTPROCESS_COMMAND:append" in spawn_class
+    assert "do_rootfs[file-checksums]" in spawn_class
+    all_files = [path for path in RECIPE_DIR.rglob("*") if path.is_file()]
+    relative_names = [path.relative_to(RECIPE_DIR).as_posix() for path in all_files]
+    assert not any("albox-launcher-wayland" in name for name in relative_names)
+    assert not any(Path(name).name in {"albox-launcher", "launcher"} for name in relative_names)
+    print("FIXTURE_NOT_OLD_LAUNCHER PASS")
