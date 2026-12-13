@@ -16,7 +16,7 @@ FIXTURE_PATH=${FIXTURE_PATH:-/usr/apps/launcher-fixture/launcher-fixture}
 FIXTURE_DIR=${FIXTURE_PATH%/*}
 PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}
 RUN_TAG=managed-smoke-$$ RUN_DIR=$RUN_ROOT/managed-smoke-$$ DETAILS=$RUN_ROOT/managed-smoke-$$/details
-CONFIRM_FILE=$RUN_ROOT/managed-smoke-$$/tty-confirm
+CONFIRM_FILE=${CONFIRM_FILE:-$RUN_DIR/tty-confirm}
 CONTROL=$RUN_ROOT/albox-compositor/control.sock REGISTRY=$RUN_ROOT/albox/registry.sock
 SPAWN=$RUN_ROOT/albox-spawn/spawn.sock DISPATCHER=$RUN_ROOT/albox/dispatcher.sock
 WITNESS_DIR=$RUN_DIR/witness FIXTURE_PID= LEFT=
@@ -234,6 +234,23 @@ no_fallback_case(){
  restore_launcher "$1"; teardown_launcher; off=$(settled_offset)
  start_registry "$2" "$3"; restart_dispatcher; expect_launcher_failure "$1" "$4" "$off"
 }
+check_backoff(){
+ d1=0 d2=0 d3=0 d4=0 d5=0
+ kill_fixture(){ fpid=$1; KILL_AT=$(now_ms); signal_process KILL "$fpid" || :; deadline=$((KILL_AT+REAP_AFTER_KILL_S*1000)); while { [ -n "$(proc_status "$fpid")" ] || is_zombie "$fpid"; } && [ "$(now_ms)" -lt "$deadline" ]; do sleep .05; done; { [ -z "$(proc_status "$fpid")" ] && ! is_zombie "$fpid"; } || fail 'fixture not reaped after kill'; }
+ await_fixture(){ deadline=$(( $(now_ms)+12000 )); while [ "$(now_ms)" -lt "$deadline" ]; do [ -n "$(fixture_pids)" ] && { RESTART_AT=$(now_ms); return; }; sleep .05; done; fail 'fixture did not restart during backoff'; }
+ check_delay(){ if [ "$2" -lt "$3" ]; then fail "backoff too fast $1=$2"; elif [ "$2" -gt "$4" ]; then fail "backoff too slow $1=$2"; fi; }
+ fpid=$FIXTURE_PID; kill_fixture "$fpid"; await_fixture; d1=$((RESTART_AT-KILL_AT)); check_delay d1 "$d1" 200 1500
+ fpid=$(fixture_pids); kill_fixture "$fpid"; await_fixture; d2=$((RESTART_AT-KILL_AT)); check_delay d2 "$d2" 950 2500
+ sleep "$((FAST_FAILURE_S+1))"; [ -n "$(fixture_pids)" ] || fail 'fixture did not stay alive after slow failure'
+ for n in 3 4 5; do fpid=$(fixture_pids); kill_fixture "$fpid"; await_fixture; d=$((RESTART_AT-KILL_AT)); check_delay "d$n" "$d" 4950 6500; eval "d$n=$d"; done
+ off=$(log_offset "$RUN_DIR/compositor.log"); fpid=$(fixture_pids); kill_fixture "$fpid"; deadline=$(( $(now_ms)+CRASH_LOOP_OBSERVE_S*1000 )); while [ "$(now_ms)" -lt "$deadline" ]; do [ -z "$(fixture_pids)" ] || fail 'fixture restarted during crash loop'; sleep .05; done
+ [ "$(lines_after "$RUN_DIR/compositor.log" "$off" | grep -Fc 'kind=ERROR_SCREEN')" -ge 1 ] || fail 'crash loop error screen missing'
+ report "LAUNCHER_BACKOFF_TIMING ms=$d1,$d2,$d3,$d4,$d5"; report 'LAUNCHER_BACKOFF PASS'; report 'LAUNCHER_CRASH_LOOP_ERROR PASS'
+}
+wait_chord(){ note 'CHORD_PROMPT press ctrl+alt+shift+backspace on the board keyboard'; deadline=$(( $(now_ms)+CHORD_WAIT_S*1000 )); while [ ! -e "$RUN_ROOT/albox/stop" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; [ -e "$RUN_ROOT/albox/stop" ] || fail 'chord timeout'; }
+tty_evidence(){ detail "TTY_ACTIVE=$(cat /sys/class/tty/tty0/active 2>/dev/null || :)"; detail "GETTY_PIDS=$(pidof getty 2>/dev/null || :)"; }
+confirm_tty(){ note "TTY_PROMPT confirm the tty1 login prompt is visible on HDMI: write y or n to $CONFIRM_FILE"; deadline=$(( $(now_ms)+CONFIRM_WAIT_S*1000 )); while [ ! -s "$CONFIRM_FILE" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .5; done; [ -s "$CONFIRM_FILE" ] || { sleep .1; [ -s "$CONFIRM_FILE" ]; } || fail 'tty confirm timeout'; IFS= read -r answer < "$CONFIRM_FILE" || :; [ "$answer" = y ] || fail "tty not confirmed answer=$answer"; }
+check_recovery(){ wait_chord; [ -e "$RUN_ROOT/albox/stop" ] || fail 'recovery stop flag missing'; deadline=$(( $(now_ms)+STOP_WAIT_S*1000 )); while is_alive "$compositor_PID" && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; is_alive "$compositor_PID" && fail 'compositor did not exit after chord'; rc=0; wait "$compositor_PID" 2>/dev/null || rc=$?; compositor_PID=; [ "$rc" = 0 ] || fail "compositor exited nonzero rc=$rc"; [ "$(grep -Fc "RECOVERY_STOP_FLAG_WRITTEN path=$RUN_ROOT/albox/stop" "$RUN_DIR/compositor.log")" = 1 ] || fail 'recovery stop flag missing or duplicated'; [ "$(grep -Fc "BOARD_SHUTDOWN" "$RUN_DIR/compositor.log")" = 1 ] || fail 'compositor shutdown log missing or duplicated'; [ "$(grep -Fc BOARD_DRM_TEARDOWN "$RUN_DIR/compositor.log")" = 1 ] || fail 'compositor drm teardown missing or duplicated'; report 'RECOVERY_STOP_FLAG PASS'; confirm_tty; tty_evidence; report 'RECOVERY_TTY PASS'; }
 check_no_fallback(){
  no_fallback_case corrupt corrupt launcher-fixture registry_corrupt
  no_fallback_case unknown unknown launcher-fixture unknown_key
@@ -302,14 +319,14 @@ cleanup(){
  remove_plants || :
  if [ "$RUNTIME_CREATED" = 1 ]; then rm -rf "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher" "$RUN_ROOT/albox-spawn"; fi
  if [ "$RUN_DIR_CREATED" = 1 ]; then rm -rf "$RUN_DIR"; fi
- if [ "$SEATD_STOCK_WAS_RUNNING" = 1 ]; then note 'cleanup: restoring stock seatd'; stock_seatd start >/dev/null 2>&1 || :; else note 'cleanup: stock seatd was not running'; fi
+ if [ "$SEATD_STOCK_WAS_RUNNING" = 1 ]; then note 'cleanup: restoring stock seatd'; stock_seatd start >/dev/null 2>&1 || :; fi
  exit "$status"
 }
 run_phases(){
  check_build; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; : > "$DETAILS"
  preflight; setup_runtime; start_stack; check_uids; check_sockets; check_public_socket_off; check_fixture_up "$CONTENT_START_OFFSET"
- check_label_deny; check_spawn_kill_on_disconnect; check_no_fallback; check_manifest_only; restore_normal; check_clean_stop
- note 'MANAGED_SMOKE_PARTIAL phases=preflight,uids,sockets,public_socket_off,fixture_up,label_deny,spawn_kill_on_disconnect,no_fallback,manifest_only,restore_normal,clean_stop'; exit 3
+ check_label_deny; check_spawn_kill_on_disconnect; check_backoff; check_no_fallback; check_manifest_only; restore_normal; check_recovery; check_clean_stop
+ note "MANAGED_SMOKE_OK build=$EXPECTED_BUILD"; exit 0
 }
 if [ "${SMOKE_SOURCE_ONLY:-}" = 1 ]; then return 0; fi
 trap cleanup EXIT INT TERM

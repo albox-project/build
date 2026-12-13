@@ -12,6 +12,8 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
@@ -23,7 +25,7 @@ BUSYBOX = shutil.which("busybox")
 needs_busybox = pytest.mark.skipif(BUSYBOX is None, reason="busybox not installed")
 PIN = "9b57675796393c2eb17c063bc7ddd5192c6eb660"
 SEAMS = {"as_root", "as_sys", "as_app", "user_uid", "proc_status", "sock_stat",
-         "now_ms", "wait_chord", "tty_evidence"}
+         "now_ms", "tty_evidence"}
 ROLES = ("seatd", "spawn", "registry", "compositor", "dispatcher")
 
 STUB = r'''import os, select, signal, socket, struct, sys, time
@@ -165,12 +167,30 @@ def role_spawn():
         if MODE == "spawn_no_reap":
             return
         try:
-            while os.waitpid(-1, os.WNOHANG)[0]:
-                pass
+            while True:
+                pid, _ = os.waitpid(-1, os.WNOHANG)
+                if not pid:
+                    break
+                for c, kids in list(serve_conns.items()):
+                    if pid in kids:
+                        kids.remove(pid)
+                        try:
+                            c.sendall(f"exited {pid}\n".encode())
+                        except OSError:
+                            pass
+                        break
         except ChildProcessError:
             pass
 
-    serve(s, on_conn=lambda c: [], on_data=on_data, on_eof=on_eof, tick=reap)
+    serve_conns = {}
+    def remember(c):
+        kids = []
+        serve_conns[c] = kids
+        return kids
+    def forget(c, kids):
+        serve_conns.pop(c, None)
+
+    serve(s, on_conn=remember, on_data=on_data, on_eof=on_eof, tick=reap)
     if MODE != "spawn_socket_left" and os.path.exists(path):
         os.unlink(path)
     sys.exit(1 if MODE == "spawn_nonzero_exit" else 0)
@@ -209,6 +229,16 @@ def role_compositor():
     while not STOP:
         # The real compositor accepts a connection only while it has no session.
         ready, _, _ = select.select([sess or s], [], [], 0.05)
+        trigger = f"{STATE}/chord_trigger"
+        if os.path.exists(trigger):
+            stop = f"{RUN_ROOT}/albox/stop"
+            open(stop, "w").close()
+            if MODE != "no_stop_flag_log": log(f"RECOVERY_STOP_FLAG_WRITTEN path={stop}")
+            if MODE == "stop_flag_duplicated": log(f"RECOVERY_STOP_FLAG_WRITTEN path={stop}")
+            if MODE != "no_shutdown_log": log("BOARD_SHUTDOWN signal=chord")
+            if MODE != "no_teardown_log": log("BOARD_DRM_TEARDOWN connector=HDMI-A-1")
+            if MODE != "compositor_no_exit_on_chord":
+                sys.exit(1 if MODE == "compositor_nonzero_exit" else 0)
         for r in ready:
             if r is s:
                 c, _ = s.accept()
@@ -330,12 +360,65 @@ def role_dispatcher():
         ctl.sendall(b"clear\n")
         if MODE != "no_content":
             ctl.sendall(b"content\n")
+    if MODE == "stale_error_screen": ctl.sendall(b"error stale-pre-k6\n")
     if MODE == "sigterm_hang":
         while True:
             time.sleep(1)
-    serve(d)
+    scale = float(os.environ.get("STUB_TIME_SCALE", "1"))
+    fast_s = float(os.environ.get("FAST_FAILURE_S", "10"))
+    launched_at = time.monotonic()
+    step, fast_fails, relaunch_at, crashed, sp_buf, die_at = 0, [], None, False, b"", None
+    conns = {}
+    while not STOP:
+        readers = [d, *conns]
+        if sp is not None:
+            readers.append(sp)
+        ready, _, _ = select.select(readers, [], [], 0.02)
+        for r in ready:
+            if r is d:
+                c, _ = d.accept(); conns[c] = None
+            elif r is sp:
+                data = sp.recv(4096)
+                if not data:
+                    sp.close(); sp = None
+                else:
+                    sp_buf += data
+                    while b"\n" in sp_buf:
+                        line, sp_buf = sp_buf.split(b"\n", 1)
+                        if line.startswith(b"exited ") and not crashed and relaunch_at is None:
+                            now = time.monotonic()
+                            lived = (now - launched_at) * scale
+                            if lived < fast_s:
+                                fast_fails = [t for t in fast_fails if (now-t)*scale <= 60]
+                                fast_fails.append(now)
+                                if len(fast_fails) >= 3:
+                                    crashed = True
+                                    if MODE not in ("no_crash_loop_error", "stale_error_screen"): ctl.sendall(b"error launcher-crash-loop\n")
+                                    if MODE == "restart_during_crash_loop": relaunch_at = now + 0.1 / scale
+                            else:
+                                fast_fails = []
+                            if MODE == "no_restart_backoff":
+                                crashed = True
+                            if not crashed:
+                                delay = [0.25, 1.0, 5.0][min(step, 2)]
+                                if MODE == "backoff_too_fast": delay = 0.05
+                                if MODE == "backoff_too_slow": delay = 2.0
+                                if lived < fast_s: step += 1
+                                relaunch_at = now + delay / scale
+            else:
+                data = r.recv(4096)
+                if not data:
+                    conns.pop(r, None); r.close()
+        if relaunch_at is not None and time.monotonic() >= relaunch_at and sp is not None and not STOP:
+            relaunch_at = None; launched_at = time.monotonic()
+            sp.sendall(f"launch {lid}\n".encode())
+            if MODE == "die_after_slow_failure" and step >= 2: die_at = launched_at + 0.2
+        if die_at is not None and time.monotonic() >= die_at and sp is not None:
+            die_at = None; crashed = True
+            sp.sendall(b"stop_all\n")
     if sp:
-        sp.sendall(b"stop_all\n")
+        try: sp.sendall(b"stop_all\n")
+        except OSError: pass
 
 
 def connect_to(path, secs):
@@ -363,6 +446,9 @@ def main():
 
 def helper(cmd, a):
     """Host-side seam bodies: real /proc and stat data with board identities."""
+    if cmd == "now_ms":
+        print(int(time.monotonic() * 1000 * float(os.environ.get("STUB_TIME_SCALE", "1"))))
+        return 0
     if cmd == "uid":
         print(1000 if (a == "albox" and MODE == "uid_mismatch") else {"albox": 1500, "albox-sys": 1501}.get(a, ""))
         return 0
@@ -415,6 +501,9 @@ def helper(cmd, a):
     return 0
 
 
+if sys.argv[1] == "now_ms":
+    print(int(time.monotonic() * 1000 * float(os.environ.get("STUB_TIME_SCALE", "1"))))
+    sys.exit(0)
 if sys.argv[1] in ("uid", "stat", "status"):
     sys.exit(helper(sys.argv[1], sys.argv[2]))
 main()
@@ -429,6 +518,8 @@ as_app(){ $SEAM_EXEC env STUB_UID=1500 sh -c "$1"; }
 user_uid(){ "$PYTHON" -I -S "$STUB" uid "$1"; }
 proc_status(){ "$PYTHON" -I -S "$STUB" status "$1"; }
 sock_stat(){ "$PYTHON" -I -S "$STUB" stat "$1"; }
+now_ms(){ "$PYTHON" -I -S "$STUB" now_ms; }
+tty_evidence(){ :; }
 trap cleanup EXIT INT TERM
 eval "${DRIVER_TAIL:-run_phases}"
 '''
@@ -506,16 +597,29 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
         RUN_ROOT=str(run), BIN_DIR=str(binp), ETC_DIR=str(etc), FIXTURE_PATH=str(fixture),
         PLANT_ROOTS=f"{work}/plant1 {work}/plant2/apps", FAKE_REGISTRY=str(registry),
         EXPECTED_BUILD="build-1", EXPECTED_COMPOSITOR_HASH=PIN,
-        FIXTURE_UP_S="2", REAP_WAIT_S="1", STOP_WAIT_S="1", PROBE_S="1", ROOT_PROBE_S="1",
-        REASON_WAIT_S="1", NO_START_OBSERVE_S="1", ALBOX_REGISTRY_BUDGET_MS="300",
+        FAST_FAILURE_S="3", STUB_TIME_SCALE="5", FIXTURE_UP_S="10", REAP_WAIT_S="5", STOP_WAIT_S="5", PROBE_S="1", ROOT_PROBE_S="1",
+        REASON_WAIT_S="5", NO_START_OBSERVE_S="5", CRASH_LOOP_OBSERVE_S="3", REAP_AFTER_KILL_S="5", CHORD_WAIT_S="5", CONFIRM_WAIT_S="5", ALBOX_REGISTRY_BUDGET_MS="300",
     )
     if tail:
         environ["DRIVER_TAIL"] = tail
     environ.update({k: v.replace("@WORK@", str(work)) for k, v in (env or {}).items()})
     proc = subprocess.Popen([BUSYBOX, "sh", "-c", DRIVER], env=environ, text=True, start_new_session=True,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    output = []
+    def answer_tty(path):
+        time.sleep(float(environ.get("TTY_DELAY_S", "0.1")))
+        with open(path, "w") as f: f.write(environ.get("TTY_ANSWER", "y") + "\n")
+    def read_output():
+        for line in proc.stdout:
+            output.append(line)
+            if line.startswith("CHORD_PROMPT ") and mode != "chord_timeout":
+                (state / "chord_trigger").touch()
+            if line.startswith("TTY_PROMPT "):
+                path = line.strip().split("write y or n to ", 1)[-1]
+                threading.Thread(target=answer_tty, args=(path,), daemon=True).start()
+    reader = threading.Thread(target=read_output, daemon=True); reader.start()
     try:
-        out, err = proc.communicate(timeout=40)
+        proc.wait(timeout=40); reader.join(timeout=2); err = proc.stderr.read(); out = "".join(output)
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)
         raise
@@ -543,7 +647,9 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
 SUCCESS_MARKERS = (
     "BUILD_OK", "PACKAGES_OK", "PREFLIGHT_OK", "MANAGED_UIDS_OK", "SOCKETS_OK",
     "PUBLIC_SOCKET_OFF PASS", "SPAWN_DROP_PRIVS PASS", "FIXTURE_FIRST_BUFFER PASS",
-    "CLEAN_STOP PASS", "MANAGED_SMOKE_PARTIAL", "BOARD_UID_TABLE seatd=0 spawn=0",
+    "CLEAN_STOP PASS", "BOARD_UID_TABLE seatd=0 spawn=0",
+    "LAUNCHER_BACKOFF_TIMING ms=", "LAUNCHER_BACKOFF PASS", "LAUNCHER_CRASH_LOOP_ERROR PASS",
+    "RECOVERY_STOP_FLAG PASS", "RECOVERY_TTY PASS", "MANAGED_SMOKE_OK build=build-1",
     "FIRST_FRAME_DELTA ms=", "MANAGED_LABEL_DENY PASS", "SPAWN_KILL_ON_DISCONNECT PASS", "APP_REAP PASS",
     "NO_FALLBACK_ERROR PASS", "MANIFEST_ONLY PASS",
 )
@@ -556,12 +662,10 @@ def init_log(result):
 
 def assert_success(result):
     out = result.stdout
-    assert result.returncode == 3, out + result.stderr
+    assert result.returncode == 0, out + result.stderr
     for marker in SUCCESS_MARKERS:
         assert out.count(marker) == 1, (marker, out)
-    assert "SMOKE_FAIL" not in out and "MANAGED_SMOKE_OK" not in out
-    assert ("phases=preflight,uids,sockets,public_socket_off,fixture_up,label_deny,spawn_kill_on_disconnect,"
-            "no_fallback,manifest_only,restore_normal,clean_stop") in out
+    assert "SMOKE_FAIL" not in out and out.rstrip().endswith("MANAGED_SMOKE_OK build=build-1")
 
 
 def out_has_once(result, marker):
@@ -596,7 +700,7 @@ def test_smoke_syntax_and_pins():
                     'PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}', "SEAM_EXEC=${SEAM_EXEC:-}"):
         assert default in script
     assert "b9f5a1e" in script
-    assert "MANAGED_SMOKE_OK" not in script and "check_managed_contract" not in script
+    assert "MANAGED_SMOKE_PARTIAL" not in script and "MANAGED_SMOKE_OK" in script and "check_managed_contract" not in script
     seams = subprocess.run(["rg", "-n", r"su -s|/proc/|kill -0|kill -KILL", str(SCRIPT)],
                            text=True, capture_output=True).stdout.splitlines()
     allowed = ("as_sys()", "as_app()", "proc_status()", "now_ms()", "for d in /proc/")
@@ -924,8 +1028,50 @@ def refusal_fragments():
         yield text, [p for p in parts if len(p) >= 4]
 
 
+BACKOFF = "; check_backoff"
+RECOVERY = "; check_recovery"
+C3_ROWS = [
+ ("backoff_too_fast", "backoff_too_fast", {}, BACKOFF, "backoff too fast "),
+ ("backoff_too_slow", "backoff_too_slow", {}, BACKOFF, "backoff too slow "),
+ ("no_crash_loop_error", "no_crash_loop_error", {}, BACKOFF, "crash loop error screen missing"),
+ ("stale_error_screen", "stale_error_screen", {}, BACKOFF, "crash loop error screen missing"),
+ ("fixture_not_reaped_after_kill", "spawn_no_reap", {"REAP_AFTER_KILL_S":"1"}, BACKOFF, "fixture not reaped after kill"),
+ ("fixture_no_restart_backoff", "no_restart_backoff", {"REAP_AFTER_KILL_S":"1"}, BACKOFF, "fixture did not restart during backoff"),
+ ("fixture_died_after_slow_failure", "die_after_slow_failure", {}, BACKOFF, "fixture did not stay alive after slow failure"),
+ ("fixture_restarted_crash_loop", "restart_during_crash_loop", {}, BACKOFF, "fixture restarted during crash loop"),
+ ("chord_timeout", "chord_timeout", {}, RECOVERY, "chord timeout"),
+ ("stop_flag_duplicated", "stop_flag_duplicated", {}, RECOVERY, "recovery stop flag missing or duplicated"),
+ ("no_stop_flag_log", "no_stop_flag_log", {}, RECOVERY, "recovery stop flag missing or duplicated"),
+ ("no_shutdown_log", "no_shutdown_log", {}, RECOVERY, 'compositor shutdown log missing or duplicated'),
+ ("no_teardown_log", "no_teardown_log", {}, RECOVERY, "compositor drm teardown missing or duplicated"),
+ ("compositor_nonzero_exit", "compositor_nonzero_exit", {}, RECOVERY, "compositor exited nonzero rc="),
+ ("compositor_did_not_exit_after_chord", "compositor_no_exit_on_chord", {"STOP_WAIT_S":"1"}, RECOVERY, "compositor did not exit after chord"),
+ ("tty_not_confirmed", "", {"TTY_ANSWER":"n"}, RECOVERY, "tty not confirmed answer=n"),
+ ("tty_confirm_garbage", "", {"TTY_ANSWER":"garbage"}, RECOVERY, "tty not confirmed answer=garbage"),
+ ("tty_confirm_timeout", "", {"TTY_DELAY_S":"20"}, RECOVERY, "tty confirm timeout"),
+ ("confirm_after_deadline", "", {"CONFIRM_WAIT_S":"2", "TTY_DELAY_S":"0.8"}, RECOVERY, "tty confirm timeout"),
+]
+
+@needs_busybox
+@pytest.mark.parametrize("name,mode,env,tail,message", C3_ROWS, ids=[r[0] for r in C3_ROWS])
+def test_c3_rows(tmp_path, name, mode, env, tail, message):
+    assert_fails(run_smoke(tmp_path, mode, env=env, tail=CORE + tail), message)
+
+@needs_busybox
+def test_confirm_late_inside_deadline(tmp_path):
+    result = run_smoke(tmp_path, tail=CORE + RECOVERY, env={"CONFIRM_WAIT_S":"10", "TTY_DELAY_S":"0.4"})
+    assert result.returncode == 0 and out_has_once(result, "RECOVERY_STOP_FLAG PASS")
+    assert out_has_once(result, "RECOVERY_TTY PASS")
+
+@needs_busybox
+def test_late_fail_full_flow(tmp_path):
+    result = run_smoke(tmp_path, "spawn_socket_left")
+    assert_fails(result, "spawn socket left after stop")
+
+
+
 def test_every_refusal_has_row():
-    rows = [r[-1] for r in C2_ROWS] + [r[2] for r in FAILURES] + [p[4] for p in PREFLIGHT] + [p[4] for p in PERMISSION] + [r[1] for r in STOCK_ROWS] + [FIXTURE_RUNNING]
+    rows = [r[-1] for r in C2_ROWS] + [r[2] for r in FAILURES] + [r[-1] for r in C3_ROWS] + [p[4] for p in PREFLIGHT] + [p[4] for p in PERMISSION] + [r[1] for r in STOCK_ROWS] + [FIXTURE_RUNNING]
     texts = ["\0".join((r,) if isinstance(r, str) else r) for r in rows]
     unmatched = [t for t, frags in refusal_fragments() if frags and not any(all(f in x for f in frags) for x in texts)]
     assert not unmatched, unmatched

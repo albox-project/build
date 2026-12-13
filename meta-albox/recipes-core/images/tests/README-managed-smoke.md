@@ -8,23 +8,31 @@ Before running it, copy a development build of `fake-registry` to
 ssh root@<z8> 'EXPECTED_BUILD=<stamp> EXPECTED_COMPOSITOR_HASH=9b57675796393c2eb17c063bc7ddd5192c6eb660 FAKE_REGISTRY=/run/fake-registry sh -s' < smoke_managed_z8.sh
 ```
 
-The board run waits for C3: the script covers the lifecycle core and the C2
-security phases (preflight, uids, sockets, public socket off, fixture first
-buffer, label deny, spawn kill-on-disconnect, no-fallback, manifest-only,
-restore, clean stop). An early run therefore ends with
-`MANAGED_SMOKE_PARTIAL phases=preflight,uids,sockets,public_socket_off,fixture_up,label_deny,spawn_kill_on_disconnect,no_fallback,manifest_only,restore_normal,clean_stop`
-and exit status 3. That is expected and is not a pass; `MANAGED_SMOKE_OK` is
-printed only by the complete script. Backoff and recovery phases stay in C3.
+Connect a USB keyboard and watch HDMI throughout the run. When prompted, press
+`ctrl+alt+shift+backspace` to exercise recovery. In a second shell, confirm the
+tty1 login prompt visible on HDMI:
 
-Use a USB keyboard and watch HDMI. The test refuses active managed services and
-existing runtime paths, so do not run it on a live system. It starts and stops
-its own seatd and daemons, then restores stock seatd if it was running
-beforehand. It does not install the script or change boot config.
+```sh
+ssh root@<z8> 'echo y > /run/managed-smoke-<pid>/tty-confirm'
+```
 
-Board markers so far: `MANAGED_UIDS_OK`, `SOCKETS_OK`, `PUBLIC_SOCKET_OFF PASS`,
-`SPAWN_DROP_PRIVS PASS`, `FIXTURE_FIRST_BUFFER PASS`, `MANAGED_LABEL_DENY PASS`,
-`SPAWN_KILL_ON_DISCONNECT PASS`, `APP_REAP PASS`, `NO_FALLBACK_ERROR PASS`,
-`MANIFEST_ONLY PASS` and `CLEAN_STOP PASS`.
+Replace `<pid>` with the run directory suffix printed in `TTY_PROMPT`. The test
+refuses active managed services and existing runtime paths, so do not run it on
+a live system. It starts and stops its own seatd and daemons, then restores stock
+seatd if it was running beforehand. It does not install the script or change
+boot config.
+
+The manifest phase temporarily plants under `/mnt/data/apps/evil` and
+`/opt/apps/evil`; cleanup removes only paths created by this run.
+
+Board markers: `BUILD_OK`, `PACKAGES_OK`, `PREFLIGHT_OK`, `MANAGED_UIDS_OK`,
+`SOCKETS_OK`, `PUBLIC_SOCKET_OFF PASS`, `SPAWN_DROP_PRIVS PASS`,
+`FIXTURE_FIRST_BUFFER PASS`, `MANAGED_LABEL_DENY PASS`,
+`SPAWN_KILL_ON_DISCONNECT PASS`, `APP_REAP PASS`, `LAUNCHER_BACKOFF_TIMING`,
+`LAUNCHER_BACKOFF PASS`, `LAUNCHER_CRASH_LOOP_ERROR PASS`,
+`NO_FALLBACK_ERROR PASS`, `MANIFEST_ONLY PASS`, `RECOVERY_STOP_FLAG PASS`,
+`RECOVERY_TTY PASS`, `CLEAN_STOP PASS`, ending with
+`MANAGED_SMOKE_OK build=<stamp>`.
 
 C2 notes:
 
