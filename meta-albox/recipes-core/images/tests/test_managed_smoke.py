@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -77,11 +78,14 @@ def serve(listener, on_conn=None, on_data=None, on_eof=None, tick=None):
     """Select loop until SIGTERM; conns maps socket -> peer state."""
     conns = {}
     while not STOP:
-        ready, _, _ = select.select([listener, *conns], [], [], 0.05)
+        for dead in [s for s in conns if s.fileno() < 0]:  # a callback may close a registered peer
+            del conns[dead]
+        ready, _, _ = select.select([listener, *conns], [], [], 0.01)
         for s in ready:
             if s is listener:
                 c, _ = s.accept()
-                conns[c] = on_conn(c) if on_conn else None
+                state = on_conn(c) if on_conn else None
+                conns[c] = state  # a peer on_conn refused is closed; pruned before select
             else:
                 data = s.recv(4096)
                 if data:
@@ -97,7 +101,7 @@ def serve(listener, on_conn=None, on_data=None, on_eof=None, tick=None):
 
 
 def role_seatd():
-    s = listen(f"{RUN_ROOT}/seatd.sock", 0o660)
+    s = listen(f"{RUN_ROOT}/seatd.sock", 0o770)
     serve(s)
 
 
@@ -119,10 +123,13 @@ role_linger = role_fixture
 
 def role_spawn():
     path = arg("--socket")
+    client_uid = int(arg("--client-uid", "0"))
     s = listen(path, 0o666 if MODE == "spawn_socket_mode" else 0o600)
     py = sys.executable
 
     def launch(lid):
+        if lid == "launcher-fixture" and client_uid == 1500:
+            return []  # launch.rs:123 refuses a client uid equal to the target uid
         argv = {"launcher-fixture": [FIXTURE, "-I", HERE, "fixture"]}.get(lid)
         if lid == "evil":
             run = f"{PLANT_ROOT}/evil/run"
@@ -157,6 +164,7 @@ def role_spawn():
                 kill_kids(kids)
 
     def on_eof(c, kids):
+        forget(c, kids)
         if MODE in ("fixture_survives", "no_kill_on_disconnect"):
             return
         kill_kids(kids)
@@ -176,14 +184,18 @@ def role_spawn():
                         kids.remove(pid)
                         try:
                             c.sendall(f"exited {pid}\n".encode())
-                        except OSError:
-                            pass
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass  # the peer closed first; EBADF (a stale, locally closed peer) must surface
                         break
         except ChildProcessError:
             pass
 
     serve_conns = {}
     def remember(c):
+        # daemon.rs:77: only the configured client uid is served; uid 0 never matches.
+        if client_uid == 0 or peer_uid(c) != client_uid:
+            c.close()
+            return None
         kids = []
         serve_conns[c] = kids
         return kids
@@ -373,7 +385,7 @@ def role_dispatcher():
         readers = [d, *conns]
         if sp is not None:
             readers.append(sp)
-        ready, _, _ = select.select(readers, [], [], 0.02)
+        ready, _, _ = select.select(readers, [], [], 0.01)
         for r in ready:
             if r is d:
                 c, _ = d.accept(); conns[c] = None
@@ -446,9 +458,6 @@ def main():
 
 def helper(cmd, a):
     """Host-side seam bodies: real /proc and stat data with board identities."""
-    if cmd == "now_ms":
-        print(int(time.monotonic() * 1000 * float(os.environ.get("STUB_TIME_SCALE", "1"))))
-        return 0
     if cmd == "uid":
         print(1000 if (a == "albox" and MODE == "uid_mismatch") else {"albox": 1500, "albox-sys": 1501}.get(a, ""))
         return 0
@@ -458,7 +467,7 @@ def helper(cmd, a):
         except OSError:
             return 1
         base = os.path.basename(a)
-        owner = {"seatd.sock": "root:seatd", "albox-spawn": "root:root"}.get(base, "albox-sys:albox-sys")
+        owner = {"seatd.sock": "root:seatd", "albox-spawn": "root:root", "spawn.sock": "albox-sys:root"}.get(base, "albox-sys:albox-sys")
         if base == "albox-spawn" and MODE == "spawn_dir":
             owner = "albox-sys:albox-sys"
         if (base, MODE) in (("seatd.sock", "seatd_socket_group"), ("albox-compositor", "control_dir_mode"),
@@ -501,9 +510,6 @@ def helper(cmd, a):
     return 0
 
 
-if sys.argv[1] == "now_ms":
-    print(int(time.monotonic() * 1000 * float(os.environ.get("STUB_TIME_SCALE", "1"))))
-    sys.exit(0)
 if sys.argv[1] in ("uid", "stat", "status"):
     sys.exit(helper(sys.argv[1], sys.argv[2]))
 main()
@@ -516,9 +522,9 @@ as_root(){ $SEAM_EXEC env STUB_UID=0 "$@"; }
 as_sys(){ $SEAM_EXEC env STUB_UID=1501 sh -c "$1"; }
 as_app(){ $SEAM_EXEC env STUB_UID=1500 sh -c "$1"; }
 user_uid(){ "$PYTHON" -I -S "$STUB" uid "$1"; }
-proc_status(){ "$PYTHON" -I -S "$STUB" status "$1"; }
+proc_status(){ [ -r "/proc/$1/status" ] && "$PYTHON" -I -S "$STUB" status "$1" || :; }
 sock_stat(){ "$PYTHON" -I -S "$STUB" stat "$1"; }
-now_ms(){ "$PYTHON" -I -S "$STUB" now_ms; }
+now_ms(){ awk -v s="${STUB_TIME_SCALE:-1}" '{printf "%.0f\n",$1*1000*s}' /proc/uptime; }
 tty_evidence(){ :; }
 trap cleanup EXIT INT TERM
 eval "${DRIVER_TAIL:-run_phases}"
@@ -663,6 +669,7 @@ def init_log(result):
 def assert_success(result):
     out = result.stdout
     assert result.returncode == 0, out + result.stderr
+    assert "compositor.log" not in result.stderr, result.stderr  # log_offset on a missing file
     for marker in SUCCESS_MARKERS:
         assert out.count(marker) == 1, (marker, out)
     assert "SMOKE_FAIL" not in out and out.rstrip().endswith("MANAGED_SMOKE_OK build=build-1")
@@ -716,6 +723,147 @@ def test_smoke_syntax_and_pins():
         pytest.skip("shellcheck is not installed")
 
 
+def test_spawn_refuses_foreign_peer_uid(tmp_path):
+    stub = tmp_path / "stub.py"
+    stub.write_text(STUB)
+    (tmp_path / "state").mkdir()
+    sock = tmp_path / "spawn.sock"
+    env = {**os.environ, "RUN_ROOT": str(tmp_path), "STUB_STATE": str(tmp_path / "state"), "STUB_UID": "0"}
+    probe = ("import socket,sys;s=socket.socket(socket.AF_UNIX);s.connect(sys.argv[1]);s.settimeout(1)\n"
+             "try: print('eof' if s.recv(1)==b'' else 'data')\n"
+             "except socket.timeout: print('open')")
+    daemon = subprocess.Popen([sys.executable, "-I", str(stub), "spawn", "--socket", str(sock),
+                               "--client-uid", "1501"], env=env)
+    try:
+        for _ in range(100):
+            if sock.exists():
+                break
+            time.sleep(0.05)
+
+        def peer(uid):
+            return subprocess.run([sys.executable, "-c", probe, str(sock)], env={**env, "STUB_UID": uid},
+                                  capture_output=True, text=True, timeout=10).stdout.strip()
+
+        assert peer("1500") == "eof"   # foreign uid refused
+        assert peer("0") == "eof"      # root is not the client either
+        assert daemon.poll() is None   # refusal does not take the daemon down
+        assert peer("1501") == "open"  # the configured client is served
+    finally:
+        daemon.kill()
+        daemon.wait()
+
+
+def test_spawn_forgets_disconnected_peer(tmp_path):
+    # on_eof must forget the peer: a surviving child of a disconnected client is reaped without
+    # writing "exited" to the closed socket (EBADF), which would take the daemon down.
+    stub = tmp_path / "stub.py"
+    stub.write_text(STUB)
+    (tmp_path / "state").mkdir()
+    fixture = tmp_path / "fixture.sh"
+    pidfile = tmp_path / "fixture.pid"
+    fixture.write_text(f"#!/bin/sh\necho $$ > {pidfile}\nexec sleep 60\n")
+    fixture.chmod(0o755)
+    sock = tmp_path / "spawn.sock"
+    env = {**os.environ, "RUN_ROOT": str(tmp_path), "STUB_STATE": str(tmp_path / "state"), "STUB_UID": "1501",
+           "STUB_MODE": "no_kill_on_disconnect", "FIXTURE_PATH": str(fixture)}
+    probe = ("import socket,sys;s=socket.socket(socket.AF_UNIX);s.connect(sys.argv[1]);s.settimeout(1)\n"
+             "if len(sys.argv)>2: s.sendall(b'launch launcher-fixture\\n'); import time; time.sleep(1)\n"
+             "else:\n"
+             " try: print('eof' if s.recv(1)==b'' else 'data')\n"
+             " except socket.timeout: print('open')")
+    daemon = subprocess.Popen([sys.executable, "-I", str(stub), "spawn", "--socket", str(sock),
+                               "--client-uid", "1501"], env=env)
+    try:
+        for _ in range(100):
+            if sock.exists():
+                break
+            time.sleep(0.05)
+        # c1 launches the fixture, then disconnects; the fixture survives (no_kill_on_disconnect).
+        subprocess.run([sys.executable, "-c", probe, str(sock), "launch"], env=env, timeout=10)
+        for _ in range(100):
+            if pidfile.exists() and pidfile.read_text().strip():
+                break
+            time.sleep(0.05)
+        pid = int(pidfile.read_text())
+        time.sleep(0.3)  # let serve() process the EOF
+        os.kill(pid, signal.SIGKILL)
+        time.sleep(0.5)  # let reap() see the exit
+        assert daemon.poll() is None  # reap must not have written to the closed peer
+        out = subprocess.run([sys.executable, "-c", probe, str(sock)], env=env,
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+        assert out == "open"  # a later client is still served
+    finally:
+        daemon.kill()
+        daemon.wait()
+
+
+def test_serve_prunes_closed_registered_peer(tmp_path):
+    # serve() must survive a callback closing an already registered peer.
+    driver = tmp_path / "driver.py"
+    driver.write_text(STUB.rstrip().removesuffix("main()") + """
+peers = []
+def on_conn(c):
+    peers.append(c)
+def on_data(s, state, data):
+    for p in peers:
+        if p is not s:
+            p.close()
+    if data == b"done":
+        STOP.append(1)
+serve(listen(sys.argv[2], 0o600), on_conn, on_data)
+""")
+    sock = tmp_path / "s.sock"
+    daemon = subprocess.Popen([sys.executable, "-I", str(driver), "x", str(sock)])
+    try:
+        for _ in range(100):
+            if sock.exists():
+                break
+            time.sleep(0.05)
+        clients = []
+        for payload in (None, b"close", b"done"):
+            c = socket.socket(socket.AF_UNIX)
+            c.connect(str(sock))
+            clients.append(c)
+            if payload:
+                c.sendall(payload)
+                time.sleep(0.3)
+        assert daemon.wait(timeout=10) == 0
+    finally:
+        daemon.kill()
+        daemon.wait()
+        for c in clients:
+            c.close()
+
+
+@needs_busybox
+def test_proc_status_skips_stub_for_missing_pid(tmp_path):
+    spy_log = tmp_path / "spy.log"
+    spy = tmp_path / "spy.sh"
+    spy.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$SPY_LOG"\n'
+        f'exec "{sys.executable}" "$@"\n'
+    )
+    spy.chmod(0o755)
+    result = run_smoke(
+        tmp_path,
+        env={"PYTHON": str(spy), "SPY_LOG": str(spy_log)},
+        tail=(
+            'true & dead=$!; wait "$dead"; out=$(proc_status "$dead"); '
+            'echo "DEAD=[$out]"; '
+            'live=$$; out=$(proc_status "$live"); '
+            'echo "LIVE_PID=$live"; '
+            "printf '%s\\n' \"$out\" | grep -q '^Uid:' && echo LIVE_OK"
+        ),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "DEAD=[]" in result.stdout and "LIVE_OK" in result.stdout, result.stdout
+    calls = spy_log.read_text().splitlines()
+    status_calls = [line for line in calls if line.startswith("-I -S ") and " status " in line]
+    live_pid = next(line.split("=", 1)[1] for line in result.stdout.splitlines() if line.startswith("LIVE_PID="))
+    assert len(status_calls) == 1 and status_calls[0].endswith(" status " + live_pid), calls
+
+
 def test_driver_overrides_only_seams():
     defined = set(re.findall(r"^(\w+)\(\)\{", DRIVER, re.M))
     assert defined and defined <= SEAMS, defined - SEAMS
@@ -729,7 +877,7 @@ def test_driver_overrides_only_seams():
 
 @needs_busybox
 def test_smoke_success(tmp_path):
-    result = run_smoke(tmp_path)
+    result = run_smoke(tmp_path, env={"STUB_TIME_SCALE":"3"})
     assert_success(result)
     assert init_log(result) == []
     assert not (tmp_path / "w/plant1").exists() and not (tmp_path / "w/plant2").exists()
@@ -1055,6 +1203,8 @@ C3_ROWS = [
 @needs_busybox
 @pytest.mark.parametrize("name,mode,env,tail,message", C3_ROWS, ids=[r[0] for r in C3_ROWS])
 def test_c3_rows(tmp_path, name, mode, env, tail, message):
+    if tail == BACKOFF:
+        env = {**env, "STUB_TIME_SCALE": "3"}
     assert_fails(run_smoke(tmp_path, mode, env=env, tail=CORE + tail), message)
 
 @needs_busybox
@@ -1065,7 +1215,7 @@ def test_confirm_late_inside_deadline(tmp_path):
 
 @needs_busybox
 def test_late_fail_full_flow(tmp_path):
-    result = run_smoke(tmp_path, "spawn_socket_left")
+    result = run_smoke(tmp_path, "spawn_socket_left", env={"STUB_TIME_SCALE":"3"})
     assert_fails(result, "spawn socket left after stop")
 
 

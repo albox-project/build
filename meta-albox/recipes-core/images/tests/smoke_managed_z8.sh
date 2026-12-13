@@ -39,7 +39,7 @@ is_alive(){ st=$(proc_status "$1") || return 1; [ -n "$st" ] && ! printf '%s\n' 
 signal_process(){ as_root kill "-$1" "$2" 2>/dev/null; }
 stock_seatd(){ "$ETC_DIR/init.d/seatd" "$1"; }
 count_in(){ grep -c "$1" "$2" 2>/dev/null || :; }
-log_offset(){ wc -l < "$1" 2>/dev/null || echo 0; }
+log_offset(){ if [ -r "$1" ]; then wc -l < "$1"; else echo 0; fi; }
 lines_after(){ sed -n "$(( $2 + 1 )),\$p" "$1" 2>/dev/null; }
 after(){ lines_after "$1" "$2" | grep -E "$3" || :; }
 wait_until_gone(){ deadline=$(( $(now_ms) + $2*1000 )); while is_alive "$1" && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; }
@@ -119,8 +119,8 @@ start_stack(){
  start_daemon seatd as_root "$BIN_DIR/seatd" -g seatd
  deadline=$(( $(now_ms) + STOP_WAIT_S*1000 )); while [ ! -S "$RUN_ROOT/seatd.sock" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done
  [ -S "$RUN_ROOT/seatd.sock" ] || fail 'seatd socket missing'
- [ "$(sock_stat "$RUN_ROOT/seatd.sock")" = 'root:seatd 660' ] || fail 'seatd socket group mismatch'
- start_daemon spawn as_root "$BIN_DIR/albox-spawn" --socket "$SPAWN" --table "$ETC_DIR/albox/spawn.table" --client-uid 1500
+ [ "$(sock_stat "$RUN_ROOT/seatd.sock")" = 'root:seatd 770' ] || fail 'seatd socket group mismatch'
+ start_daemon spawn as_root "$BIN_DIR/albox-spawn" --socket "$SPAWN" --table "$ETC_DIR/albox/spawn.table" --client-uid 1501
  start_registry normal launcher-fixture
  CONTENT_START_OFFSET=$(log_offset "$RUN_DIR/compositor.log")
  start_daemon compositor as_sys "ALBOX_COMPOSITOR_CONFIG=$ETC_DIR/albox/compositor-managed.toml LIBSEAT_BACKEND=seatd XDG_RUNTIME_DIR=$XDG exec $BIN_DIR/albox-compositor"
@@ -145,7 +145,7 @@ check_uids(){
 }
 check_sockets(){
  [ "$(sock_stat "$CONTROL")" = 'albox-sys:albox-sys 600' ] || fail 'control socket owner or mode mismatch'
- [ "$(sock_stat "$SPAWN")" = 'albox-sys:albox-sys 600' ] || fail 'spawn socket owner or mode mismatch'
+ [ "$(sock_stat "$SPAWN")" = 'albox-sys:root 600' ] || fail 'spawn socket owner or mode mismatch'
  [ "$(sock_stat "$RUN_ROOT/albox-compositor")" = 'albox-sys:albox-sys 750' ] || fail 'control directory owner or mode mismatch'
  [ "$(sock_stat "$RUN_ROOT/albox-spawn")" = 'root:root 755' ] || fail 'spawn directory owner or mode mismatch'
  for s in "$DISPATCHER" "$REGISTRY"; do [ "$(sock_stat "$s" | cut -d: -f1)" = albox-sys ] || fail "socket owner mismatch: $s"; done
