@@ -2,16 +2,15 @@ SUMMARY = "Albox Wayland compositor proof of concept"
 LICENSE = "Unlicense"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 
-# Full git-archive of albox-compositor commit
-# b01d3666aa999d85e8fa3ba8a7ea0bc1984e83e4 (T743). The build container sees
-# only this repository and the upstream GitHub remote is empty.
-SRC_URI = "file://albox-compositor-${PV}.tar.gz \
-           file://compositor.toml"
-SRC_URI[sha256sum] = "47818801be6ad300180c6d3e755f31eb831e596d517800222176e71b214a968f"
-S = "${WORKDIR}/albox-compositor-${PV}"
+SRC_URI = "git://github.com/lulkien/albox-compositor.git;protocol=https;branch=main \
+           file://compositor.toml \
+           file://compositor-managed.toml"
+SRCREV = "9b57675796393c2eb17c063bc7ddd5192c6eb660"
+SRCREV_albox-ipc = "b1ad625239705bd519aaaf1ee21141a031398961"
+SRCREV_FORMAT = "default_albox-ipc"
+S = "${WORKDIR}/git"
 
-# Reported by `albox-compositor --version`; the archive carries no .git dir.
-export ALBOX_GIT_HASH = "b01d3666aa999d85e8fa3ba8a7ea0bc1984e83e4"
+export ALBOX_GIT_HASH = "9b57675796393c2eb17c063bc7ddd5192c6eb660"
 
 inherit cargo pkgconfig cargo-update-recipe-crates
 
@@ -32,8 +31,9 @@ do_install:append() {
     install -m 0755 ${B}/target/${TARGET_SYS}/release/albox-compositor ${D}${bindir}/albox-compositor
     install -d ${D}${sysconfdir}/albox
     install -m 0644 ${WORKDIR}/compositor.toml ${D}${sysconfdir}/albox/compositor.toml
+    install -m 0644 ${WORKDIR}/compositor-managed.toml ${D}${sysconfdir}/albox/compositor-managed.toml
 }
 
-FILES:${PN} += "${sysconfdir}/albox/compositor.toml"
+FILES:${PN} += "${sysconfdir}/albox/compositor.toml ${sysconfdir}/albox/compositor-managed.toml"
 
 BBCLASSEXTEND = "native"

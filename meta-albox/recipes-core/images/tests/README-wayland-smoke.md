@@ -5,7 +5,7 @@ over ssh; it is not installed into the image. Run it from the repository root
 as root over ssh:
 
 ```sh
-ssh z8 "EXPECTED_BUILD=<deployed stamp> EXPECTED_COMPOSITOR_HASH=b01d3666aa999d85e8fa3ba8a7ea0bc1984e83e4 sh -s" < meta-albox/recipes-core/images/tests/smoke_wayland_z8.sh
+ssh z8 "EXPECTED_BUILD=<deployed stamp> EXPECTED_COMPOSITOR_HASH=9b57675796393c2eb17c063bc7ddd5192c6eb660 sh -s" < meta-albox/recipes-core/images/tests/smoke_wayland_z8.sh
 ```
 
 `<deployed stamp>` is the `/etc/albox-build` stamp read from the WIC/rootfs
