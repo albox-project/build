@@ -1,0 +1,59 @@
+#!/bin/sh
+
+# Test-only relocation for exercising this script without changing host /run.
+RUN_ROOT=${ALBOX_SUPERVISE_RUN_ROOT:-/run}
+BIN_DIR=${ALBOX_SUPERVISE_BIN_DIR:-/usr/bin}
+STOP_FLAG="$RUN_ROOT/albox/stop"
+RESPAWN_LIMIT=${ALBOX_SUPERVISE_RESPAWN_LIMIT:-5}
+
+case $RESPAWN_LIMIT in
+    ''|*[!0-9]*) RESPAWN_LIMIT=5 ;;
+esac
+[ "$RESPAWN_LIMIT" -ge 1 ] 2>/dev/null || RESPAWN_LIMIT=5
+[ "$RESPAWN_LIMIT" -le 5 ] 2>/dev/null || RESPAWN_LIMIT=5
+
+run_daemon() {
+    name=$1
+    case $name in
+        seatd) exec "$BIN_DIR/seatd" -g seatd ;;
+        albox-compositor) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-compositor" ;;
+        albox-dispatcher) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-dispatcher" ;;
+        albox-spawn)
+            echo -500 > /proc/self/oom_score_adj 2>/dev/null || :
+            exec "$BIN_DIR/albox-spawn"
+            ;;
+        *) return 127 ;;
+    esac
+}
+
+supervise_one() {
+    name=$1
+    failures=0
+    while [ ! -e "$STOP_FLAG" ]; do
+        started=$(date +%s)
+        ( run_daemon "$name" ) >/dev/null 2>&1
+        ended=$(date +%s)
+        elapsed=$((ended - started))
+        if [ "$elapsed" -ge 10 ]; then
+            failures=0
+        else
+            failures=$((failures + 1))
+        fi
+        [ "$failures" -lt "$RESPAWN_LIMIT" ] || break
+        sleep 1
+    done
+}
+
+# Runtime directories: user-session sockets/stop flag belong to albox-sys;
+# albox-spawn's socket directory must remain root-owned per the S3 review.
+mkdir -p "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher" "$RUN_ROOT/albox-spawn"
+chown albox-sys:albox-sys "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
+chmod 0750 "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
+chown root:root "$RUN_ROOT/albox-spawn"
+chmod 0755 "$RUN_ROOT/albox-spawn"
+
+supervise_one seatd &
+supervise_one albox-compositor &
+supervise_one albox-dispatcher &
+supervise_one albox-spawn &
+wait
