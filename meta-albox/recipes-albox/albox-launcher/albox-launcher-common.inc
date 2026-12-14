@@ -1,4 +1,4 @@
-# Shared by albox-launcher (SGC backend) and albox-launcher-wayland: the Slint
+# Shared by albox-launcher-sgc (SGC backend) and albox-launcher (Wayland backend): the Slint
 # sg-project fork is fetched from git and wired in as a local path dependency.
 SRC_URI += "git://github.com/sg-project/slint.git;protocol=https;nobranch=1;name=slint;destsuffix=slint"
 SRCREV_slint = "6ad7b01768df168db6ae7d2ae76fcdae76db9200"

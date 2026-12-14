@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.10)
 
-set(TARGET moonfin-runner)
+set(TARGET moonfin-runner-sgc)
 
 set(USER_APP_SRCS
   ${USER_PROJECT_PATH}/flutter/generated_plugin_registrant.cc

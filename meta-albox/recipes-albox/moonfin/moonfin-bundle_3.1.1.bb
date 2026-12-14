@@ -56,8 +56,8 @@ PUBSPEC_IGNORE_LOCKFILE = "1"
 
 ALBOX_APP_NAME = "moonfin"
 ALBOX_APP_TITLE = "Moonfin"
-ALBOX_FLUTTER_RUNNER = "moonfin-runner"
-ALBOX_FLUTTER_RUNNER_PKG = "moonfin-runner"
+ALBOX_FLUTTER_RUNNER = "moonfin-runner-sgc"
+ALBOX_FLUTTER_RUNNER_PKG = "moonfin-runner-sgc"
 
 ALBOX_APP_PREFIX = "/usr/apps"
 inherit albox-flutter-app

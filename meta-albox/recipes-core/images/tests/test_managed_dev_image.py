@@ -14,7 +14,7 @@ def test_managed_image_composition():
 	for package in ("albox-dispatcher", "albox-compositor", "albox-launcher-fixture", "albox-managed-init"):
 		assert package in text
 	assert "inherit albox-spawn-table" in text
-	assert "albox-launcher-wayland" not in text
+	assert "albox-launcher-sgc" not in text
 	assert "fake-registry" not in text
 	print("NO_OLD_LAUNCHER_IN_MANAGED PASS")
 

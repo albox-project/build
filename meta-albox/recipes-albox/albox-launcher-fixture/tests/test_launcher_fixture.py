@@ -124,7 +124,7 @@ def test_recipe_and_class_wiring_and_no_old_launcher() -> None:
     assert "do_rootfs[file-checksums]" in spawn_class
     all_files = [path for path in RECIPE_DIR.rglob("*") if path.is_file()]
     relative_names = [path.relative_to(RECIPE_DIR).as_posix() for path in all_files]
-    assert not any("albox-launcher-wayland" in name for name in relative_names)
+    assert not any("albox-launcher-sgc" in name for name in relative_names)
     assert not any(Path(name).name in {"albox-launcher", "launcher"} for name in relative_names)
     print("FIXTURE_NOT_OLD_LAUNCHER PASS")
 

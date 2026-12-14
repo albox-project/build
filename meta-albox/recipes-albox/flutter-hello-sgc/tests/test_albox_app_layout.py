@@ -94,7 +94,7 @@ def check_static():
     image_text = IMAGE_COMMON.read_text()
     for package in ("flutter-engine-release", "flutter-hello-sgc"):
         require(package not in image_text, f"graphics image still installs {package}")
-    for package in ("flutter-engine", "flutter-drm-sgc-backend", "albox-launcher",
+    for package in ("flutter-engine", "flutter-drm-sgc-backend", "albox-launcher-sgc",
                     "simple-graphics-controller"):
         require(package in image_text, f"graphics image lost {package}")
     allowlist = (ROOT / "scripts/mp-app-feed-allowlist.txt").read_text().splitlines()

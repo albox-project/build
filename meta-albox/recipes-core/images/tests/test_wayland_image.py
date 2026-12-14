@@ -10,8 +10,9 @@ SIMPLE = ROOT / 'meta-albox/recipes-core/images/albox-image-simple-graphics.bb'
 DISTRO = ROOT / 'meta-albox/conf/distro/albox.conf'
 COMPOSITOR = ROOT / 'meta-albox/recipes-graphics/albox-compositor/albox-compositor_0.1.0.bb'
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
-LAUNCHER = ROOT / 'meta-albox/recipes-albox/albox-launcher/albox-launcher-wayland_0.1.0.bb'
-LAUNCHER_TARBALL = LAUNCHER.parent / 'files/albox-launcher-wayland-0.1.0.tar.gz'
+LAUNCHER = ROOT / 'meta-albox/recipes-albox/albox-launcher/albox-launcher_0.1.0.bb'
+LAUNCHER_TARBALL = LAUNCHER.parent / 'files/albox-launcher-0.1.0.tar.gz'
+SGC_LAUNCHER = ROOT / 'meta-albox/recipes-albox/albox-launcher/albox-launcher-sgc_0.1.0.bb'
 LAUNCHER_COMMIT = '2880dd79ff47b35ecb6d7552a727a7318d6d4db8'
 COMMIT = '62c5cb28b4e72b4033f1c6841dccabc0441c10a3'
 IPC_REV = 'b1ad625239705bd519aaaf1ee21141a031398961'
@@ -37,11 +38,11 @@ def test_image_reuses_headless_with_overlay_dev_profile():
     for package in ('seatd', 'wayland', 'wayland-utils', 'libinput', 'libdrm', 'libgbm',
                     'mesa-megadriver', 'libegl-mesa', 'libgles2-mesa', 'libxkbcommon',
                     'xkeyboard-config', 'ir-keytable', 'solovox-ir-keymap', 'albox-compositor',
-                    'albox-launcher-wayland', 'ttf-dejavu-sans'):
+                    'albox-launcher', 'ttf-dejavu-sans'):
         assert package in text
     for forbidden in ('sgc-examples', 'flutter-drm-sgc-backend', 'flutter-drm-sgc-so'):
         assert forbidden not in text
-    assert 'albox-launcher' not in text.replace('albox-launcher-wayland', '')
+    assert 'albox-launcher-sgc' not in text
     assert 'rc5.d' not in text
     common = (IMAGE.parent / 'albox-image-common.inc').read_text()
     assert 'albox_overlay_rootfs()' in common
@@ -117,6 +118,11 @@ def test_old_graphics_image_keeps_sgc():
     assert 'albox-image-simple-graphics-common.inc' in text
 
 
+def test_sgc_launcher_conflicts_with_wayland_recipe():
+    text = SGC_LAUNCHER.read_text()
+    assert 'RCONFLICTS:${PN} = "albox-launcher"' in text
+
+
 def test_wayland_launcher_recipe():
     text = LAUNCHER.read_text()
     assert LAUNCHER_COMMIT in text
@@ -127,9 +133,9 @@ def test_wayland_launcher_recipe():
     for dep in ('wayland', 'libxkbcommon', 'libgbm', 'libegl-mesa', 'libgles2-mesa',
                 'mesa-megadriver', 'ttf-dejavu-sans'):
         assert dep in text.split('RDEPENDS:${PN}')[1].splitlines()[0]
-    assert 'RCONFLICTS:${PN} = "albox-launcher"' in text
+    assert 'RCONFLICTS:${PN} = "albox-launcher-sgc"' in text
     assert 'init.d' not in text and 'rc5.d' not in text
-    assert 'albox-launcher-wayland-crates.inc' in text
+    assert 'albox-launcher-crates.inc' in text
 
 
 # --- Board smoke script: executed under BusyBox sh against stub processes ----

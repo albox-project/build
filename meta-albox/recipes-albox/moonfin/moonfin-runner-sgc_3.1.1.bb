@@ -32,24 +32,24 @@ PACKAGECONFIG:remove = "libuv systemd"
 RDEPENDS:${PN}:remove = "libuv"
 RDEPENDS:${PN} += "mpv alsa-lib sqlite3 ${FLUTTER_ENGINE_PACKAGE}"
 
-EXTRA_OECMAKE += "-D USER_PROJECT_PATH=${WORKDIR}/moonfin-runner"
+EXTRA_OECMAKE += "-D USER_PROJECT_PATH=${WORKDIR}/moonfin-runner-sgc"
 LDFLAGS:append = " -Wl,-rpath,${datadir}/flutter/${FLUTTER_SDK_VERSION}/release/lib"
 
 do_configure:prepend() {
-    install -d ${WORKDIR}/moonfin-runner/cmake ${WORKDIR}/moonfin-runner/flutter
+    install -d ${WORKDIR}/moonfin-runner-sgc/cmake ${WORKDIR}/moonfin-runner-sgc/flutter
     install -m 0644 ${WORKDIR}/main.cc ${WORKDIR}/flutter_window.h ${WORKDIR}/flutter_window.cc \
         ${WORKDIR}/command_options.h ${WORKDIR}/bundle_path.h ${WORKDIR}/flutter_embedder_options.h \
         ${WORKDIR}/moonfin_video_plugin.h ${WORKDIR}/moonfin_video_plugin.cc \
-        ${WORKDIR}/moonfin-runner
+        ${WORKDIR}/moonfin-runner-sgc
     install -m 0644 ${WORKDIR}/generated_plugin_registrant.h \
         ${WORKDIR}/generated_plugin_registrant.cc ${WORKDIR}/generated_plugins.cmake \
-        ${WORKDIR}/moonfin-runner/flutter
+        ${WORKDIR}/moonfin-runner-sgc/flutter
     install -m 0644 ${WORKDIR}/user_config.cmake ${WORKDIR}/user_build.cmake \
-        ${WORKDIR}/moonfin-runner/cmake
+        ${WORKDIR}/moonfin-runner-sgc/cmake
 }
 
 do_install() {
-    install -D -m 0755 ${B}/moonfin-runner ${D}${bindir}/moonfin-runner
+    install -D -m 0755 ${B}/moonfin-runner-sgc ${D}${bindir}/moonfin-runner-sgc
 }
 
 FILES:${PN} = "${bindir}"
