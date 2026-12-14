@@ -5,7 +5,7 @@ Before running it, copy a development build of `fake-registry` to
 `/run/fake-registry`. The invocation is:
 
 ```sh
-ssh root@<z8> 'EXPECTED_BUILD=<stamp> EXPECTED_COMPOSITOR_HASH=9b57675796393c2eb17c063bc7ddd5192c6eb660 FAKE_REGISTRY=/run/fake-registry sh -s' < smoke_managed_z8.sh
+ssh root@<z8> 'EXPECTED_BUILD=<stamp> EXPECTED_COMPOSITOR_HASH=08dc6936386008ac8cb21ff5537ab999ae10f78f FAKE_REGISTRY=/run/fake-registry sh -s' < smoke_managed_z8.sh
 ```
 
 Connect a USB keyboard and watch HDMI throughout the run. When prompted, press
