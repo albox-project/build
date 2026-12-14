@@ -302,6 +302,15 @@ plant_one(){
  while IFS= read -r l; do detail "manifest $1: $l"; done < "$1/evil/app.toml"
  printf '#!/bin/sh\n: > %s/evil-ran\n' "$WITNESS_DIR" > "$1/evil/run"; chmod 0755 "$1/evil/run"
 }
+# plant_root_key ROOT: identify the nearest existing directory plus the remaining path.
+# stat follows symlinks and reports the same device/inode for bind-mounted aliases.
+plant_root_key(){
+ root=$1 parent=$1
+ while [ ! -d "$parent" ]; do parent=${parent%/*}; [ -n "$parent" ] || parent=/; done
+ id=$(stat -Lc '%d:%i' "$parent" 2>/dev/null) || id=$parent
+ rel=${root#"$parent"}; rel=${rel#/}
+ [ -n "$rel" ] && printf '%s:%s\n' "$id" "$rel" || printf '%s\n' "$id"
+}
 # remove_plants: delete only what plant_one made, deepest first; never rm -rf. Sets LEFT.
 remove_plants(){
  rc=0
@@ -312,7 +321,13 @@ remove_plants(){
 }
 check_manifest_only(){
  mkdir "$WITNESS_DIR"; chmod 1733 "$WITNESS_DIR"
- for r in $PLANT_ROOTS; do plant_one "$r"; done
+ seen=" "
+ for r in $PLANT_ROOTS; do
+  key=$(plant_root_key "$r")
+  case "$seen" in *" $key "*) detail "plant_skip alias=$r key=$key"; continue ;; esac
+  seen="$seen$key "
+  plant_one "$r"
+ done
  restore_launcher manifest; teardown_launcher; off=$(settled_offset)
  start_registry normal evil; restart_dispatcher; expect_launcher_failure manifest unknown_launcher_id "$off"
  remove_plants || fail "plant path left: $LEFT"

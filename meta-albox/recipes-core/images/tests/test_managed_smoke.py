@@ -1170,6 +1170,22 @@ def test_running_fixture_is_refused_and_survives(tmp_path):
 
 
 @needs_busybox
+def test_aliased_plant_roots_planted_once(tmp_path):
+    def setup(work):
+        (work / "real_apps").mkdir()
+        (work / "alias_apps").symlink_to(work / "real_apps", target_is_directory=True)
+
+    result = run_smoke(tmp_path, env={
+        "PLANT_ROOTS": "@WORK@/real_apps @WORK@/alias_apps @WORK@/distinct_apps"
+    }, setup=setup, tail=CORE + MANIFEST)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert out_has_once(result, "MANIFEST_ONLY PASS"), result.stdout + result.stderr
+    assert (tmp_path / "w/real_apps").is_dir()
+    assert not (tmp_path / "w/real_apps/evil").exists()
+    assert not (tmp_path / "w/distinct_apps").exists()
+
+
+@needs_busybox
 def test_legit_app_under_plant_root_untouched(tmp_path):
     procs = []
     root = f"{tmp_path}/w/plant3"
