@@ -24,7 +24,7 @@ SUPERVISE = ROOT / "meta-albox/recipes-core/albox-managed-init/files/albox-super
 RECIPE = ROOT / "meta-albox/recipes-graphics/albox-compositor/albox-compositor_0.1.0.bb"
 BUSYBOX = shutil.which("busybox")
 needs_busybox = pytest.mark.skipif(BUSYBOX is None, reason="busybox not installed")
-PIN = "08dc6936386008ac8cb21ff5537ab999ae10f78f"
+PIN = "62c5cb28b4e72b4033f1c6841dccabc0441c10a3"
 SEAMS = {"as_root", "as_sys", "as_app", "user_uid", "proc_status", "sock_stat",
          "now_ms", "tty_evidence"}
 ROLES = ("seatd", "spawn", "registry", "compositor", "dispatcher")
@@ -114,6 +114,10 @@ def role_registry():
 
 
 def role_fixture():
+    error_log = os.environ.get("FIXTURE_ERR_LOG")
+    if error_log:
+        with open(error_log, "w") as out:
+            out.write("FIXTURE_ERR code=4 phase=dispatch_protocol error=scratch protocol failure\n")
     while True:
         signal.pause()
 
@@ -687,7 +691,6 @@ def assert_fails(result, message):
     assert "MANAGED_SMOKE_PARTIAL" not in result.stdout and "MANAGED_SMOKE_OK" not in result.stdout
 
 
-@needs_busybox
 def test_smoke_syntax_and_pins():
     subprocess.run([BUSYBOX, "sh", "-n", str(SCRIPT)], check=True)
     script, recipe = SCRIPT.read_text(), RECIPE.read_text()
@@ -706,7 +709,7 @@ def test_smoke_syntax_and_pins():
                     'FIXTURE_PATH=${FIXTURE_PATH:-/usr/apps/launcher-fixture/launcher-fixture}',
                     'PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}', "SEAM_EXEC=${SEAM_EXEC:-}"):
         assert default in script
-    assert "b4d48d4" in script
+    assert "5138d25" in script
     assert "MANAGED_SMOKE_PARTIAL" not in script and "MANAGED_SMOKE_OK" in script and "check_managed_contract" not in script
     seams = subprocess.run(["rg", "-n", r"su -s|/proc/|kill -0|kill -KILL", str(SCRIPT)],
                            text=True, capture_output=True).stdout.splitlines()
@@ -934,6 +937,25 @@ FAILURES = [
     ("xdg_socket", "xdg_socket", "socket present in compositor XDG directory"),
     ("fixture_gid", "fixture_gid", "fixture gid mismatch"),
 ]
+
+
+@needs_busybox
+def test_no_content_failure_dumps_daemon_and_fixture_diagnostics_before_failure(tmp_path):
+    error_log = tmp_path / "launcher-fixture.err"
+    result = run_smoke(
+        tmp_path, "no_content",
+        env={"FIXTURE_UP_S": "1", "FIXTURE_ERR_LOG": str(error_log)},
+        tail=CORE,
+    )
+    assert_fails(result, "CLIENT_CONTENT flip missing")
+    lines = result.stdout.splitlines()
+    failure = next(i for i, line in enumerate(lines) if line.startswith("SMOKE_FAIL"))
+    for name in ("compositor", "dispatcher", "spawn", "registry"):
+        indices = [i for i, line in enumerate(lines) if line.startswith(f"DIAG {name}.log: ")]
+        assert indices and max(indices) < failure, result.stdout + result.stderr
+    fixture_line = "DIAG launcher-fixture.err: FIXTURE_ERR code=4 phase=dispatch_protocol error=scratch protocol failure"
+    assert fixture_line in lines and lines.index(fixture_line) < failure, result.stdout + result.stderr
+    assert not error_log.exists(), "smoke cleanup should remove scratch fixture error file"
 
 
 @needs_busybox

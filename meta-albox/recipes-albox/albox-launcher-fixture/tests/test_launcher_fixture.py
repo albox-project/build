@@ -27,7 +27,7 @@ def write_app(apps: Path, dirname: str, app_id: str, command: str) -> None:
 
 
 def test_pinned_dispatcher_revision() -> None:
-    assert 'SRCREV = "b4d48d4c1928c47c06a84289bbe3986e4a5bee0c"' in RECIPE.read_text()
+    assert 'SRCREV = "5138d254ffcea6ac76eb602536d813b8e3f298a5"' in RECIPE.read_text()
 
 
 def test_spawn_table_matches_spawn_core_format(tmp_path: Path) -> None:

@@ -13,7 +13,7 @@ CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
 LAUNCHER = ROOT / 'meta-albox/recipes-albox/albox-launcher/albox-launcher-wayland_0.1.0.bb'
 LAUNCHER_TARBALL = LAUNCHER.parent / 'files/albox-launcher-wayland-0.1.0.tar.gz'
 LAUNCHER_COMMIT = '2880dd79ff47b35ecb6d7552a727a7318d6d4db8'
-COMMIT = '08dc6936386008ac8cb21ff5537ab999ae10f78f'
+COMMIT = '62c5cb28b4e72b4033f1c6841dccabc0441c10a3'
 IPC_REV = 'b1ad625239705bd519aaaf1ee21141a031398961'
 
 

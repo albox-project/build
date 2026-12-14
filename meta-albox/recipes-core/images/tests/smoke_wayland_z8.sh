@@ -4,7 +4,7 @@
 set -u
 
 # Pinned albox-compositor build (meta-albox recipe ALBOX_GIT_HASH, T750).
-COMPOSITOR_PIN="08dc6936386008ac8cb21ff5537ab999ae10f78f"
+COMPOSITOR_PIN="62c5cb28b4e72b4033f1c6841dccabc0441c10a3"
 SHUTDOWN_POLLS=100
 
 RUN_TAG="wayland-smoke-$$"

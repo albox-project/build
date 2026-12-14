@@ -1,9 +1,10 @@
 #!/bin/sh
 # Board-only managed runtime proof. Stream over SSH; never install this file.
 set -u
-COMPOSITOR_PIN=08dc6936386008ac8cb21ff5537ab999ae10f78f
-DISPATCHER_PIN=b4d48d4c1928c47c06a84289bbe3986e4a5bee0c
-# Dispatcher backoff and crash-loop rules are pinned to b4d48d4.
+COMPOSITOR_PIN=62c5cb28b4e72b4033f1c6841dccabc0441c10a3
+DISPATCHER_PIN=5138d254ffcea6ac76eb602536d813b8e3f298a5
+FIXTURE_ERR_LOG=${FIXTURE_ERR_LOG:-/tmp/launcher-fixture.err}
+# Dispatcher backoff and crash-loop behavior remains unchanged from 4854d8a.
 FAST_FAILURE_S=${FAST_FAILURE_S:-10}
 PROBE_S=${PROBE_S:-3} ROOT_PROBE_S=${ROOT_PROBE_S:-6}
 CRASH_LOOP_OBSERVE_S=${CRASH_LOOP_OBSERVE_S:-8} NO_START_OBSERVE_S=${NO_START_OBSERVE_S:-5}
@@ -188,6 +189,17 @@ wait_content_flip(){
  while [ "$(now_ms)" -lt "$deadline" ]; do line=$(after "$RUN_DIR/compositor.log" "$1" 'kind=CLIENT_CONTENT' | head -n1); [ -n "$line" ] && { frame_time=$(now_ms); return 0; }; sleep .05; done
  return 1
 }
+dump_startup_diagnostics(){
+ if [ -s "$FIXTURE_ERR_LOG" ]; then while IFS= read -r line || [ -n "$line" ]; do note "DIAG launcher-fixture.err: $line"; done < "$FIXTURE_ERR_LOG"; fi
+ for name in compositor dispatcher spawn registry; do
+  log="$RUN_DIR/$name.log"
+  [ -f "$log" ] || { note "DIAG $name.log: <missing>"; continue; }
+  [ -s "$log" ] || { note "DIAG $name.log: <empty>"; continue; }
+  tail -n 40 "$log" | while IFS= read -r line || [ -n "$line" ]; do
+   note "DIAG $name.log: $line"
+  done
+ done
+}
 check_fixture_up(){
  expect_one_fixture
  st=$(proc_status "$FIXTURE_PID"); printf '%s\n' "$st" | grep -q '^Uid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || fail 'fixture uid mismatch'
@@ -195,7 +207,7 @@ check_fixture_up(){
  printf '%s\n' "$st" | grep -q '^Groups:[[:space:]]*$' || fail 'fixture supplementary groups not empty'
  printf '%s\n' "$st" | grep -q '^NoNewPrivs:[[:space:]]*1$' || fail 'fixture NoNewPrivs missing'
  report 'SPAWN_DROP_PRIVS PASS'
- wait_content_flip "$1" || fail 'CLIENT_CONTENT flip missing'
+ if ! wait_content_flip "$1"; then dump_startup_diagnostics; fail 'CLIENT_CONTENT flip missing'; fi
  report 'FIXTURE_FIRST_BUFFER PASS'; report "FIRST_FRAME_DELTA ms=$(( frame_time - COMP_START ))"
 }
 stop_dispatcher_clean(){
@@ -319,11 +331,12 @@ cleanup(){
  remove_plants || :
  if [ "$RUNTIME_CREATED" = 1 ]; then rm -rf "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher" "$RUN_ROOT/albox-spawn"; fi
  if [ "$RUN_DIR_CREATED" = 1 ]; then rm -rf "$RUN_DIR"; fi
+ rm -f "$FIXTURE_ERR_LOG"
  if [ "$SEATD_STOCK_WAS_RUNNING" = 1 ]; then note 'cleanup: restoring stock seatd'; stock_seatd start >/dev/null 2>&1 || :; fi
  exit "$status"
 }
 run_phases(){
- check_build; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; : > "$DETAILS"
+ check_build; rm -f "$FIXTURE_ERR_LOG"; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; : > "$DETAILS"
  preflight; setup_runtime; start_stack; check_uids; check_sockets; check_public_socket_off; check_fixture_up "$CONTENT_START_OFFSET"
  check_label_deny; check_spawn_kill_on_disconnect; check_backoff; check_no_fallback; check_manifest_only; restore_normal; check_recovery; check_clean_stop
  note "MANAGED_SMOKE_OK build=$EXPECTED_BUILD"; exit 0
