@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import textwrap
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,7 +27,7 @@ def write_app(apps: Path, dirname: str, app_id: str, command: str) -> None:
 
 
 def test_pinned_dispatcher_revision() -> None:
-    assert 'SRCREV = "b9f5a1e219a8a83e23034dc92875c65f48843bb2"' in RECIPE.read_text()
+    assert 'SRCREV = "b4d48d4c1928c47c06a84289bbe3986e4a5bee0c"' in RECIPE.read_text()
 
 
 def test_spawn_table_matches_spawn_core_format(tmp_path: Path) -> None:
@@ -126,3 +127,45 @@ def test_recipe_and_class_wiring_and_no_old_launcher() -> None:
     assert not any("albox-launcher-wayland" in name for name in relative_names)
     assert not any(Path(name).name in {"albox-launcher", "launcher"} for name in relative_names)
     print("FIXTURE_NOT_OLD_LAUNCHER PASS")
+
+
+def parse_dispatcher_manifest(text: str) -> dict[str, object]:
+    """Strictly model catalog.rs AppManifest with serde(deny_unknown_fields)."""
+    manifest = tomllib.loads(text)
+    allowed = {"id", "name", "icon", "command", "preferences"}
+    unknown = set(manifest) - allowed
+    if unknown:
+        field = sorted(unknown)[0]
+        raise ValueError(f"unknown field `{field}`")
+    required = {"id", "name", "icon", "command"}
+    missing = required - set(manifest)
+    if missing:
+        raise ValueError(f"missing field `{sorted(missing)[0]}`")
+    for field in required:
+        if not isinstance(manifest[field], str):
+            raise ValueError(f"field `{field}` must be a string")
+    if "preferences" in manifest and not isinstance(manifest["preferences"], dict):
+        raise ValueError("field `preferences` must be a table")
+    return manifest
+
+
+def test_shipped_manifest_matches_dispatcher_schema() -> None:
+    manifest_path = RECIPE_DIR / "files/app.toml"
+    manifest = parse_dispatcher_manifest(manifest_path.read_text())
+    assert {"id", "name", "icon", "command"} <= set(manifest)
+    # Match AppManifest's serde(deny_unknown_fields) schema; TOML accepts the
+    # same primitive/container values represented by this manifest.
+    assert isinstance(manifest["id"], str)
+    assert manifest["id"] == "launcher-fixture"
+    assert isinstance(manifest["name"], str)
+    assert isinstance(manifest["icon"], str)
+    assert isinstance(manifest["command"], str)
+    if "preferences" in manifest:
+        assert isinstance(manifest["preferences"], dict)
+
+    # AppManifest uses deny_unknown_fields; this is the exact rejection that
+    # broke the shipped fixture before the version field was removed.
+    rejected = manifest_path.read_text() + '\nversion = "0.1.0"\n'
+    with pytest.raises(ValueError, match="unknown field `version`"):
+        parse_dispatcher_manifest(rejected)
+    print("FIXTURE_MANIFEST_SCHEMA PASS")

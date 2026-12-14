@@ -6,7 +6,7 @@ RECIPE = ROOT / "meta-albox/recipes-albox/albox-dispatcher/albox-dispatcher_0.1.
 
 def test_dispatcher_recipe_pin_and_scope():
     text = RECIPE.read_text()
-    assert 'SRCREV = "b9f5a1e219a8a83e23034dc92875c65f48843bb2"' in text
+    assert 'SRCREV = "b4d48d4c1928c47c06a84289bbe3986e4a5bee0c"' in text
     assert 'LICENSE = "Unlicense"' in text
     assert "fake-registry" not in text
     assert "launcher-fixture" not in text

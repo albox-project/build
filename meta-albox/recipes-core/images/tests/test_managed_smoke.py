@@ -706,7 +706,7 @@ def test_smoke_syntax_and_pins():
                     'FIXTURE_PATH=${FIXTURE_PATH:-/usr/apps/launcher-fixture/launcher-fixture}',
                     'PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}', "SEAM_EXEC=${SEAM_EXEC:-}"):
         assert default in script
-    assert "b9f5a1e" in script
+    assert "b4d48d4" in script
     assert "MANAGED_SMOKE_PARTIAL" not in script and "MANAGED_SMOKE_OK" in script and "check_managed_contract" not in script
     seams = subprocess.run(["rg", "-n", r"su -s|/proc/|kill -0|kill -KILL", str(SCRIPT)],
                            text=True, capture_output=True).stdout.splitlines()

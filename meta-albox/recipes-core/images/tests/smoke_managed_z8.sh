@@ -2,8 +2,8 @@
 # Board-only managed runtime proof. Stream over SSH; never install this file.
 set -u
 COMPOSITOR_PIN=9b57675796393c2eb17c063bc7ddd5192c6eb660
-DISPATCHER_PIN=b9f5a1e219a8a83e23034dc92875c65f48843bb2
-# Dispatcher backoff and crash-loop rules are pinned to b9f5a1e.
+DISPATCHER_PIN=b4d48d4c1928c47c06a84289bbe3986e4a5bee0c
+# Dispatcher backoff and crash-loop rules are pinned to b4d48d4.
 FAST_FAILURE_S=${FAST_FAILURE_S:-10}
 PROBE_S=${PROBE_S:-3} ROOT_PROBE_S=${ROOT_PROBE_S:-6}
 CRASH_LOOP_OBSERVE_S=${CRASH_LOOP_OBSERVE_S:-8} NO_START_OBSERVE_S=${NO_START_OBSERVE_S:-5}
