@@ -719,7 +719,6 @@ def check_real_initramfs_safety(cpio_path):
 def check_shared_profile_contract():
     init = (ROOT / 'meta-albox/recipes-core/images/files/albox-mp-init').read_text()
     common = (ROOT / 'meta-albox/recipes-core/images/albox-image-common.inc').read_text()
-    mp_recipe = (ROOT / 'meta-albox/recipes-core/images/albox-image-simple-graphics-mp.bb').read_text()
     dev_recipe = (ROOT / 'meta-albox/recipes-core/images/albox-image-simple-graphics.bb').read_text()
     discover = (ROOT / 'meta-solovox/recipes-core/images/files/mp-initramfs/discover-root').read_text()
     assert init.index('\nparse_boot_mode\n') < init.index('. /sbin/discover-root')
@@ -728,8 +727,7 @@ def check_shared_profile_contract():
     assert 'MP reset arguments are unavailable in dev profile' in init
     assert 'validate_boot_profile()' in init and '[ ! -L "$profile_file" ]' in init
     assert '"${MP_SAFE:-0}" = 1' in discover
-    assert 'albox_overlay_rootfs()' in common and 'albox_mp_read_only_rootfs()' not in mp_recipe
-    assert 'ALBOX_BOOT_PROFILE = "mp"' in mp_recipe
+    assert 'albox_overlay_rootfs()' in common
     assert 'ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"' in dev_recipe
     assert 'read-only-rootfs' in dev_recipe and 'IMAGE_FEATURES:remove:solovox-z8pro' in dev_recipe
     assert 'mount --bind /data/identity/dropbear /merged/etc/dropbear' in init

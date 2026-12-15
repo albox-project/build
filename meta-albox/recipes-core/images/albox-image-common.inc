@@ -8,12 +8,12 @@ IMAGE_INSTALL:append:solovox-z8pro = " firmware-aic8800"
 IMAGE_INSTALL:append:solovox-z8pro = " grow-data"
 IMAGE_INSTALL:append:solovox-z8pro = " albox-nftables"
 
-# Solovox MP and developer graphics images share one early boot and overlay
-# implementation. Profile values are set by the image recipes.
+# The former MP image/reset/feed recipes were removed at commit b5d2c83adf7ffc759bd114d2d826e2b112329ce3 (T789-C2); restore them from git history if needed.
+# Developer graphics images use the shared early boot and overlay implementation.
 FILESEXTRAPATHS:prepend:solovox-z8pro := "${@os.path.dirname(d.getVar('FILE'))}/files:"
 ALBOX_OVERLAY_FILES_DIR = "${@os.path.dirname(d.getVar('FILE'))}/files"
-SRC_URI:append:solovox-z8pro = " file://albox-root-mount-policy file://albox-mp-lower-id.py file://albox-mp-reset file://albox-mp-opkg"
-ALBOX_OVERLAY_ENABLED = "${@'1' if d.getVar('MACHINE') == 'solovox-z8pro' and d.getVar('ALBOX_BOOT_PROFILE') in ('mp', 'dev') else ''}"
+SRC_URI:append:solovox-z8pro = " file://albox-root-mount-policy file://albox-mp-lower-id.py file://albox-mp-opkg"
+ALBOX_OVERLAY_ENABLED = "${@'1' if d.getVar('MACHINE') == 'solovox-z8pro' and d.getVar('ALBOX_BOOT_PROFILE') == 'dev' else ''}"
 ALBOX_OVERLAY_ID_SLOT = "${@'duo' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else 'single'}"
 ALBOX_OVERLAY_ROOTFS_POSTPROCESS = "${@'albox_overlay_rootfs;' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
 ROOTFS_POSTPROCESS_COMMAND:append = " ${ALBOX_OVERLAY_ROOTFS_POSTPROCESS}"
@@ -60,7 +60,7 @@ albox_overlay_rootfs() {
 	fstab="$root/etc/fstab"
 	profile="$root/etc/albox-boot-profile"
 	[ "${ALBOX_OVERLAY_ENABLED}" = 1 ] || bbfatal "Overlay rootfs hook ran without an overlay profile"
-	[ "${ALBOX_BOOT_PROFILE}" = mp ] || [ "${ALBOX_BOOT_PROFILE}" = dev ] || bbfatal "Invalid overlay boot profile"
+	[ "${ALBOX_BOOT_PROFILE}" = dev ] || bbfatal "Invalid overlay boot profile"
 	[ -f "$inittab" ] && [ -f "$fstab" ] || bbfatal "Overlay image requires inittab and fstab"
 	for entry in '::sysinit:/bin/mount -t proc proc /proc' '::sysinit:/bin/mount -t sysfs sysfs /sys' '::sysinit:/bin/mount -t devtmpfs devtmpfs /dev'; do
 		[ "$(grep -Fxc "$entry" "$inittab")" -eq 1 ] || bbfatal "Overlay BusyBox mount anchor changed: $entry"
@@ -88,9 +88,5 @@ albox_overlay_rootfs() {
 	install -d "$root/sbin" "$root/mnt/data" "$root/mnt/albox-lower" "$root/opt/apps" "$root/home" "$root/root" "$root/tmp" "$root/proc" "$root/sys" "$root/dev/pts" "$root/run"
 	ln -snf /run/resolv.conf "$root/etc/resolv.conf"
 	install -m 0755 "${ALBOX_OVERLAY_FILES_DIR}/albox-root-mount-policy" "$root/sbin/albox-root-mount-policy"
-	if [ "${ALBOX_BOOT_PROFILE}" = mp ]; then
-		install -m 0755 "${ALBOX_OVERLAY_FILES_DIR}/albox-mp-reset" "$root/sbin/albox-mp-reset"
-		[ ! -f "$root/etc/default/rcS" ] || sed -i 's/^ROOTFS_READ_ONLY=.*/ROOTFS_READ_ONLY=yes/' "$root/etc/default/rcS"
-	fi
 	[ -e "$root/dev/console" ] || mknod -m 600 "$root/dev/console" c 5 1
 }

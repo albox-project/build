@@ -27,7 +27,6 @@ IMAGE_APPEND = ROOT / "meta-solovox/recipes-core/images/albox-image-%.bbappend"
 IMAGE_COMMON = ROOT / "meta-solovox/recipes-core/images/solovox-image-common.inc"
 UPGRADE_RECIPE = ROOT / "meta-solovox/recipes-core/albox-upgrade/albox-upgrade_1.0.bb"
 GROW_DATA = ROOT / "meta-solovox/recipes-core/grow-data/files/grow-data"
-MP_RECIPE = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics-mp.bb"
 
 
 def variable(name, text):
@@ -165,7 +164,8 @@ def main():
     check_duo_fstab_hook(image_common)
     assert "albox-duo-finalize.sh" in append and "extlinux-duo.conf" in append
     assert "'albox-flash util-linux-findmnt' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'single'" in image_common
-    assert 'ALBOX_DUO_UPGRADE_PACKAGES = ""' in image_common
+    assert "ALBOX_DUO_UPGRADE_PACKAGES = \"${@'albox-upgrade' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}\"" in image_common
+    assert 'IMAGE_INSTALL:append:solovox-z8pro = " ${ALBOX_SINGLE_FLASH_PACKAGES} ${ALBOX_DUO_UPGRADE_PACKAGES}"' in image_common
     assert "albox_install_duo_selector" in image_common and "albox_set_duo_fstab" in image_common
     assert "albox_install_duo_boot_metadata" in image_common
     selector = DUO_SELECTOR.read_text()

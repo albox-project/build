@@ -2,7 +2,7 @@ IMAGE_LINK_NAME = "${IMAGE_BASENAME}-${MACHINE}-${ALBOX_ROOTFS_LAYOUT}${IMAGE_NA
 ALBOX_ROOTFS_PAYLOAD_LINK_NAME = "${IMAGE_BASENAME}-${MACHINE}-duo-rootfs"
 
 ROOTFS_POSTPROCESS_COMMAND += " albox_record_rootfs_layout; albox_record_slot_size;"
-ALBOX_OVERLAY_PAYLOAD_PROFILE = "${@d.getVar('ALBOX_BOOT_PROFILE') if d.getVar('ALBOX_BOOT_PROFILE') in ('mp', 'dev') else ''}"
+ALBOX_OVERLAY_PAYLOAD_PROFILE = "${@d.getVar('ALBOX_BOOT_PROFILE') if d.getVar('ALBOX_BOOT_PROFILE') == 'dev' else ''}"
 
 albox_record_rootfs_layout() {
 	case "${ALBOX_ROOTFS_LAYOUT}" in

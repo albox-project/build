@@ -23,7 +23,7 @@ seatd if it was running beforehand. It does not install the script or change
 boot config.
 
 The manifest phase temporarily plants under `/mnt/data/apps/evil` and
-`/opt/apps/evil`; roots that resolve to the same directory (including the MP
+`/opt/apps/evil`; roots that resolve to the same directory (including the developer graphics
 image's `/opt/apps` bind mount of `/mnt/data/apps`) are deduplicated by device
 and inode, and cleanup removes only paths created by this run. Both configured
 manifest locations remain covered by the dispatcher scan and refusal checks.

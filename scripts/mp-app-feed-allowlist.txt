@@ -1,2 +1,0 @@
-sgc-examples
-flutter-hello-sgc

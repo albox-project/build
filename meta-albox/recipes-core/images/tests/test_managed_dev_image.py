@@ -7,6 +7,13 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[4]
 IMAGE = ROOT / "meta-albox/recipes-core/images/albox-image-managed-dev.bb"
+HEADLESS = ROOT / "meta-albox/recipes-core/images/albox-image-headless.bb"
+SIMPLE = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics.bb"
+DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
+COMPOSITOR = ROOT / "meta-albox/recipes-graphics/albox-compositor/albox-compositor_0.1.0.bb"
+CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
+COMMIT = '62c5cb28b4e72b4033f1c6841dccabc0441c10a3'
+IPC_REV = 'b1ad625239705bd519aaaf1ee21141a031398961'
 
 def test_managed_image_composition():
 	text = IMAGE.read_text()
@@ -74,3 +81,133 @@ def test_managed_image_strips_privilege_bits():
 		result = run_strip(root, listed, script, path)
 		assert result.returncode != 0 and "busybox.suid" in result.stderr
 	print("MANAGED_NO_PRIV_BITS PASS")
+
+def test_distro_enables_wayland_without_removing_it():
+
+    text = DISTRO.read_text()
+
+    features = [line for line in text.splitlines() if line.startswith('DISTRO_FEATURES = ')]
+
+    assert len(features) == 1 and 'wayland' in features[0].split('"')[1].split()
+
+    removal = [line for line in text.splitlines() if line.startswith('DISTRO_FEATURES:remove')]
+
+    assert len(removal) == 1
+
+    assert 'wayland' not in removal[0]
+
+    for feature in ('systemd', 'x11', 'bluetooth'):
+
+        assert feature in removal[0]
+
+def test_compositor_source_is_pinned_git_revision():
+
+    text = COMPOSITOR.read_text()
+
+    archive = COMPOSITOR.parent / 'files' / f'albox-compositor-{COMPOSITOR.stem.split("_")[1]}.tar.gz'
+
+    assert f'SRCREV = "{COMMIT}"' in text
+
+    assert f'export ALBOX_GIT_HASH = "{COMMIT}"' in text
+
+    assert 'git://github.com/lulkien/albox-compositor.git;protocol=https;branch=main' in text
+
+    assert f'SRCREV_albox-ipc = "{IPC_REV}"' in text
+
+    assert 'file://albox-compositor-${PV}.tar.gz' not in text
+
+    assert not archive.exists()
+
+def test_compositor_build_and_crate_checksums():
+
+    text = COMPOSITOR.read_text()
+
+    assert 'inherit cargo pkgconfig' in text
+
+    assert 'cargo-update-recipe-crates' in text
+
+    assert '--no-default-features --features drm' in text
+
+    assert '-p albox-compositor' in text
+
+    assert 'albox-compositor-crates.inc' in text
+
+    crates = CRATES.read_text()
+
+    assert 'crate://crates.io/smithay/0.7.0' in crates
+
+    assert 'SRC_URI[smithay-0.7.0.sha256sum]' in crates
+
+    assert 'git://github.com/albox-project/albox-ipc;protocol=https;name=albox-ipc;branch=main;rev=${SRCREV_albox-ipc}' in crates
+
+    assert crates.count('crate://crates.io/') == crates.count('.sha256sum] =')
+
+def test_compositor_ships_managed_config():
+
+    import tomllib
+
+    text = COMPOSITOR.read_text()
+
+    assert 'file://compositor-managed.toml' in text
+
+    assert '${D}${sysconfdir}/albox/compositor-managed.toml' in text
+
+    assert '${sysconfdir}/albox/compositor-managed.toml' in text.split('FILES:${PN} +=', 1)[1]
+
+    config = tomllib.loads((COMPOSITOR.parent / 'files/compositor-managed.toml').read_text())
+
+    assert config == {
+
+        'control': {'socket': '/run/albox-compositor/control.sock', 'uid': 1501},
+
+        'public_socket': {'enabled': False},
+
+        'recovery': {'stop_flag': '/run/albox/stop'},
+
+    }
+
+    passwd = ROOT / 'meta-albox/recipes-core/albox-managed-init/files/passwd'
+
+    albox_sys = next(line for line in passwd.read_text().splitlines()
+
+                     if line.startswith('albox-sys:'))
+
+    assert config['control']['uid'] == int(albox_sys.split(':')[2])
+
+def test_compositor_ships_roleless_default_config():
+
+    import tomllib
+
+    text = COMPOSITOR.read_text()
+
+    assert 'file://compositor.toml' in text
+
+    assert '${D}${sysconfdir}/albox/compositor.toml' in text
+
+    cfg = tomllib.loads((COMPOSITOR.parent / 'files/compositor.toml').read_text())
+
+    assert len(cfg['apps']) == 1
+
+    assert 'role' not in cfg['apps'][0]
+
+    assert cfg['apps'][0]['command'] == '/usr/bin/albox-launcher'
+
+def test_headless_does_not_autostart_compositor():
+
+    text = HEADLESS.read_text()
+
+    assert 'albox-compositor' not in text
+
+    install_lines = [line for line in IMAGE.read_text().splitlines()
+
+                     if line.startswith('IMAGE_INSTALL')]
+
+    assert all('rc' not in line and 'init.d' not in line for line in install_lines)
+
+def test_old_graphics_image_keeps_sgc():
+
+    text = SIMPLE.read_text()
+
+    assert 'sgc-examples' in text
+
+    assert 'albox-image-simple-graphics-common.inc' in text

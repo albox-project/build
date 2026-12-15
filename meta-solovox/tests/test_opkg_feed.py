@@ -18,13 +18,10 @@ for poky_path in ("poky/bitbake/lib", "poky/meta/lib"):
 
 from oe.package_manager.ipk import OpkgPM
 from oe.rootfs import Rootfs
-from test_mp_app_feed import make_ipk, publisher
 
 ARCHS = ("all", "cortexa53", "solovox_z8pro")
 DEFAULT_URI = "http://10.21.50.2:8081"
 OVERRIDE_URI = "http://feed.example.test:9999"
-MP_URI = DEFAULT_URI + "/mp-apps"
-MP_OVERRIDE_URI = OVERRIDE_URI + "/mp-apps"
 ARCH_PRIORITIES = {
     "all": 1,
     "any": 6,
@@ -52,7 +49,6 @@ def check_static_files():
     image_unit = project_file("scripts/yocto-images.service")
     ipk_unit = project_file("scripts/yocto-ipk.service")
     readme = project_file("README.md")
-    mp_image = project_file("meta-albox/recipes-core/images/albox-image-simple-graphics-mp.bb")
     headless_image = project_file("meta-albox/recipes-core/images/albox-image-headless.bb")
 
     require(f'ALBOX_OPKG_FEED_URI ??= "{DEFAULT_URI}"' in distro, "distro default feed URI missing")
@@ -70,11 +66,8 @@ def check_static_files():
     require("## Serve opkg package feeds" in readme, "README feed section missing")
     for text in ("scripts/yocto-ipk.service", "bitbake package-index", "ALBOX_OPKG_FEED_URI", "unsigned", "same checkout state"):
         require(text in readme, f"README omits {text}")
-    require(f'ALBOX_MP_APP_FEED_URI ??= "{MP_URI}"' in mp_image, "MP app feed URI default missing")
-    require('PACKAGE_FEED_URIS = "${ALBOX_MP_APP_FEED_URI}"' in mp_image, "MP image does not select the app feed")
-    require("package-management" in mp_image, "MP image lost package management")
     require("package-management" in headless_image, "headless image lost package management")
-    print("static files: :8080 server untouched, :8081 unit, README and MP recipe checked")
+    print("static files: :8080 server untouched, :8081 unit and README checked")
 
 
 class FakeData:
@@ -122,14 +115,6 @@ def check_poky_feed_generation(feed_archs):
         for line in override_lines:
             print(f"override config: {line}")
 
-        mp_lines = generated_config(
-            base / "mp",
-            FakeData(MP_URI, feed_archs, image_features="read-only-rootfs package-management"),
-            feed_archs,
-        )
-        require(mp_lines == expected_lines(MP_URI, archs), f"MP app feed config wrong: {mp_lines!r}")
-        for line in mp_lines:
-            print(f"MP config: {line}")
 
 
 def bitbake_environment(target="albox-image-simple-graphics", assignments=None):
@@ -183,20 +168,6 @@ def check_bitbake_env():
     require(override_uris == OVERRIDE_URI, f"override PACKAGE_FEED_URIS={override_uris!r}")
     print(f'bitbake -e override: PACKAGE_FEED_URIS="{override_uris}"')
 
-    mp_output = bitbake_environment("albox-image-simple-graphics-mp")
-    mp_uri = env_var(mp_output, "ALBOX_MP_APP_FEED_URI")
-    mp_uris = env_var(mp_output, "PACKAGE_FEED_URIS")
-    require(mp_uri == MP_URI, f"MP feed URI default={mp_uri!r}")
-    require(mp_uris == MP_URI, f"MP PACKAGE_FEED_URIS={mp_uris!r}")
-    print(f'bitbake -e MP: PACKAGE_FEED_URIS="{mp_uris}"')
-
-    mp_override_output = bitbake_environment(
-        "albox-image-simple-graphics-mp",
-        assignments={"ALBOX_MP_APP_FEED_URI": MP_OVERRIDE_URI},
-    )
-    mp_override_uris = env_var(mp_override_output, "PACKAGE_FEED_URIS")
-    require(mp_override_uris == MP_OVERRIDE_URI, f"MP feed override={mp_override_uris!r}")
-    print(f'bitbake -e MP override: PACKAGE_FEED_URIS="{mp_override_uris}"')
     return values["PACKAGE_FEED_ARCHS"]
 
 
@@ -221,27 +192,6 @@ def check_loopback_opkg_update(feed_archs):
             )
             (arch_dir / "Packages").write_text(index)
             (arch_dir / "Packages.gz").write_bytes(gzip.compress(index.encode()))
-
-        source = base / "source"
-        for arch in archs:
-            (source / arch).mkdir(parents=True)
-        make_ipk(source / "all" / "mp-feed-app_1.0_all.ipk", "mp-feed-app", "1.0", "all")
-        make_ipk(source / "all" / "busybox_1.0_all.ipk", "busybox", "1.0", "all")
-        allowlist = base / "apps.txt"
-        allowlist.write_text("mp-feed-app\n")
-        manifest = base / "manifest"
-        manifest.write_text("mp-app-helper 1.0\n")
-        publisher.publish(source, feed / "mp-apps", allowlist, manifest)
-        prior_index = (feed / "mp-apps/all/Packages").read_bytes()
-        protected = base / "protected.txt"
-        protected.write_text("busybox\n")
-        try:
-            publisher.publish(source, feed / "mp-apps", protected, manifest)
-        except publisher.PublisherError:
-            pass
-        else:
-            raise AssertionError("protected base package was accepted by the MP publisher")
-        require((feed / "mp-apps/all/Packages").read_bytes() == prior_index, "failed publish changed prior index")
 
         class QuietHandler(http.server.SimpleHTTPRequestHandler):
             def __init__(self, *args, **kwargs):
@@ -301,12 +251,6 @@ def check_loopback_opkg_update(feed_archs):
                 require(bool(matches), f"{package} missing from plain opkg list")
                 print(f"opkg list -> {matches[0]}")
 
-            mp_listing = update_and_list(base_uri + "/mp-apps", "mp")
-            app = [line for line in mp_listing.splitlines() if line.startswith("mp-feed-app ")]
-            require(bool(app), "allowed app missing from MP opkg list")
-            require(not [line for line in mp_listing.splitlines() if line.startswith("busybox ")], "protected base in MP list")
-            print(f"MP opkg list -> {app[0]}")
-            print("PASS MP app feed: three app URLs, override, allowed app visible, protected base absent; failed publish retains prior index", flush=True)
         finally:
             server.shutdown()
             server.server_close()

@@ -10,12 +10,10 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[4]
-RECIPE = ROOT / 'meta-albox/recipes-core/images/albox-image-simple-graphics-mp.bb'
 COMMON = ROOT / 'meta-albox/recipes-core/images/albox-image-common.inc'
 POLICY = ROOT / 'meta-albox/recipes-core/images/files/albox-root-mount-policy'
 INIT = ROOT / 'meta-albox/recipes-core/images/files/albox-mp-init'
 STATE = ROOT / 'meta-albox/recipes-core/images/files/albox-mp-overlay-state'
-RESET = ROOT / 'meta-albox/recipes-core/images/files/albox-mp-reset'
 HASH = ROOT / 'meta-albox/recipes-core/images/files/albox-mp-lower-id.py'
 MP_INIT_RECIPE = ROOT / 'meta-albox/recipes-core/mp-init/albox-mp-init_1.0.bb'
 DISCOVER_RECIPE = ROOT / 'meta-solovox/recipes-core/mp-init/solovox-mp-discover_1.0.bb'
@@ -478,60 +476,6 @@ def check_factory_delete_failure():
     print('PASS MP reset: failed deletion retains request and resumes')
 
 
-def check_reset_command(mutation=None):
-    with tempfile.TemporaryDirectory() as temp:
-        path = Path(temp)
-        (path / 'bin').mkdir()
-        (path / 'data').mkdir()
-        mounts = ('overlay / overlay rw,relatime 0 0\n'
-                  '/dev/loop0 /mnt/albox-lower ext4 ro,relatime 0 0\n'
-                  f'/dev/loop1 {path / "data"} ext4 rw,nodev,nosuid 0 0\n')
-        (path / 'mounts').write_text(mounts)
-        (path / 'data/user-marker').write_text('keep\n')
-        (path / 'bin/reboot').write_text('#!/bin/sh\necho REBOOT-CALLED\n')
-        (path / 'bin/reboot').chmod(0o755)
-        source = RESET.read_text().replace('/mnt/data', str(path / 'data'))
-        source = source.replace('/proc/mounts', str(path / 'mounts'))
-        source = source.replace('PATH=/sbin:/bin:/usr/sbin:/usr/bin', f'PATH={path}/bin:/usr/bin:/bin')
-        if mutation:
-            for before, after in mutation:
-                assert before in source, before
-                source = source.replace(before, after, 1)
-        script = path / 'albox-mp-reset'
-        script.write_text(source)
-        script.chmod(0o755)
-        env = dict(os.environ, PATH=f'{path}/bin:/usr/bin:/bin')
-        soft = subprocess.run([str(script), '--soft', '--confirm-erase-data'],
-                              capture_output=True, text=True, env=env, timeout=5)
-        assert soft.returncode != 0 and 'usage: albox-mp-reset --factory --confirm-erase-data' in soft.stderr, soft
-        assert (path / 'data/user-marker').read_text() == 'keep\n'
-        assert not (path / 'data/.mp-control').exists()
-        queued = subprocess.run([str(script), '--factory', '--confirm-erase-data'],
-                                capture_output=True, text=True, env=env, timeout=5)
-        assert queued.returncode == 0 and 'REBOOT-CALLED' in queued.stdout, queued
-        request = (path / 'data/.mp-control/reset-request').read_text()
-        assert 'op=factory' in request and 'nonce=' in request and 'confirm=ERASE-DATA' in request
-        assert (path / 'data/user-marker').read_text() == 'keep\n'
-        assert not list((path / 'data/.mp-control/consumed').iterdir())
-
-        unconfirmed = subprocess.run([str(script), '--factory'], capture_output=True, text=True, env=env, timeout=5)
-        assert unconfirmed.returncode != 0 and '--confirm-erase-data' in unconfirmed.stderr, unconfirmed
-        assert (path / 'data/user-marker').read_text() == 'keep\n'
-        shutil.rmtree(path / 'data/.mp-control')
-        outside = path / 'outside-control'
-        outside.mkdir()
-        (path / 'data/.mp-control').symlink_to(outside, target_is_directory=True)
-        refused = subprocess.run([str(script), '--factory', '--confirm-erase-data'],
-                                 capture_output=True, text=True, env=env, timeout=5)
-        assert refused.returncode != 0 and 'reset control path is unsafe' in refused.stderr, refused
-        assert not list(outside.iterdir())
-        state_prefix = f'MP_DATA={path / "data"}; MP_SLOT=single\n'
-        for operation in ('mp_read_request', 'mp_write_request bogus blocked'):
-            result = state_script(path, state_prefix + '. ./state; ' + operation)
-            assert result.returncode != 0, result
-        assert not list(outside.iterdir())
-    print('PASS MP reset command: soft flag refused; factory queues a synced request and reboots; never deletes a live upper')
-    print('PASS MP reset: symlinked control refused without outside writes')
 
 
 def tree_bytes(path):
@@ -936,7 +880,7 @@ def check_mp_mount_rewrite(source):
             (root / 'etc/fstab').write_text(fstab_text)
             result = subprocess.run(['/bin/sh', '-c', script], env={**os.environ, 'IMAGE_ROOTFS': str(root),
                                    'ALBOX_ROOTFS_LAYOUT': layout, 'ALBOX_OVERLAY_ENABLED': '1',
-                                   'ALBOX_BOOT_PROFILE': 'mp', 'MACHINE': 'solovox-z8pro'},
+                                   'ALBOX_BOOT_PROFILE': 'dev', 'MACHINE': 'solovox-z8pro'},
                                      capture_output=True, text=True)
             return result, (root / 'etc/inittab').read_text(), (root / 'etc/fstab').read_text()
 
@@ -950,7 +894,7 @@ def check_mp_mount_rewrite(source):
         assert inittab.count('::sysinit:/sbin/albox-root-mount-policy') == 1
         assert fstab.count('LABEL=boot /boot ext4 defaults 0 2') == 1
         profile_file = root / 'etc/albox-boot-profile'
-        assert profile_file.exists() and profile_file.read_text() == 'mp\n'
+        assert profile_file.exists() and profile_file.read_text() == 'dev\n'
         assert sum(line.startswith('LABEL=data ') for line in fstab.splitlines()) == 1
         assert '/rootfs-B' not in fstab
         assert fstab.splitlines().count('tmpfs /tmp tmpfs mode=1777,nodev,nosuid 0 0') == 1 and sum(l.split()[1:2] == ['/tmp'] for l in fstab.splitlines()) == 1
@@ -991,7 +935,7 @@ def check_profile_lower_id_separation():
 
 
 def main():
-    recipe = RECIPE.read_text()
+    recipe = (ROOT / 'meta-albox/recipes-core/images/albox-image-simple-graphics.bb').read_text()
     common = COMMON.read_text()
     init = INIT.read_text()
     adapter = DISCOVER.read_text()
@@ -999,9 +943,8 @@ def main():
     solovox_common = SOLOVOX_IMAGE_COMMON.read_text()
     inittab = INITTAB.read_text()
     fstab = FSTAB.read_text()
-    assert 'read-only-rootfs' in recipe and 'overlayfs-etc' not in recipe
-    assert 'ALBOX_BOOT_PROFILE = "mp"' in recipe
-    assert 'albox_overlay_rootfs' in common and 'albox_mp_read_only_rootfs' not in recipe
+    assert 'ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"' in recipe
+    assert 'albox_overlay_rootfs' in common and 'ALBOX_BOOT_PROFILE' in common
     assert '::sysinit:/bin/mount -a' in inittab
     assert '::sysinit:/bin/mount -o remount,rw /' in inittab
     assert '::sysinit:/bin/mount -a' in inittab and '::sysinit:/etc/init.d/rcS' in inittab
@@ -1093,7 +1036,7 @@ def main():
     assert 'do_rootfs[file-checksums] += "${ALBOX_OVERLAY_FILES_DIR}/albox-mp-lower-id.py:True"' in common
     assert 'do_rootfs[vardeps] += "ALBOX_OVERLAY_ID_SLOT ALBOX_OVERLAY_ENABLED"' in common
     assert 'IMAGE_PREPROCESS_COMMAND:append' not in common
-    assert 'albox-mp-reset' in common and '/sbin/albox-mp-overlay-state' in init
+    assert 'albox-mp-' + 'reset' not in common and '/sbin/albox-mp-overlay-state' in init
     assert 'mp_select_upper || plain_boot' in init and 'mp_process_reset' in init
     assert 'lowerdir=/oldroot,upperdir=$MP_UPPER,workdir=$MP_WORK' in init
     check_packaged_init()
@@ -1122,7 +1065,6 @@ def main():
         ':')))
     mutation_killed('invalid consumed ledger cleanup', lambda: check_factory_control((
         'mp_prune_consumed || return 1', ':')))
-    check_reset_command()
     check_soft_refused()
     soft_op = 'case "$op" in factory) ;; *) { mp_fail "unsupported reset operation $op; only factory is supported"; return 1; } ;; esac'
     soft_op_mutant = 'case "$op" in factory | soft) ;; *) { mp_fail "unsupported reset operation $op; only factory is supported"; return 1; } ;; esac'
@@ -1139,11 +1081,7 @@ def main():
     mutation_killed('process reset soft refusal', lambda: check_soft_refused(state_mutation=(
         '\t' + soft_op + '\n\tmp_control_validate || return 1\n\tif [ -e "$control/reset-request" ]; then',
         '\t' + soft_op_mutant + '\n\tmp_control_validate || return 1\n\tif [ -e "$control/reset-request" ]; then')))
-    mutation_killed('reset command soft refusal', lambda: check_reset_command((
-        ('\t\t*) fail "usage: albox-mp-reset --factory --confirm-erase-data" ;;',
-         '\t\t--soft)\n\t\t\top=soft\n\t\t\t;;'),
-        ('[ "$op" = factory ] || fail "usage: albox-mp-reset --factory --confirm-erase-data"',
-         'case "$op" in factory | soft) ;; *) fail "usage: albox-mp-reset --factory --confirm-erase-data" ;; esac'))))
+
     check_boot_modes()
     check_dev_profile_boot()
     check_apps_bind_mount()
@@ -1162,8 +1100,6 @@ def main():
     mutation_killed('Dropbear RAM key fallback', lambda: check_dropbear_overlay_guard(
         ('    chmod 700 ', '    return 1; chmod 700 ')))
     mutation_killed('dropbear ro key-dir fallback', lambda: check_dropbear_key_path(mutation='ignore-ro'))
-    check_dropbear_disabled_at_boot()
-    mutation_killed('dropbear boot-disable postprocess', lambda: check_dropbear_disabled_at_boot(mutation='skip-rm'))
 
 
 def _check_dd_conv_init(mutation=None):
@@ -1306,33 +1242,6 @@ def check_dropbear_key_path(mutation=None):
         print('PASS MP dropbear: /var/lib/dropbear/dropbear_rsa_host_key writable and persistent on overlay rw; ro fallback fails without starting daemon')
 
 
-def check_dropbear_disabled_at_boot(mutation=None):
-    recipe = RECIPE.read_text()
-    assert 'dropbear' in recipe, 'MP recipe must keep dropbear installed'
-    assert 'albox_mp_disable_dropbear_boot' in recipe, 'MP recipe missing albox_mp_disable_dropbear_boot'
-    bbappend = (ROOT / 'meta-albox/recipes-core/dropbear/dropbear_%.bbappend').read_text()
-    assert 'S50dropbear' in bbappend, 'shared dropbear_%.bbappend must keep S50dropbear for non-MP'
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
-        (root / 'usr/sbin').mkdir(parents=True)
-        (root / 'etc/init.d').mkdir(parents=True)
-        (root / 'usr/sbin/dropbear').write_text('bin\n')
-        (root / 'etc/init.d/dropbear').write_text('#!/bin/sh\n')
-        for rc_dir, link_name in (('rc5.d', 'S50dropbear'), ('rc2.d', 'S20dropbear'), ('rc0.d', 'K20dropbear')):
-            d = root / 'etc' / rc_dir
-            d.mkdir(parents=True)
-            (d / link_name).symlink_to('../init.d/dropbear')
-        if mutation != 'skip-rm':
-            fn_start = recipe.index('albox_mp_disable_dropbear_boot() {')
-            fn_body = recipe[fn_start:].split('\n}', 1)[0] + '\n}'
-            script = f'IMAGE_ROOTFS="{root}"\n{fn_body}\nalbox_mp_disable_dropbear_boot\n'
-            res = subprocess.run(['/bin/sh', '-c', script], capture_output=True, text=True, timeout=5)
-            assert res.returncode == 0, res.stderr
-        remaining = list((root / 'etc').glob('rc*.d/*dropbear*'))
-        assert not remaining, f'dropbear rc links still present: {remaining}'
-        assert (root / 'usr/sbin/dropbear').exists() and (root / 'etc/init.d/dropbear').exists()
-    if mutation is None:
-        print('PASS MP dropbear-off: albox_mp_disable_dropbear_boot removes /etc/rc*.d/*dropbear* while keeping dropbear installed and bbappend unchanged')
 
 
 def check_rootfs_tarball(tar_path):

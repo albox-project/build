@@ -97,8 +97,6 @@ def check_static():
     for package in ("flutter-engine", "flutter-drm-sgc-backend", "albox-launcher-sgc",
                     "simple-graphics-controller"):
         require(package in image_text, f"graphics image lost {package}")
-    allowlist = (ROOT / "scripts/mp-app-feed-allowlist.txt").read_text().splitlines()
-    require("flutter-hello-sgc" in allowlist, "MP app feed allowlist misses flutter-hello-sgc")
     launcher = ROOT / "meta-albox/recipes-albox/albox-launcher"
     require((launcher / "files/usr/bin/albox-launcher").is_file() or
             any(launcher.rglob("albox-launcher")), "launcher tree unexpectedly changed")

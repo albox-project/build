@@ -24,7 +24,6 @@ BMAP_MODULE = pathlib.Path("/usr/lib/python3/dist-packages/bmaptool")
 HELPER = ROOT / "meta-solovox/recipes-core/images/files/albox-duo-finalize.sh"
 SELECTOR = ROOT / "meta-solovox/recipes-core/images/files/extlinux-duo.conf"
 GROW = ROOT / "meta-solovox/recipes-core/grow-data/files/grow-data"
-MP_RECIPE = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics-mp.bb"
 MP_ID_HELPER = ROOT / "meta-albox/recipes-core/images/files/albox-mp-lower-id.py"
 MP_ID_PREFIX = "A-" + "0" * 64
 
