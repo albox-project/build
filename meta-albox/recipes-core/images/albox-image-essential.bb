@@ -6,9 +6,9 @@ IMAGE_INSTALL:append = " dropbear openssh-ssh openssh-keygen dosfstools shadow r
 IMAGE_FEATURES += "read-only-rootfs empty-root-password allow-empty-password allow-root-login package-management tools-debug dbg-pkgs"
 ROOTFS_RO_UNNEEDED = ""
 
-albox_nonmp_read_only_rootfs() {
+albox_essential_read_only_rootfs() {
     # Solovox graphics uses the shared early-init overlay; this direct-root
-    # policy remains for headless and Raspberry Pi images.
+    # policy remains for essential and Raspberry Pi images.
     if [ "${MACHINE:-}" = solovox-z8pro ] && [ "${ALBOX_BOOT_PROFILE:-}" = dev ]; then
         return
     fi
@@ -19,11 +19,11 @@ albox_nonmp_read_only_rootfs() {
     rcs_default="$root/etc/default/rcS"
 
     if [ ! -f "$inittab" ] || ! grep -Fqx '::sysinit:/bin/mount -o remount,ro /' "$inittab"; then
-        bbfatal "albox_nonmp_read_only_rootfs: expected '::sysinit:/bin/mount -o remount,ro /' in $inittab"
+        bbfatal "albox_essential_read_only_rootfs: expected '::sysinit:/bin/mount -o remount,ro /' in $inittab"
     fi
 
     if [ ! -f "$fstab" ]; then
-        bbfatal "albox_nonmp_read_only_rootfs: missing $fstab"
+        bbfatal "albox_essential_read_only_rootfs: missing $fstab"
     fi
     awk '
         /^[[:space:]]*#/ { print; next }
@@ -48,7 +48,7 @@ albox_nonmp_read_only_rootfs() {
                 print "tmpfs /tmp tmpfs mode=1777,nodev,nosuid 0 0"
             }
         }
-    ' "$fstab" > "$fstab.tmp" || bbfatal "albox_nonmp_read_only_rootfs: invalid / entry in $fstab"
+    ' "$fstab" > "$fstab.tmp" || bbfatal "albox_essential_read_only_rootfs: invalid / entry in $fstab"
     mv "$fstab.tmp" "$fstab"
 
     install -d "$root/run"
@@ -74,5 +74,5 @@ albox_nonmp_read_only_rootfs() {
     fi
 }
 
-ALBOX_NONMP_READ_ONLY_POSTPROCESS = "${@'albox_nonmp_read_only_rootfs;' if not (d.getVar('MACHINE') == 'solovox-z8pro' and d.getVar('ALBOX_BOOT_PROFILE') == 'dev') else ''}"
-ROOTFS_POSTPROCESS_COMMAND:append = " ${ALBOX_NONMP_READ_ONLY_POSTPROCESS}"
+ALBOX_ESSENTIAL_READ_ONLY_POSTPROCESS = "${@'albox_essential_read_only_rootfs;' if not (d.getVar('MACHINE') == 'solovox-z8pro' and d.getVar('ALBOX_BOOT_PROFILE') == 'dev') else ''}"
+ROOTFS_POSTPROCESS_COMMAND:append = " ${ALBOX_ESSENTIAL_READ_ONLY_POSTPROCESS}"

@@ -1,6 +1,6 @@
 SUMMARY = "Albox managed Wayland development image"
 LICENSE = "MIT"
-require recipes-core/images/albox-image-headless.bb
+require recipes-core/images/albox-image-essential.bb
 
 ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"
 IMAGE_FEATURES:remove:solovox-z8pro = "read-only-rootfs"
@@ -9,10 +9,10 @@ IMAGE_INSTALL:append = " seatd wayland wayland-utils libinput libdrm libgbm mesa
 inherit albox-spawn-table
 
 # The milestone forbids privilege bits; recovery is root-only, so base account tools become root-only.
-ALBOX_MANAGED_SUID_STRIP = "/bin/busybox.suid /bin/su.shadow /usr/bin/chage /usr/bin/chfn.shadow /usr/bin/chsh.shadow /usr/bin/expiry /usr/bin/gpasswd /usr/bin/newgidmap /usr/bin/newgrp.shadow /usr/bin/newuidmap /usr/bin/passwd.shadow"
+ALBOX_GRAPHICS_SUID_STRIP = "/bin/busybox.suid /bin/su.shadow /usr/bin/chage /usr/bin/chfn.shadow /usr/bin/chsh.shadow /usr/bin/expiry /usr/bin/gpasswd /usr/bin/newgidmap /usr/bin/newgrp.shadow /usr/bin/newuidmap /usr/bin/passwd.shadow"
 
-albox_managed_strip_privilege_bits() {
-    for p in ${ALBOX_MANAGED_SUID_STRIP}; do
+albox_graphics_strip_privilege_bits() {
+    for p in ${ALBOX_GRAPHICS_SUID_STRIP}; do
         f="${IMAGE_ROOTFS}$p"
         if [ -f "$f" ] && [ ! -L "$f" ]; then
             chmod ug-s "$f" || bbfatal "cannot strip $p"
@@ -23,4 +23,4 @@ albox_managed_strip_privilege_bits() {
         bbfatal "setuid/setgid entries in managed image: $left"
     fi
 }
-ROOTFS_POSTPROCESS_COMMAND:prepend = "albox_managed_strip_privilege_bits; "
+ROOTFS_POSTPROCESS_COMMAND:prepend = "albox_graphics_strip_privilege_bits; "

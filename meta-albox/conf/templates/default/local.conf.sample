@@ -4,7 +4,7 @@ PACKAGE_CLASSES ?= "package_ipk"
 INHERIT += "rm_work"
 CONF_VERSION = "2"
 
-# Switch boards per command, for example: MACHINE=raspberrypi5 bitbake albox-image-headless
+# Switch boards per command, for example: MACHINE=raspberrypi5 bitbake albox-image-essential
 
 # Raspberry Pi firmware is license gated; accept explicitly if needed.
 # LICENSE_FLAGS_ACCEPTED:append = " synaptics-killswitch"

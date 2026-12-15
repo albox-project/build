@@ -1,7 +1,7 @@
 Albox multi-board Yocto environment
 
 Images:
-  bitbake albox-image-headless
+  bitbake albox-image-essential
   bitbake albox-image-simple-graphics
 
 Supported machines: solovox-z8pro, raspberrypi5

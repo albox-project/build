@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[4]
-IMAGE = ROOT / "meta-albox/recipes-core/images/albox-image-managed-dev.bb"
-HEADLESS = ROOT / "meta-albox/recipes-core/images/albox-image-headless.bb"
+IMAGE = ROOT / "meta-albox/recipes-core/images/albox-image-graphics.bb"
+ESSENTIAL = ROOT / "meta-albox/recipes-core/images/albox-image-essential.bb"
 SIMPLE = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics.bb"
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-graphics/albox-compositor/albox-compositor_0.1.0.bb"
@@ -15,24 +15,24 @@ CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
 COMMIT = '62c5cb28b4e72b4033f1c6841dccabc0441c10a3'
 IPC_REV = 'b1ad625239705bd519aaaf1ee21141a031398961'
 
-def test_managed_image_composition():
+def test_graphics_image_composition():
 	text = IMAGE.read_text()
-	assert "require recipes-core/images/albox-image-headless.bb" in text
+	assert "require recipes-core/images/albox-image-essential.bb" in text
 	for package in ("albox-dispatcher", "albox-compositor", "albox-launcher-fixture", "albox-managed-init"):
 		assert package in text
 	assert "inherit albox-spawn-table" in text
 	assert "albox-launcher-sgc" not in text
 	assert "fake-registry" not in text
-	print("NO_OLD_LAUNCHER_IN_MANAGED PASS")
+	print("NO_OLD_LAUNCHER_IN_GRAPHICS PASS")
 
 def managed_script():
 	text = IMAGE.read_text()
-	match = re.search(r"^ALBOX_MANAGED_SUID_STRIP = \"([^\"]+)\"$", text, re.M)
-	body = re.search(r"albox_managed_strip_privilege_bits\(\) \{\n(.*?)\n\}", text, re.S)
+	match = re.search(r"^ALBOX_GRAPHICS_SUID_STRIP = \"([^\"]+)\"$", text, re.M)
+	body = re.search(r"albox_graphics_strip_privilege_bits\(\) \{\n(.*?)\n\}", text, re.S)
 	assert match and body
-	assert "ROOTFS_POSTPROCESS_COMMAND:prepend = \"albox_managed_strip_privilege_bits; \"" in text
-	assert "ROOTFS_POSTPROCESS_COMMAND:append = \"albox_managed_strip_privilege_bits" not in text
-	script = "bbfatal() { echo \"$*\" >&2; exit 1; }\nalbox_managed_strip_privilege_bits() {\n" + body.group(1) + "\n}\nalbox_managed_strip_privilege_bits\n"
+	assert "ROOTFS_POSTPROCESS_COMMAND:prepend = \"albox_graphics_strip_privilege_bits; \"" in text
+	assert "ROOTFS_POSTPROCESS_COMMAND:append = \"albox_graphics_strip_privilege_bits" not in text
+	script = "bbfatal() { echo \"$*\" >&2; exit 1; }\nalbox_graphics_strip_privilege_bits() {\n" + body.group(1) + "\n}\nalbox_graphics_strip_privilege_bits\n"
 	return match.group(1), script
 
 def make_tree(root, rogue=False):
@@ -49,12 +49,12 @@ def make_tree(root, rogue=False):
 		path.chmod(0o4755)
 
 def run_strip(root, listed, script, path=None):
-	env = dict(os.environ, IMAGE_ROOTFS=str(root), ALBOX_MANAGED_SUID_STRIP=listed)
+	env = dict(os.environ, IMAGE_ROOTFS=str(root), ALBOX_GRAPHICS_SUID_STRIP=listed)
 	if path is not None:
 		env["PATH"] = path
 	return subprocess.run(["/bin/sh", "-c", script], env=env, capture_output=True, text=True)
 
-def test_managed_image_strips_privilege_bits():
+def test_graphics_image_strips_privilege_bits():
 	listed, script = managed_script()
 	with tempfile.TemporaryDirectory() as temp:
 		root = Path(temp)
@@ -80,7 +80,7 @@ def test_managed_image_strips_privilege_bits():
 		path = str(stub) + ":" + os.environ["PATH"]
 		result = run_strip(root, listed, script, path)
 		assert result.returncode != 0 and "busybox.suid" in result.stderr
-	print("MANAGED_NO_PRIV_BITS PASS")
+	print("GRAPHICS_NO_PRIV_BITS PASS")
 
 def test_distro_enables_wayland_without_removing_it():
 
@@ -192,9 +192,9 @@ def test_compositor_ships_roleless_default_config():
 
     assert cfg['apps'][0]['command'] == '/usr/bin/albox-launcher'
 
-def test_headless_does_not_autostart_compositor():
+def test_essential_does_not_autostart_compositor():
 
-    text = HEADLESS.read_text()
+    text = ESSENTIAL.read_text()
 
     assert 'albox-compositor' not in text
 
@@ -204,7 +204,7 @@ def test_headless_does_not_autostart_compositor():
 
     assert all('rc' not in line and 'init.d' not in line for line in install_lines)
 
-def test_old_graphics_image_keeps_sgc():
+def test_simple_graphics_image_keeps_sgc():
 
     text = SIMPLE.read_text()
 

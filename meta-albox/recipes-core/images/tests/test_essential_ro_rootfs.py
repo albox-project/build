@@ -27,11 +27,11 @@ def extract_shell_fn(bb_text: str, fn_name: str) -> str:
 
 
 def check_recipes_and_configs() -> None:
-    headless = read_text("meta-albox/recipes-core/images/albox-image-headless.bb")
-    assert "read-only-rootfs" in headless, "albox-image-headless.bb missing read-only-rootfs"
-    assert 'ROOTFS_RO_UNNEEDED = ""' in headless, "albox-image-headless.bb missing ROOTFS_RO_UNNEEDED"
-    assert "albox_nonmp_read_only_rootfs" in headless, "missing albox_nonmp_read_only_rootfs"
-    assert "ROOTFS_POSTPROCESS_COMMAND:append" in headless
+    essential = read_text("meta-albox/recipes-core/images/albox-image-essential.bb")
+    assert "read-only-rootfs" in essential, "albox-image-essential.bb missing read-only-rootfs"
+    assert 'ROOTFS_RO_UNNEEDED = ""' in essential, "albox-image-essential.bb missing ROOTFS_RO_UNNEEDED"
+    assert "albox_essential_read_only_rootfs" in essential, "missing albox_essential_read_only_rootfs"
+    assert "ROOTFS_POSTPROCESS_COMMAND:append" in essential
     graphics = read_text("meta-albox/recipes-core/images/albox-image-simple-graphics.bb")
     common = read_text("meta-albox/recipes-core/images/albox-image-common.inc")
     assert 'ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"' in graphics
@@ -56,8 +56,8 @@ def check_recipes_and_configs() -> None:
 
 
 def run_postprocess_sim(root: Path, machine: str = "", profile: str = "") -> subprocess.CompletedProcess[str]:
-    headless = read_text("meta-albox/recipes-core/images/albox-image-headless.bb")
-    fn_body = extract_shell_fn(headless, "albox_nonmp_read_only_rootfs")
+    essential = read_text("meta-albox/recipes-core/images/albox-image-essential.bb")
+    fn_body = extract_shell_fn(essential, "albox_essential_read_only_rootfs")
     script = (
         "set -eu\n"
         "bbfatal() { echo \"BBFATAL: $*\" >&2; exit 1; }\n"
@@ -136,8 +136,8 @@ def check_postprocess_and_mutations() -> None:
         assert bad3.returncode != 0, "mutation: duplicate / in fstab should fail"
 
         # Mutation: /ro/ substring match instead of /(^|,)ro(,|$)/ would miss errors=remount-ro
-        headless = read_text("meta-albox/recipes-core/images/albox-image-headless.bb")
-        fn_body = extract_shell_fn(headless, "albox_nonmp_read_only_rootfs")
+        essential = read_text("meta-albox/recipes-core/images/albox-image-essential.bb")
+        fn_body = extract_shell_fn(essential, "albox_essential_read_only_rootfs")
         mutated_fn = fn_body.replace("$4 !~ /(^|,)ro(,|$)/", "$4 !~ /ro/")
         assert mutated_fn != fn_body
         (root / "etc/fstab").write_text("PARTUUID=abcd1234-02 / ext4 noatime,errors=remount-ro 0 1\n")

@@ -1,11 +1,11 @@
-# Managed Z8 smoke test
+# Graphics Z8 smoke test
 
 This script is streamed to the Solovox Z8Pro and is not installed in the image.
 Before running it, copy a development build of `fake-registry` to
 `/run/fake-registry`. The invocation is:
 
 ```sh
-ssh root@<z8> 'EXPECTED_BUILD=<stamp> EXPECTED_COMPOSITOR_HASH=62c5cb28b4e72b4033f1c6841dccabc0441c10a3 FAKE_REGISTRY=/run/fake-registry sh -s' < smoke_managed_z8.sh
+ssh root@<z8> 'EXPECTED_BUILD=<stamp> EXPECTED_COMPOSITOR_HASH=62c5cb28b4e72b4033f1c6841dccabc0441c10a3 FAKE_REGISTRY=/run/fake-registry sh -s' < smoke_graphics_z8.sh
 ```
 
 Connect a USB keyboard and watch HDMI throughout the run. When prompted, press
@@ -13,7 +13,7 @@ Connect a USB keyboard and watch HDMI throughout the run. When prompted, press
 tty1 login prompt visible on HDMI:
 
 ```sh
-ssh root@<z8> 'echo y > /run/managed-smoke-<pid>/tty-confirm'
+ssh root@<z8> 'echo y > /run/graphics-smoke-<pid>/tty-confirm'
 ```
 
 Replace `<pid>` with the run directory suffix printed in `TTY_PROMPT`. The test
@@ -35,7 +35,7 @@ Board markers: `BUILD_OK`, `PACKAGES_OK`, `PREFLIGHT_OK`, `MANAGED_UIDS_OK`,
 `LAUNCHER_BACKOFF PASS`, `LAUNCHER_CRASH_LOOP_ERROR PASS`,
 `NO_FALLBACK_ERROR PASS`, `MANIFEST_ONLY PASS`, `RECOVERY_STOP_FLAG PASS`,
 `RECOVERY_TTY PASS`, `CLEAN_STOP PASS`, ending with
-`MANAGED_SMOKE_OK build=<stamp>`.
+`GRAPHICS_SMOKE_OK build=<stamp>`.
 
 C2 notes:
 
@@ -57,7 +57,7 @@ C2 notes:
 Host checks:
 
 ```sh
-python3 -m pytest -q --durations=10 meta-albox/recipes-core/images/tests/test_managed_smoke.py
+python3 -m pytest -q --durations=10 meta-albox/recipes-core/images/tests/test_graphics_smoke.py
 ```
 
 The host test sources the script into BusyBox and runs it against real STUB

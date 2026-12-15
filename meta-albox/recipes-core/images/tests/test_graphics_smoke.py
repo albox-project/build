@@ -1,6 +1,6 @@
 """Executable BusyBox tests for the managed-board smoke script.
 
-smoke_managed_z8.sh is sourced into BusyBox and run unchanged against real STUB
+smoke_graphics_z8.sh is sourced into BusyBox and run unchanged against real STUB
 processes (one Python program, one role per daemon). The driver replaces only
 the script's board seams: user switching, uid/gid and socket-owner reads. Every
 process, signal, socket, clock read and log line is real.
@@ -19,7 +19,7 @@ import time
 import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
-SCRIPT = Path(__file__).with_name("smoke_managed_z8.sh")
+SCRIPT = Path(__file__).with_name("smoke_graphics_z8.sh")
 SUPERVISE = ROOT / "meta-albox/recipes-core/albox-managed-init/files/albox-supervise"
 RECIPE = ROOT / "meta-albox/recipes-graphics/albox-compositor/albox-compositor_0.1.0.bb"
 BUSYBOX = shutil.which("busybox")
@@ -659,7 +659,7 @@ SUCCESS_MARKERS = (
     "PUBLIC_SOCKET_OFF PASS", "SPAWN_DROP_PRIVS PASS", "FIXTURE_FIRST_BUFFER PASS",
     "CLEAN_STOP PASS", "BOARD_UID_TABLE seatd=0 spawn=0",
     "LAUNCHER_BACKOFF_TIMING ms=", "LAUNCHER_BACKOFF PASS", "LAUNCHER_CRASH_LOOP_ERROR PASS",
-    "RECOVERY_STOP_FLAG PASS", "RECOVERY_TTY PASS", "MANAGED_SMOKE_OK build=build-1",
+    "RECOVERY_STOP_FLAG PASS", "RECOVERY_TTY PASS", "GRAPHICS_SMOKE_OK build=build-1",
     "FIRST_FRAME_DELTA ms=", "MANAGED_LABEL_DENY PASS", "SPAWN_KILL_ON_DISCONNECT PASS", "APP_REAP PASS",
     "NO_FALLBACK_ERROR PASS", "MANIFEST_ONLY PASS",
 )
@@ -676,7 +676,7 @@ def assert_success(result):
     assert "compositor.log" not in result.stderr, result.stderr  # log_offset on a missing file
     for marker in SUCCESS_MARKERS:
         assert out.count(marker) == 1, (marker, out)
-    assert "SMOKE_FAIL" not in out and out.rstrip().endswith("MANAGED_SMOKE_OK build=build-1")
+    assert "SMOKE_FAIL" not in out and out.rstrip().endswith("GRAPHICS_SMOKE_OK build=build-1")
 
 
 def out_has_once(result, marker):
@@ -688,7 +688,7 @@ def assert_fails(result, message):
     fails = [l for l in result.stdout.splitlines() if l.startswith("SMOKE_FAIL")]
     parts = (message,) if isinstance(message, str) else message
     assert len(fails) == 1 and all(m in fails[0] for m in parts), result.stdout + result.stderr
-    assert "MANAGED_SMOKE_PARTIAL" not in result.stdout and "MANAGED_SMOKE_OK" not in result.stdout
+    assert "GRAPHICS_SMOKE_PARTIAL" not in result.stdout and "GRAPHICS_SMOKE_OK" not in result.stdout
 
 
 def test_smoke_syntax_and_pins():
@@ -710,7 +710,7 @@ def test_smoke_syntax_and_pins():
                     'PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}', "SEAM_EXEC=${SEAM_EXEC:-}"):
         assert default in script
     assert "5138d25" in script
-    assert "MANAGED_SMOKE_PARTIAL" not in script and "MANAGED_SMOKE_OK" in script and "check_managed_contract" not in script
+    assert "GRAPHICS_SMOKE_PARTIAL" not in script and "GRAPHICS_SMOKE_OK" in script and "check_managed_contract" not in script
     seams = subprocess.run(["rg", "-n", r"su -s|/proc/|kill -0|kill -KILL", str(SCRIPT)],
                            text=True, capture_output=True).stdout.splitlines()
     allowed = ("as_sys()", "as_app()", "proc_status()", "now_ms()", "for d in /proc/")
@@ -1146,7 +1146,7 @@ def test_preflight_refusal_keeps_existing_plant_files(tmp_path):
 def test_existing_run_dir_is_not_removed(tmp_path):
     result = run_smoke(tmp_path, tail='mkdir -p "$RUN_DIR"; : > "$RUN_DIR/keep"; run_phases')
     assert_fails(result, "cannot create run directory")
-    keeps = list((tmp_path / "w/run").glob("managed-smoke-*/keep"))
+    keeps = list((tmp_path / "w/run").glob("graphics-smoke-*/keep"))
     assert len(keeps) == 1
     assert "rm:" not in result.stdout + result.stderr
 

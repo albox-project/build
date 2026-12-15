@@ -16,7 +16,7 @@ RUN_ROOT=${RUN_ROOT:-/run} BIN_DIR=${BIN_DIR:-/usr/bin} ETC_DIR=${ETC_DIR:-/etc}
 FIXTURE_PATH=${FIXTURE_PATH:-/usr/apps/launcher-fixture/launcher-fixture}
 FIXTURE_DIR=${FIXTURE_PATH%/*}
 PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}
-RUN_TAG=managed-smoke-$$ RUN_DIR=$RUN_ROOT/managed-smoke-$$ DETAILS=$RUN_ROOT/managed-smoke-$$/details
+RUN_TAG=graphics-smoke-$$ RUN_DIR=$RUN_ROOT/graphics-smoke-$$ DETAILS=$RUN_ROOT/graphics-smoke-$$/details
 CONFIRM_FILE=${CONFIRM_FILE:-$RUN_DIR/tty-confirm}
 CONTROL=$RUN_ROOT/albox-compositor/control.sock REGISTRY=$RUN_ROOT/albox/registry.sock
 SPAWN=$RUN_ROOT/albox-spawn/spawn.sock DISPATCHER=$RUN_ROOT/albox/dispatcher.sock
@@ -354,7 +354,7 @@ run_phases(){
  check_build; rm -f "$FIXTURE_ERR_LOG"; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; : > "$DETAILS"
  preflight; setup_runtime; start_stack; check_uids; check_sockets; check_public_socket_off; check_fixture_up "$CONTENT_START_OFFSET"
  check_label_deny; check_spawn_kill_on_disconnect; check_backoff; check_no_fallback; check_manifest_only; restore_normal; check_recovery; check_clean_stop
- note "MANAGED_SMOKE_OK build=$EXPECTED_BUILD"; exit 0
+ note "GRAPHICS_SMOKE_OK build=$EXPECTED_BUILD"; exit 0
 }
 if [ "${SMOKE_SOURCE_ONLY:-}" = 1 ]; then return 0; fi
 trap cleanup EXIT INT TERM

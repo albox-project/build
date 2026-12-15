@@ -49,7 +49,7 @@ def check_static_files():
     image_unit = project_file("scripts/yocto-images.service")
     ipk_unit = project_file("scripts/yocto-ipk.service")
     readme = project_file("README.md")
-    headless_image = project_file("meta-albox/recipes-core/images/albox-image-headless.bb")
+    essential_image = project_file("meta-albox/recipes-core/images/albox-image-essential.bb")
 
     require(f'ALBOX_OPKG_FEED_URI ??= "{DEFAULT_URI}"' in distro, "distro default feed URI missing")
     require('PACKAGE_FEED_URIS ?= "${ALBOX_OPKG_FEED_URI}"' in distro, "distro does not derive feed URIs")
@@ -66,7 +66,7 @@ def check_static_files():
     require("## Serve opkg package feeds" in readme, "README feed section missing")
     for text in ("scripts/yocto-ipk.service", "bitbake package-index", "ALBOX_OPKG_FEED_URI", "unsigned", "same checkout state"):
         require(text in readme, f"README omits {text}")
-    require("package-management" in headless_image, "headless image lost package management")
+    require("package-management" in essential_image, "essential image lost package management")
     print("static files: :8080 server untouched, :8081 unit and README checked")
 
 

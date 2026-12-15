@@ -52,16 +52,16 @@ without editing configuration, prefix a command with `MACHINE=raspberrypi5` or
 ## Build images
 
 ```sh
-bitbake albox-image-headless
+bitbake albox-image-essential
 bitbake albox-image-simple-graphics
 # Compatibility aliases remain available for the Solovox BSP:
-bitbake solovox-image-headless
+bitbake solovox-image-essential
 bitbake solovox-image-simple-graphics
 # Raspberry Pi 5:
-MACHINE=raspberrypi5 bitbake albox-image-headless
+MACHINE=raspberrypi5 bitbake albox-image-essential
 ```
 
-The headless image is the minimal starting point. The graphics image adds Mesa
+The essential image is the minimal starting point. The graphics image adds Mesa
 userspace, GBM, EGL, GLES, and DejaVu fonts; the BSP selects board-specific Mesa
 drivers. Image artifacts are written under
 `tmp/deploy/images/<machine>/`. The Solovox WIC
@@ -494,8 +494,8 @@ an image:
 ```sh
 bitbake-layers show-layers
 bitbake -p
-MACHINE=solovox-z8pro bitbake -g albox-image-headless albox-image-simple-graphics
-MACHINE=raspberrypi5 bitbake -g albox-image-headless albox-image-simple-graphics
+MACHINE=solovox-z8pro bitbake -g albox-image-essential albox-image-simple-graphics
+MACHINE=raspberrypi5 bitbake -g albox-image-essential albox-image-simple-graphics
 ```
 
 `bitbake -p` parses recipes; `bitbake -g` writes the dependency graph and
