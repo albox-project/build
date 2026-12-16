@@ -21,7 +21,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = Path(__file__).with_name("smoke_graphics_z8.sh")
 SUPERVISE = ROOT / "meta-albox/recipes-core/albox-managed-init/files/albox-supervise"
-RECIPE = ROOT / "meta-albox/recipes-graphics/albox-compositor/albox-compositor_0.1.0.bb"
+RECIPE = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 BUSYBOX = shutil.which("busybox")
 needs_busybox = pytest.mark.skipif(BUSYBOX is None, reason="busybox not installed")
 PIN = "62c5cb28b4e72b4033f1c6841dccabc0441c10a3"
