@@ -24,8 +24,8 @@ BMAP_MODULE = pathlib.Path("/usr/lib/python3/dist-packages/bmaptool")
 HELPER = ROOT / "meta-solovox/recipes-core/images/files/albox-duo-finalize.sh"
 SELECTOR = ROOT / "meta-solovox/recipes-core/images/files/extlinux-duo.conf"
 GROW = ROOT / "meta-solovox/recipes-core/grow-data/files/grow-data"
-MP_ID_HELPER = ROOT / "meta-albox/recipes-core/images/files/albox-mp-lower-id.py"
-MP_ID_PREFIX = "A-" + "0" * 64
+OVERLAY_ID_HELPER = ROOT / "meta-albox/recipes-core/images/files/albox-overlay-lower-id.py"
+OVERLAY_ID_PREFIX = "A-" + "0" * 64
 
 MIB = 1024 * 1024
 BOOT_MIB = 512
@@ -248,7 +248,7 @@ reset() {
         "albox_fdt=/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb\n"
         "albox_bootargs_tail='ro rootfstype=ext4 rootwait'\n"
     )
-    mp_env = base_env + "albox_initrd=/boot/albox-mp-initramfs.cpio.gz\n"
+    overlay_env = base_env + "albox_initrd=/boot/albox-overlay-initramfs.cpio.gz\n"
 
     # 1. Slot A non-MP
     r_a = run_stub({
@@ -262,10 +262,10 @@ reset() {
     # 2. Slot B MP
     r_b = run_stub({
         "0:1:/albox-slot": "albox_slot=B\n",
-        "0:3:/boot/albox-slot-boot.env": mp_env,
+        "0:3:/boot/albox-slot-boot.env": overlay_env,
         "0:3:/boot/vmlinuz-6.18.53-ophub": "K",
         "0:3:/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb": "F",
-        "0:3:/boot/albox-mp-initramfs.cpio.gz": "INITRD12",
+        "0:3:/boot/albox-overlay-initramfs.cpio.gz": "INITRD12",
     })
     assert r_b.returncode == 0 and "BOOTI 0x40080000 0x4ff00000:8 0x4fa00000 [root=PARTUUID=abcd1234-03 ro rootfstype=ext4 rootwait]" in r_b.stdout, (r_b.returncode, r_b.stdout, r_b.stderr)
 
@@ -276,7 +276,7 @@ reset() {
         "missing_metadata": {"0:1:/albox-slot": "albox_slot=A\n"},
         "missing_kernel": {"0:1:/albox-slot": "albox_slot=A\n", "0:2:/boot/albox-slot-boot.env": base_env, "0:2:/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb": "F"},
         "missing_fdt": {"0:1:/albox-slot": "albox_slot=A\n", "0:2:/boot/albox-slot-boot.env": base_env, "0:2:/boot/vmlinuz-6.18.53-ophub": "K"},
-        "missing_initrd": {"0:1:/albox-slot": "albox_slot=B\n", "0:3:/boot/albox-slot-boot.env": mp_env, "0:3:/boot/vmlinuz-6.18.53-ophub": "K", "0:3:/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb": "F"},
+        "missing_initrd": {"0:1:/albox-slot": "albox_slot=B\n", "0:3:/boot/albox-slot-boot.env": overlay_env, "0:3:/boot/vmlinuz-6.18.53-ophub": "K", "0:3:/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb": "F"},
     }
     for name, files in refusals.items():
         res = run_stub(files)
@@ -297,9 +297,9 @@ def check_slot_payloads(mp=False):
     (source / "etc/albox-slot-marker").write_text("slot-neutral\n")
     if mp:
         duo_id = subprocess.check_output(
-            [sys.executable, str(MP_ID_HELPER), str(source), "duo"], text=True).strip()
+            [sys.executable, str(OVERLAY_ID_HELPER), str(source), "duo"], text=True).strip()
         assert re.fullmatch(r"duo-[0-9a-f]{64}", duo_id), duo_id
-        (source / "etc/albox-mp-lower-id").write_text(duo_id + "\n")
+        (source / "etc/albox-overlay-lower-id").write_text(duo_id + "\n")
     duo_image = SCRATCH / "rootfs-A.img"
     ext4_file(duo_image, SLOT_BYTES, "rootfs", A_UUID, source)
     duo_hash = sha256(duo_image)
@@ -337,11 +337,11 @@ def check_slot_payloads(mp=False):
     link = deploy / (link_name + ".rootfs.gz")
     assert link.is_symlink() and link.resolve().name == base + ".rootfs.gz"
     if mp:
-        final_id = ext4_cat(duo_image, "etc/albox-mp-lower-id").strip()
+        final_id = ext4_cat(duo_image, "etc/albox-overlay-lower-id").strip()
         assert final_id == duo_id and re.fullmatch(r"duo-[0-9a-f]{64}", final_id), final_id
         print("PASS duo payload: 2147483648-byte bmap, bmaptool copy match, auto UUID, /dev/root fstab, duo lower ID")
     else:
-        assert ext4_cat(duo_image, "etc/albox-mp-lower-id") == ""
+        assert ext4_cat(duo_image, "etc/albox-overlay-lower-id") == ""
         print("PASS duo payload: 2147483648-byte bmap, bmaptool copy match, auto UUID, /dev/root fstab")
 
 
@@ -499,7 +499,7 @@ def check_grow_data():
     print("PASS grow-data grows p4 only; wrong layout and missing p3 fail before fdisk")
 
 
-def check_mp_fstab():
+def check_overlay_fstab():
     common_inc = (ROOT / "meta-albox/recipes-core/images/albox-image-common.inc").read_text()
     match = re.search(r"\n\tawk '(.*?)' \"\$fstab\" > \"\$fstab\.overlay\"", common_inc, re.S)
     assert match is not None, "Overlay fstab awk block missing from albox-image-common.inc"
@@ -535,11 +535,11 @@ def check_lower_id_hash():
     (tree / "bin/link").symlink_to(outside)
 
     def derive(slot="A"):
-        return subprocess.check_output([sys.executable, str(MP_ID_HELPER), str(tree), slot], text=True).strip()
+        return subprocess.check_output([sys.executable, str(OVERLAY_ID_HELPER), str(tree), slot], text=True).strip()
 
     first = derive()
     assert re.fullmatch(r"A-[0-9a-f]{64}", first), first
-    (tree / "etc/albox-mp-lower-id").write_text(MP_ID_PREFIX + "\n")
+    (tree / "etc/albox-overlay-lower-id").write_text(OVERLAY_ID_PREFIX + "\n")
     for path in tree.rglob("*"):
         path.touch(exist_ok=True)
     assert derive() == first, "mtimes or the ID file changed the digest"
@@ -548,18 +548,18 @@ def check_lower_id_hash():
     assert second != first and (tree / "etc/albox-release").read_text() == "release-1\n"
     outside.write_text("outside-2\n")
     assert derive() == second, "the hash followed a symlink"
-    bad = subprocess.run([sys.executable, str(MP_ID_HELPER), str(tree), "bad slot"],
+    bad = subprocess.run([sys.executable, str(OVERLAY_ID_HELPER), str(tree), "bad slot"],
                          text=True, capture_output=True)
     assert bad.returncode != 0 and "invalid slot" in bad.stderr, bad
     print("PASS lower ID: changed content changes ID with a fixed release token; no symlink traversal or mtime input")
 
 
-def check_mp_fixture_rejection():
+def check_overlay_fixture_rejection():
     source = SCRATCH / "rootfs-A.img"
     a_image = SCRATCH / "rootfs-A-no-id.img"
     shutil.copyfile(source, a_image)
-    container("debugfs -w -R 'rm /etc/albox-mp-lower-id' %s >/dev/null 2>&1 || true" % a_image)
-    assert ext4_cat(a_image, "etc/albox-mp-lower-id") == ""
+    container("debugfs -w -R 'rm /etc/albox-overlay-lower-id' %s >/dev/null 2>&1 || true" % a_image)
+    assert ext4_cat(a_image, "etc/albox-overlay-lower-id") == ""
     deploy = SCRATCH / "deploy"
     work = SCRATCH / "payload-reject"
     shutil.rmtree(work, ignore_errors=True)
@@ -570,7 +570,7 @@ def check_mp_fixture_rejection():
     result = subprocess.run([str(DOCKER), "sh", "-c", "sh " + quoted],
                             text=True, capture_output=True)
     assert result.returncode != 0 and "no valid duo-<digest> lower ID" in result.stderr, result
-    container("printf 'bad\\n' > %s/id-bad; printf 'rm /etc/albox-mp-lower-id\\nwrite %s/id-bad /etc/albox-mp-lower-id\\n' > %s/debugfs-bad; debugfs -w -f %s/debugfs-bad %s >/dev/null 2>&1" %
+    container("printf 'bad\\n' > %s/id-bad; printf 'rm /etc/albox-overlay-lower-id\\nwrite %s/id-bad /etc/albox-overlay-lower-id\\n' > %s/debugfs-bad; debugfs -w -f %s/debugfs-bad %s >/dev/null 2>&1" %
               (work, work, work, work, a_image))
     result = subprocess.run([str(DOCKER), "sh", "-c", "sh " + quoted],
                             text=True, capture_output=True)
@@ -584,9 +584,9 @@ def main():
     check_boot_partition()
     check_slot_payloads()
     check_slot_payloads(mp=True)
-    check_mp_fixture_rejection()
+    check_overlay_fixture_rejection()
     check_grow_data()
-    check_mp_fstab()
+    check_overlay_fstab()
     check_lower_id_hash()
     return 0
 

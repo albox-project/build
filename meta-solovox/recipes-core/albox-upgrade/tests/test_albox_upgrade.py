@@ -62,7 +62,7 @@ def inactive_selector(slot, initrd=True, append_mode="ro", partuuid=None):
     other = "B" if slot == "A" else "A"
     target_uuid = partuuid or ("abcd1234-0%s" % ("2" if slot == "A" else "3"))
     other_uuid = "abcd1234-0%s" % ("3" if slot == "A" else "2")
-    initrd_line = "  INITRD /boot/albox-mp-initramfs.cpio.gz\n" if initrd else ""
+    initrd_line = "  INITRD /boot/albox-overlay-initramfs.cpio.gz\n" if initrd else ""
     return """DEFAULT bsp-%s
 TIMEOUT 30
 
@@ -574,9 +574,9 @@ class UpgradeTest(unittest.TestCase):
                 if options.get("lower_id_symlink"):
                     outside = case / "outside-lower-id"
                     write(outside, lower_id + "\n")
-                    (lower / "etc/albox-mp-lower-id").symlink_to(str(outside))
+                    (lower / "etc/albox-overlay-lower-id").symlink_to(str(outside))
                 else:
-                    write(lower / "etc/albox-mp-lower-id", lower_id + "\n")
+                    write(lower / "etc/albox-overlay-lower-id", lower_id + "\n")
             selection = options.get("cmdline_partuuid", "abcd1234-0" + root_part)
             write(case / "proc/cmdline", "root=PARTUUID=%s rw console=ttyS0,115200\n" % selection)
             root_opts = options.get("overlay_root_opts", "rw,relatime")
@@ -619,11 +619,11 @@ class UpgradeTest(unittest.TestCase):
         fstab = options.get("inactive_fstab", "/dev/root / ext4 ro,noatime 0 1\n")
         write(case / "inactive/etc/fstab", fstab)
         if options.get("overlay"):
-            write(case / "inactive/etc/albox-mp-lower-id", options.get("inactive_lower_id", "duo-" + "a" * 64) + "\n")
+            write(case / "inactive/etc/albox-overlay-lower-id", options.get("inactive_lower_id", "duo-" + "a" * 64) + "\n")
         write(case / "inactive/boot/vmlinuz-6.18.53-ophub", "kernel-%s\n" % inactive_slot)
         write(case / "inactive/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb", "dtb-%s\n" % inactive_slot)
         if options.get("initrd", True):
-            write(case / "inactive/boot/albox-mp-initramfs.cpio.gz", "initramfs-%s\n" % inactive_slot)
+            write(case / "inactive/boot/albox-overlay-initramfs.cpio.gz", "initramfs-%s\n" % inactive_slot)
         if "inactive_boot_env" in options:
             write(case / "inactive/boot/albox-slot-boot.env", options["inactive_boot_env"])
         else:
@@ -632,7 +632,7 @@ class UpgradeTest(unittest.TestCase):
                 "albox_fdt=/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb",
             ]
             if options.get("initrd", True):
-                env_lines.append("albox_initrd=/boot/albox-mp-initramfs.cpio.gz")
+                env_lines.append("albox_initrd=/boot/albox-overlay-initramfs.cpio.gz")
             env_lines.append("albox_bootargs_tail=console=ttyS0,115200 rootwait")
             write(case / "inactive/boot/albox-slot-boot.env", "\n".join(env_lines) + "\n")
 
@@ -751,7 +751,7 @@ class UpgradeTest(unittest.TestCase):
             "active": fixture["active_dev"].read_bytes(),
             "data": fixture["data_dev"].read_bytes(),
         }
-        lower_id = fixture["path"] / "lower/etc/albox-mp-lower-id"
+        lower_id = fixture["path"] / "lower/etc/albox-overlay-lower-id"
         if lower_id.exists():
             state["lower_id"] = lower_id.read_bytes()
         return state
@@ -1235,11 +1235,11 @@ class UpgradeTest(unittest.TestCase):
             ("root-lower-foreign-device", {"root_lowerdir": "/unrelated", "foreign_lower_mount": True},
              "MP overlay root is not bound to the verified lower mount"),
             ("root-lower-empty", {"root_lowerdir": ""}, "MP overlay root has no unique lowerdir"),
-            ("selector", {"cmdline_partuuid": "abcd1234-03"}, "root selector PARTUUID does not match MP lower"),
-            ("missing-id", {"lower_id_missing": True}, "MP lower ID is missing or not a regular file"),
-            ("symlinked-id", {"lower_id_symlink": True}, "MP lower ID is missing or not a regular file"),
-            ("stale-id", {"lower_id": "B-" + "c" * 64}, "MP lower ID is not slot-neutral duo-<digest>"),
-            ("short-id", {"lower_id": "A-" + "a" * 63}, "MP lower ID is not slot-neutral duo-<digest>"),
+            ("selector", {"cmdline_partuuid": "abcd1234-03"}, "root selector PARTUUID does not match overlay lower"),
+            ("missing-id", {"lower_id_missing": True}, "overlay lower ID is missing or not a regular file"),
+            ("symlinked-id", {"lower_id_symlink": True}, "overlay lower ID is missing or not a regular file"),
+            ("stale-id", {"lower_id": "B-" + "c" * 64}, "overlay lower ID is not slot-neutral duo-<digest>"),
+            ("short-id", {"lower_id": "A-" + "a" * 63}, "overlay lower ID is not slot-neutral duo-<digest>"),
             ("duplicate-cid", {"duplicate_cid": True}, "CID .* matched 2 mmc disks"),
         )
         overrun_sectors = GROWN_DISK_SECTORS - DATA_START_SECTOR + 8
@@ -1334,7 +1334,7 @@ class UpgradeTest(unittest.TestCase):
             ("non-duo-layout", {"inactive_layout": "single"}, "inactive layout stamp is not duo"),
             ("bad-build-stamp", {"inactive_stamp": "bad-stamp"}, "inactive /etc/albox-build is missing or invalid"),
             ("slot-pinned-fstab", {"inactive_fstab": "PARTUUID=abcd1234-02 / ext4 ro 0 1\n"}, "inactive fstab line 1 is not /dev/root / ext4"),
-            ("bad-mp-lower-id", {"overlay": True, "inactive_lower_id": "A-" + "a" * 64}, "inactive MP lower ID is not slot-neutral"),
+            ("bad-mp-lower-id", {"overlay": True, "inactive_lower_id": "A-" + "a" * 64}, "inactive overlay lower ID is not slot-neutral"),
         ):
             fixture = self.make_case("slot-neutral-refuse-" + name, active="A", url=same_url, **overrides)
             result = self.run_upgrade(fixture)

@@ -230,9 +230,9 @@ build_slot_payload() {
 
 	lower_id=
 	case "$boot_profile" in mp|dev)
-		lower_id=$(debugfs -R 'cat /etc/albox-mp-lower-id' "$image" 2>/dev/null || true)
+		lower_id=$(debugfs -R 'cat /etc/albox-overlay-lower-id' "$image" 2>/dev/null || true)
 		printf '%s\n' "$lower_id" | grep -Eq '^duo-[0-9a-f]{64}$' ||
-			fail "$boot_profile duo payload has no valid duo-<digest> lower ID: ${lower_id:-missing}"
+			fail "$boot_profile duo payload has no valid duo-<digest> overlay lower ID: ${lower_id:-missing}"
 		;;
 	'') ;;
 	*) fail "unknown overlay boot profile: $boot_profile" ;;

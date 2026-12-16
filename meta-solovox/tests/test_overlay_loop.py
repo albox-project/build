@@ -41,13 +41,13 @@ def inside():
     run('mount', '-t', 'ext4', '-o', 'rw', lower_dev, str(work / 'lower'))
     (work / 'lower/etc').mkdir()
     (work / 'lower/etc/dropbear').mkdir()
-    (work / 'lower/etc/albox-mp-lower-id').write_text('single-' + 'a' * 64 + '\n')
+    (work / 'lower/etc/albox-overlay-lower-id').write_text('single-' + 'a' * 64 + '\n')
     run('umount', str(work / 'lower'))
     shutil.copyfile(lower_img, lower_b_img)
     ensure_loop_device()
     lower_b_dev = subprocess.check_output(['losetup', '--find', '--show', str(lower_b_img)], text=True).strip()
     run('mount', '-t', 'ext4', '-o', 'rw', lower_b_dev, str(work / 'lower-b'))
-    (work / 'lower-b/etc/albox-mp-lower-id').write_text('single-' + 'b' * 64 + '\n')
+    (work / 'lower-b/etc/albox-overlay-lower-id').write_text('single-' + 'b' * 64 + '\n')
     (work / 'lower-b/etc/dropbear').mkdir()
     run('umount', str(work / 'lower-b'))
     ensure_loop_device()
@@ -69,11 +69,11 @@ def inside():
         host_key = identity / 'dropbear_rsa_host_key'
         host_key.write_text('persistent-host-key\n')
         os.chmod(host_key, 0o600)
-        helper = '/repo/meta-albox/recipes-core/images/files/albox-mp-overlay-state'
+        helper = '/repo/meta-albox/recipes-core/images/files/albox-overlay-state'
 
         def select(lower, expect_success=True):
-            command = (f'MP_DATA={work / "data"}; MP_LOWER={lower}; MP_SLOT=single; '
-                       f'. {helper}; mp_select_upper || exit 1; printf "%s|%s\\n" "$MP_UPPER" "$MP_WORK"')
+            command = (f'OVERLAY_DATA={work / "data"}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single; '
+                       f'. {helper}; overlay_select_upper || exit 1; printf "%s|%s\\n" "$OVERLAY_UPPER" "$OVERLAY_WORK"')
             result = subprocess.run(['/bin/sh', '-c', command], capture_output=True, text=True)
             if not expect_success:
                 assert result.returncode != 0 and not result.stdout, result
@@ -180,8 +180,8 @@ def main():
     SCRATCH.mkdir(parents=True)
     try:
         run('docker', 'run', '--rm', '--privileged', '--user', '0', '-v', f'{SCRATCH}:/work',
-            '-v', f'{ROOT}:/repo:ro', IMAGE, 'python3', '/repo/meta-solovox/tests/test_mp_overlay_loop.py', '--inside')
-        run('python3', str(ROOT / 'meta-solovox/tests/test_mp_boot_qemu.py'), '--fallback-only')
+            '-v', f'{ROOT}:/repo:ro', IMAGE, 'python3', '/repo/meta-solovox/tests/test_overlay_loop.py', '--inside')
+        run('python3', str(ROOT / 'meta-solovox/tests/test_overlay_boot_qemu.py'), '--fallback-only')
     finally:
         shutil.rmtree(SCRATCH, ignore_errors=True)
 

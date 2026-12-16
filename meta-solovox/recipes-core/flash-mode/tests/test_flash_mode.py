@@ -484,7 +484,7 @@ def make_case(name, **options):
         cmdline = "console=ttyS0,115200 root=PARTUUID=abcd1234-01 flash_url=%s flash_bmap=%s flash_cid=%s\n" % (
             URL, BMAP_CHECKSUM, cid)
     if options.get("safe"):
-        cmdline = "console=ttyS0,115200 root=PARTUUID=abcd1234-01 albox.mp.safe=1 " + cmdline
+        cmdline = "console=ttyS0,115200 root=PARTUUID=abcd1234-01 albox.overlay.safe=1 " + cmdline
     if cmdline:
         write(case / "proc/cmdline", cmdline)
 
@@ -988,7 +988,7 @@ class FlashModeTest(unittest.TestCase):
                 self.assertEqual(snapshot(case), before)
         print("PASS init reads p1 PARTUUID from the partition table, writes nothing on HTTP failure, and halts on empty or wrong values")
 
-    def test_mp_remount_discipline(self):
+    def test_overlay_remount_discipline(self):
         case = make_case("arming-mp", mp=True)
         result = run(case, ALBOX_FLASH, URL)
         self.assertEqual(result.returncode, 0, self.output(result))

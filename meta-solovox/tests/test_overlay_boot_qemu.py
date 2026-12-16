@@ -126,7 +126,7 @@ def prepare_root(root_device, layout):
                 lines[i] = ' '.join(fields)
         fstab.write_text('\n'.join(lines) + '\n')
         slot_id = 'single' if layout == 'single' else ('B' if str(root_device).endswith('p3') else 'A')
-        (mountpoint / 'etc/albox-mp-lower-id').write_text(
+        (mountpoint / 'etc/albox-overlay-lower-id').write_text(
             slot_id + '-' + ('b' if slot_id == 'B' else 'a') * 64 + '\n')
         (mountpoint / 'etc/rcS.d/S06grow-data').unlink(missing_ok=True)
         for mdev_init in (mountpoint / 'etc/rcS.d').glob('*mdev*'):
@@ -141,10 +141,10 @@ def prepare_root(root_device, layout):
                     mountpoint / 'sbin/albox-root-mount-policy')
         rcs = mountpoint / 'etc/init.d/rcS'
         rcs.write_text(rcs.read_text() + '\n# Test proof after the installed rcS loop finishes.\n'
-                       'echo MP_RCS_BEGIN >>/proc/1/fd/1\n'
+                       'echo OVERLAY_RCS_BEGIN >>/proc/1/fd/1\n'
                        'if [ -L /etc/resolv.conf ] && [ "$(readlink /etc/resolv.conf)" = "/run/resolv.conf" ] && '
                        'echo "nameserver 1.1.1.1" > /etc/resolv.conf && grep -q "nameserver 1.1.1.1" /run/resolv.conf; then\n'
-                       '    echo MP_RESOLV_OK >>/proc/1/fd/1\n'
+                       '    echo OVERLAY_RESOLV_OK >>/proc/1/fd/1\n'
                        'fi\n'
                        'cat /proc/mounts >>/proc/1/fd/1\n'
                        'if grep -q "overlay / overlay rw," /proc/mounts; then\n'
@@ -152,9 +152,9 @@ def prepare_root(root_device, layout):
                        '  [ -f /var/lib/opkg/mp-marker ] || echo installed >/var/lib/opkg/mp-marker\n'
                        '  cat /var/lib/opkg/mp-marker >>/proc/1/fd/1\n'
                        '  if [ -f /var/lib/opkg/rollback-marker ]; then\n'
-                       '    echo MP_ROLLBACK_MARKER:$(cat /var/lib/opkg/rollback-marker) >>/proc/1/fd/1\n'
+                       '    echo OVERLAY_ROLLBACK_MARKER:$(cat /var/lib/opkg/rollback-marker) >>/proc/1/fd/1\n'
                        '  fi\n'
-                       'fi\necho MP_RCS_END >>/proc/1/fd/1\n')
+                       'fi\necho OVERLAY_RCS_END >>/proc/1/fd/1\n')
     finally:
         run('umount', str(mountpoint))
 
@@ -169,19 +169,19 @@ def prepare_runtime():
         assert decompressed.wait() == 0
     runtime = Path('/work/runtime')
     runtime.mkdir()
-    init = Path('/repo/meta-albox/recipes-core/images/files/albox-mp-init').read_text()
+    init = Path('/repo/meta-albox/recipes-core/images/files/albox-overlay-init').read_text()
     init = init.replace('PATH=/sbin:/bin:/usr/sbin:/usr/bin',
                         'PATH=/work/runtime:/sbin:/bin:/usr/sbin:/usr/bin')
     init = init.replace('. /sbin/discover-root', '. /work/runtime/discover-root')
-    init = init.replace('. /sbin/albox-mp-overlay-state', '. /work/runtime/albox-mp-overlay-state')
-    init = init.replace('/sbin/grow-data --mp-initramfs', '/work/runtime/grow-data --mp-initramfs')
+    init = init.replace('. /sbin/albox-overlay-state', '. /work/runtime/albox-overlay-state')
+    init = init.replace('/sbin/grow-data --overlay-initramfs', '/work/runtime/grow-data --overlay-initramfs')
     init = init.replace('/proc/cmdline', '/work/cmdline')
     init = init.replace('>/dev/console', '>&2')
     init = init.replace('mount -t devtmpfs devtmpfs /dev || halt_boot "dev mount failed"',
                         '/work/runtime/setup-private-dev || halt_boot "dev mount failed"')
     assert 'devtmpfs' not in init
-    (runtime / 'albox-mp-overlay-state').write_text(
-        Path('/repo/meta-albox/recipes-core/images/files/albox-mp-overlay-state').read_text().replace('>/dev/console', '>&2'))
+    (runtime / 'albox-overlay-state').write_text(
+        Path('/repo/meta-albox/recipes-core/images/files/albox-overlay-state').read_text().replace('>/dev/console', '>&2'))
     (runtime / 'init').write_text(init)
     real_mount = shutil.which('mount') or '/bin/mount'
     (runtime / 'mount').write_text(
@@ -220,7 +220,7 @@ def prepare_runtime():
         'ln -sf /proc/self/fd/1 /dev/stdout\n'
         'ln -sf /proc/self/fd/2 /dev/stderr\n'
     )
-    discover = Path('/repo/meta-solovox/recipes-core/images/files/mp-initramfs/discover-root').read_text()
+    discover = Path('/repo/meta-solovox/recipes-core/images/files/overlay-initramfs/discover-root').read_text()
     (runtime / 'discover-root').write_text(discover.replace('/proc/cmdline', '/work/cmdline'))
     grow = Path('/repo/meta-solovox/recipes-core/grow-data/files/grow-data').read_text()
     grow = grow.replace('PATH=/sbin:/bin:/usr/sbin:/usr/bin',
@@ -239,7 +239,7 @@ def prepare_runtime():
                                    '  name=${item##*/}; id=$(cat "$item/dev") || continue\n'
                                    '  [ -e "/dev/$name" ] || mknod "/dev/$name" b "${id%:*}" "${id#*:}"\n'
                                    'done\n')
-    (runtime / 'switch_root').write_text('#!/bin/sh\necho MP_SWITCH_ROOT "$1"\nexec chroot "$1" /qemu-aarch64-static /sbin/init\n')
+    (runtime / 'switch_root').write_text('#!/bin/sh\necho OVERLAY_SWITCH_ROOT "$1"\nexec chroot "$1" /qemu-aarch64-static /sbin/init\n')
     for entry in runtime.iterdir():
         entry.chmod(0o755)
 
@@ -254,7 +254,7 @@ def boot(layout, slot, expected_type, lower_device, reason=None, bootargs=''):
                                     '/bin/sh', '/work/runtime/init'],
                                    stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         for _ in range(300):
-            if 'MP_RCS_END' in log.read_text() or process.poll() is not None:
+            if 'OVERLAY_RCS_END' in log.read_text() or process.poll() is not None:
                 break
             time.sleep(0.1)
         if process.poll() is None:
@@ -265,7 +265,7 @@ def boot(layout, slot, expected_type, lower_device, reason=None, bootargs=''):
             os.killpg(process.pid, signal.SIGKILL)
             process.wait(timeout=3)
     text = log.read_text()
-    assert 'MP_SWITCH_ROOT' in text and 'MP_RCS_BEGIN' in text and 'MP_RCS_END' in text, (layout, slot, text[:4000], text[-4000:])
+    assert 'OVERLAY_SWITCH_ROOT' in text and 'OVERLAY_RCS_BEGIN' in text and 'OVERLAY_RCS_END' in text, (layout, slot, text[:4000], text[-4000:])
     assert ' devtmpfs ' not in text, ('devtmpfs leaked into boot log', text[-4000:])
     assert_no_devtmpfs('after boot')
     if expected_type == 'overlay':
@@ -275,7 +275,7 @@ def boot(layout, slot, expected_type, lower_device, reason=None, bootargs=''):
         assert f'{lower_device} / ext4 ro,' in text and 'overlay / overlay' not in text, text[-4000:]
         assert '/mnt/data ext4' not in text, text[-4000:]
         assert reason in text, (reason, text[:4000])
-    assert 'MP_RESOLV_OK' in text, text[-4000:]
+    assert 'OVERLAY_RESOLV_OK' in text, text[-4000:]
     return text
 
 
@@ -285,7 +285,7 @@ def fallback_cases(layout, root, data, disk):
         before = digest(root)
         boot(layout, slot, 'ext4', root, reason)
         assert digest(root) == before, f'{layout} {case}: lower changed'
-        print(f'PASS MP fallback: {layout} {case}; no data mount; lower unchanged', flush=True)
+        print(f'PASS overlay fallback: {layout} {case}; no data mount; lower unchanged', flush=True)
 
     run('tune2fs', '-L', 'missing', str(data))
     verify('missing', 'missing LABEL=data')
@@ -325,7 +325,7 @@ def fallback_cases(layout, root, data, disk):
         run('umount', str(mountpoint))
     verify('full', 'data is unwritable or full')
     boot(layout, slot, 'overlay', root,
-         bootargs='albox.mp.reset=factory:full-data albox.mp.confirm=ERASE-DATA')
+         bootargs='albox.overlay.reset=factory:full-data albox.overlay.confirm=ERASE-DATA')
     run('mount', '-t', 'ext4', '-o', 'rw,nodev,nosuid', str(data), str(mountpoint))
     try:
         assert not (mountpoint / 'fill').exists(), 'factory reset left full-data marker'
@@ -336,10 +336,10 @@ def fallback_cases(layout, root, data, disk):
     run('mount', '-t', 'ext4', '-o', 'rw,nodev,nosuid', str(data), str(mountpoint))
     try:
         (mountpoint / 'queued-user-marker').write_text('old\n')
-        helper = '/repo/meta-albox/recipes-core/images/files/albox-mp-overlay-state'
-        run('/bin/sh', '-c', f'MP_DATA={mountpoint}; MP_SLOT={slot}; . {helper}; '
-                             'mp_write_request factory queued-full ERASE-DATA')
-        (mountpoint / '.mp-control/stale-control').write_text('old\n')
+        helper = '/repo/meta-albox/recipes-core/images/files/albox-overlay-state'
+        run('/bin/sh', '-c', f'OVERLAY_DATA={mountpoint}; OVERLAY_SLOT={slot}; . {helper}; '
+                             'overlay_write_request factory queued-full ERASE-DATA')
+        (mountpoint / '.overlay-control/stale-control').write_text('old\n')
         with (mountpoint / 'fill').open('wb') as output:
             block = bytes(1024 * 1024)
             while True:
@@ -358,9 +358,9 @@ def fallback_cases(layout, root, data, disk):
     try:
         assert not (mountpoint / 'queued-user-marker').exists()
         assert not (mountpoint / 'fill').exists()
-        assert not (mountpoint / '.mp-control/stale-control').exists()
-        assert (mountpoint / '.mp-control/consumed/queued-full').is_file()
-        assert not (mountpoint / '.mp-control/reset-request').exists()
+        assert not (mountpoint / '.overlay-control/stale-control').exists()
+        assert (mountpoint / '.overlay-control/consumed/queued-full').is_file()
+        assert not (mountpoint / '.overlay-control/reset-request').exists()
     finally:
         run('umount', str(mountpoint))
     print('PASS MP qemu: queued command factory reset completes after data fills', flush=True)
@@ -442,11 +442,11 @@ def check_initramfs_cpio(cpio_path):
     for path in sorted(abs_paths):
         assert resolve(path) is not None, f'{cpio_path}: /init references missing path {path}'
 
-    state_text = read_entry('sbin/albox-mp-overlay-state')
+    state_text = read_entry('sbin/albox-overlay-state')
     discover_text = read_entry('sbin/discover-root')
     grow_text = read_entry('sbin/grow-data')
     assert '/sbin/discover-root' in abs_paths
-    assert '/sbin/albox-mp-overlay-state' in abs_paths
+    assert '/sbin/albox-overlay-state' in abs_paths
     assert '/sbin/grow-data' in abs_paths
     assert len(state_text) > 0 and len(discover_text) > 0 and len(grow_text) > 0
 
@@ -460,7 +460,7 @@ def check_initramfs_cpio(cpio_path):
     for cmd in required_cmds:
         found = any(resolve(f'{d}/{cmd}') is not None for d in search_dirs)
         assert found, f'{cpio_path}: required command {cmd} missing from {search_dirs}'
-    print(f'PASS MP initramfs cpio paths: {cpio_path.name} ({len(abs_paths)} abs paths, {len(required_cmds)} cmds)',
+    print(f'PASS overlay initramfs cpio paths: {cpio_path.name} ({len(abs_paths)} abs paths, {len(required_cmds)} cmds)',
           flush=True)
 
     assert 'conv=fsync' not in init_text, f'{cpio_path}: /init must not use conv=fsync'
@@ -477,7 +477,7 @@ def check_initramfs_cpio(cpio_path):
                                  'dd', 'if=/dev/zero', f'of={probe}', 'bs=4096', 'count=1'],
                                 capture_output=True, text=True)
         assert dd_res.returncode == 0 and probe.stat().st_size == 4096, dd_res.stderr
-    print(f'PASS MP initramfs busybox dd probe: {cpio_path.name}', flush=True)
+    print(f'PASS overlay initramfs busybox dd probe: {cpio_path.name}', flush=True)
 
 
 def prepare_real_initramfs_copy(real_root):
@@ -495,7 +495,7 @@ def prepare_real_initramfs_copy(real_root):
 
     assert 'devtmpfs' not in patched_init, 'devtmpfs still present in patched init'
     assert mdev_block not in patched_init, 'mdev -s still present in patched init'
-    for expected in ('. /sbin/discover-root', '. /sbin/albox-mp-overlay-state', '/sbin/grow-data --mp-initramfs'):
+    for expected in ('. /sbin/discover-root', '. /sbin/albox-overlay-state', '/sbin/grow-data --overlay-initramfs'):
         assert expected in patched_init, f'missing {expected!r} in patched init'
     init_path.write_text(patched_init)
     init_path.chmod(0o755)
@@ -505,7 +505,7 @@ def prepare_real_initramfs_copy(real_root):
     assert_dev = sbin_dir / 'assert-private-dev'
     assert_dev.write_text(
         '#!/bin/sh\n'
-        'awk \'$2 == "/dev" && $3 == "tmpfs" { ok=1 } $3 == "devtmpfs" { bad=1 } END { exit !(ok && !bad) }\' "${MP_TEST_PROC_MOUNTS:-/proc/mounts}" || {\n'
+        'awk \'$2 == "/dev" && $3 == "tmpfs" { ok=1 } $3 == "devtmpfs" { bad=1 } END { exit !(ok && !bad) }\' "${OVERLAY_TEST_PROC_MOUNTS:-/proc/mounts}" || {\n'
         '    echo "ABORT: host devtmpfs mounted or /dev not tmpfs" >&2\n'
         '    exit 99\n'
         '}\n'
@@ -536,7 +536,7 @@ def prepare_real_initramfs_copy(real_root):
         mdev_wrapper.unlink()
     mdev_wrapper.write_text(
         '#!/bin/sh\n'
-        'awk \'$2 == "/dev" && $3 == "tmpfs" { ok=1 } $3 == "devtmpfs" { bad=1 } END { exit !(ok && !bad) }\' "${MP_TEST_PROC_MOUNTS:-/proc/mounts}" || {\n'
+        'awk \'$2 == "/dev" && $3 == "tmpfs" { ok=1 } $3 == "devtmpfs" { bad=1 } END { exit !(ok && !bad) }\' "${OVERLAY_TEST_PROC_MOUNTS:-/proc/mounts}" || {\n'
         '    echo "ABORT: mdev refused (devtmpfs or non-tmpfs /dev)" >&2\n'
         '    exit 99\n'
         '}\n'
@@ -589,9 +589,9 @@ def build_real_probe_script(real_root, nodes):
 
 
 def boot_real_initramfs():
-    """Boot the test-isolated /init from the built albox-mp-initramfs cpio up to overlay mount."""
+    """Boot the test-isolated /init from the built albox-overlay-initramfs cpio up to overlay mount."""
     assert_no_devtmpfs('real-initramfs start')
-    cpio_path = artifact('albox-mp-initramfs-solovox-z8pro-*.cpio.gz')
+    cpio_path = artifact('albox-overlay-initramfs-solovox-z8pro-*.cpio.gz')
     check_initramfs_cpio(cpio_path)
     real_root = Path('/work/real-root')
     real_root.mkdir(exist_ok=True)
@@ -637,65 +637,65 @@ def boot_real_initramfs():
 def check_real_initramfs_safety(cpio_path):
     """Unprivileged self-check of host-safety guards, wrappers, and shell syntax."""
     with tempfile.TemporaryDirectory() as tmpdir:
-        tmp_root = Path(tmpdir)
+        toverlay_root = Path(tmpdir)
         gz = subprocess.Popen(['gzip', '-dc', str(cpio_path)], stdout=subprocess.PIPE)
         cpio = subprocess.run(
             ['cpio', '-i', '--to-stdout', 'init'],
             stdin=gz.stdout, capture_output=True, text=True, check=True,
         )
         assert gz.wait() == 0
-        (tmp_root / 'init').write_text(cpio.stdout)
-        (tmp_root / 'bin').mkdir()
-        (tmp_root / 'sbin').mkdir()
-        (tmp_root / 'bin' / 'mount').symlink_to('/bin/busybox.nosuid')
-        (tmp_root / 'sbin' / 'mdev').symlink_to('/bin/busybox.nosuid')
+        (toverlay_root / 'init').write_text(cpio.stdout)
+        (toverlay_root / 'bin').mkdir()
+        (toverlay_root / 'sbin').mkdir()
+        (toverlay_root / 'bin' / 'mount').symlink_to('/bin/busybox.nosuid')
+        (toverlay_root / 'sbin' / 'mdev').symlink_to('/bin/busybox.nosuid')
 
-        prepare_real_initramfs_copy(tmp_root)
+        prepare_real_initramfs_copy(toverlay_root)
 
-        patched_init = (tmp_root / 'init').read_text()
+        patched_init = (toverlay_root / 'init').read_text()
         assert 'devtmpfs' not in patched_init
         assert '\nmdev -s\n' not in patched_init
-        for expected in ('. /sbin/discover-root', '. /sbin/albox-mp-overlay-state', '/sbin/grow-data --mp-initramfs'):
+        for expected in ('. /sbin/discover-root', '. /sbin/albox-overlay-state', '/sbin/grow-data --overlay-initramfs'):
             assert expected in patched_init
 
-        shipped_init = (ROOT / 'meta-albox/recipes-core/images/files/albox-mp-init').read_text()
+        shipped_init = (ROOT / 'meta-albox/recipes-core/images/files/albox-overlay-init').read_text()
         assert 'mount -t devtmpfs devtmpfs /dev' in shipped_init
         assert '\nmdev -s\n' in shipped_init
 
-        probe_path = tmp_root / 'real-probe.sh'
+        probe_path = toverlay_root / 'real-probe.sh'
         probe_text = build_real_probe_script(Path('/work/real-root'), [Path('/dev/loop0'), Path('/dev/loop0p1')])
         probe_path.write_text(probe_text)
 
         for script in (
-            tmp_root / 'init',
-            tmp_root / 'sbin/assert-private-dev',
-            tmp_root / 'bin/mount',
-            tmp_root / 'sbin/mdev',
+            toverlay_root / 'init',
+            toverlay_root / 'sbin/assert-private-dev',
+            toverlay_root / 'bin/mount',
+            toverlay_root / 'sbin/mdev',
             probe_path,
         ):
             run('/bin/sh', '-n', str(script))
 
         res_mount = subprocess.run(
-            ['/bin/sh', str(tmp_root / 'bin/mount'), '-t', 'devtmpfs', 'devtmpfs', '/dev'],
+            ['/bin/sh', str(toverlay_root / 'bin/mount'), '-t', 'devtmpfs', 'devtmpfs', '/dev'],
             capture_output=True, text=True,
         )
         assert res_mount.returncode == 99, res_mount
         assert 'ABORT: devtmpfs mount refused' in res_mount.stderr, res_mount.stderr
 
-        mounts_a = tmp_root / 'mounts_a'
+        mounts_a = toverlay_root / 'mounts_a'
         mounts_a.write_text('devtmpfs /dev devtmpfs rw 0 0\n')
-        mounts_b = tmp_root / 'mounts_b'
+        mounts_b = toverlay_root / 'mounts_b'
         mounts_b.write_text('ext4 / ext4 rw 0 0\n')
-        mounts_c = tmp_root / 'mounts_c'
+        mounts_c = toverlay_root / 'mounts_c'
         mounts_c.write_text('tmpfs /dev tmpfs rw 0 0\n')
 
         for tool, args in (
-            (tmp_root / 'sbin/assert-private-dev', []),
-            (tmp_root / 'sbin/mdev', ['-s']),
+            (toverlay_root / 'sbin/assert-private-dev', []),
+            (toverlay_root / 'sbin/mdev', ['-s']),
         ):
             for mfile, expected_rc in ((mounts_a, 99), (mounts_b, 99), (mounts_c, 0)):
                 env = os.environ.copy()
-                env['MP_TEST_PROC_MOUNTS'] = str(mfile)
+                env['OVERLAY_TEST_PROC_MOUNTS'] = str(mfile)
                 res = subprocess.run(['/bin/sh', str(tool), *args], env=env, capture_output=True, text=True)
                 assert res.returncode == expected_rc, (tool, mfile, res.returncode, res.stderr)
 
@@ -717,16 +717,16 @@ def check_real_initramfs_safety(cpio_path):
 
 
 def check_shared_profile_contract():
-    init = (ROOT / 'meta-albox/recipes-core/images/files/albox-mp-init').read_text()
+    init = (ROOT / 'meta-albox/recipes-core/images/files/albox-overlay-init').read_text()
     common = (ROOT / 'meta-albox/recipes-core/images/albox-image-common.inc').read_text()
     dev_recipe = (ROOT / 'meta-albox/recipes-core/images/albox-image-simple-graphics.bb').read_text()
-    discover = (ROOT / 'meta-solovox/recipes-core/images/files/mp-initramfs/discover-root').read_text()
+    discover = (ROOT / 'meta-solovox/recipes-core/images/files/overlay-initramfs/discover-root').read_text()
     assert init.index('\nparse_boot_mode\n') < init.index('. /sbin/discover-root')
-    assert init.index('validate_boot_profile || plain_boot') < init.index('mp_read_request || plain_boot')
+    assert init.index('validate_boot_profile || plain_boot') < init.index('overlay_read_request || plain_boot')
     assert 'if [ "$BOOT_PROFILE" = mp ]; then' in init
-    assert 'MP reset arguments are unavailable in dev profile' in init
+    assert 'overlay reset arguments are unavailable in dev profile' in init
     assert 'validate_boot_profile()' in init and '[ ! -L "$profile_file" ]' in init
-    assert '"${MP_SAFE:-0}" = 1' in discover
+    assert '"${OVERLAY_SAFE:-0}" = 1' in discover
     assert 'albox_overlay_rootfs()' in common
     assert 'ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"' in dev_recipe
     assert 'read-only-rootfs' in dev_recipe and 'IMAGE_FEATURES:remove:solovox-z8pro' in dev_recipe
@@ -766,7 +766,7 @@ def inside(layout, slot, fallback_only=False):
             if layout == 'duo' and slot == 'A':
                 other_hash = digest(other_root)
                 switched = boot(layout, 'B', 'overlay', other_root)
-                assert 'MP_ROLLBACK_MARKER:' not in switched, 'B reused A upper'
+                assert 'OVERLAY_ROLLBACK_MARKER:' not in switched, 'B reused A upper'
                 assert digest(other_root) == other_hash and digest(root) == lower_hash
                 run('mount', '-t', 'ext4', '-o', 'rw,nodev,nosuid', str(data), str(mountpoint))
                 try:
@@ -775,7 +775,7 @@ def inside(layout, slot, fallback_only=False):
                 finally:
                     run('umount', str(mountpoint))
                 returned = boot(layout, 'A', 'overlay', root)
-                assert 'MP_ROLLBACK_MARKER:A-only' in returned, 'A rollback lost its exact upper'
+                assert 'OVERLAY_ROLLBACK_MARKER:A-only' in returned, 'A rollback lost its exact upper'
                 print('PASS MP qemu: A to changed-ID B starts clean; A rollback restores exact upper', flush=True)
             if slot == 'single':
                 run('mount', '-t', 'ext4', '-o', 'rw,nodev,nosuid', str(data), str(mountpoint))
@@ -793,7 +793,7 @@ def inside(layout, slot, fallback_only=False):
                 finally:
                     run('umount', str(mountpoint))
                 print('PASS MP qemu: unowned upper falls back to plain ext4 ro; lower unchanged', flush=True)
-                boot(layout, slot, 'ext4', root, 'safe mode', 'albox.mp.safe=1')
+                boot(layout, slot, 'ext4', root, 'safe mode', 'albox.overlay.safe=1')
                 run('mount', '-t', 'ext4', '-o', 'rw,nodev,nosuid', str(data), str(mountpoint))
                 try:
                     (mountpoint / 'user-marker').write_text('kept\n')
@@ -802,7 +802,7 @@ def inside(layout, slot, fallback_only=False):
                 finally:
                     run('umount', str(mountpoint))
                 boot(layout, slot, 'overlay', root,
-                     bootargs='albox.mp.reset=factory:qemu-factory albox.mp.confirm=ERASE-DATA')
+                     bootargs='albox.overlay.reset=factory:qemu-factory albox.overlay.confirm=ERASE-DATA')
                 run('mount', '-t', 'ext4', '-o', 'rw,nodev,nosuid', str(data), str(mountpoint))
                 try:
                     assert not (mountpoint / 'user-marker').exists()
@@ -848,7 +848,7 @@ def main():
         for layout, slot in cases:
             run('docker', 'run', '--rm', '--privileged', '--user', '0',
                 '-v', f'{SCRATCH}:/work', '-v', f'{ROOT}:/repo:ro',
-                IMAGE, 'python3', '/repo/meta-solovox/tests/test_mp_boot_qemu.py', '--inside', layout, slot,
+                IMAGE, 'python3', '/repo/meta-solovox/tests/test_overlay_boot_qemu.py', '--inside', layout, slot,
                 *(['--fallback-only'] if fallback_only else []))
             run('docker', 'run', '--rm', '--user', '0', '-v', f'{SCRATCH}:/work', IMAGE,
                 'sh', '-c', 'rm -rf /work/*')
@@ -856,7 +856,7 @@ def main():
         if not fallback_only and '--duo-only' not in sys.argv[1:] and '--single-only' not in sys.argv[1:]:
             run('docker', 'run', '--rm', '--privileged', '--user', '0',
                 '-v', f'{SCRATCH}:/work', '-v', f'{ROOT}:/repo:ro',
-                IMAGE, 'python3', '/repo/meta-solovox/tests/test_mp_boot_qemu.py', '--real-initramfs-inside')
+                IMAGE, 'python3', '/repo/meta-solovox/tests/test_overlay_boot_qemu.py', '--real-initramfs-inside')
             run('docker', 'run', '--rm', '--user', '0', '-v', f'{SCRATCH}:/work', IMAGE,
                 'sh', '-c', 'rm -rf /work/*')
             shutil.copy('/usr/bin/qemu-aarch64-static', SCRATCH / 'qemu-aarch64-static')

@@ -13,7 +13,7 @@ ACTIVE_ETC=${ALBOX_ACTIVE_ETC:-/etc}
 LAYOUT_FILE=${ALBOX_LAYOUT_FILE:-$ACTIVE_ETC/albox-rootfs-layout}
 LOWER_MNT=${ALBOX_LOWER_MNT:-/mnt/albox-lower}
 INIT_LOWER_MNT=/oldroot
-LOWER_ID_FILE=${ALBOX_LOWER_ID_FILE:-$LOWER_MNT/etc/albox-mp-lower-id}
+LOWER_ID_FILE=${ALBOX_LOWER_ID_FILE:-$LOWER_MNT/etc/albox-overlay-lower-id}
 INACTIVE_MNT=${ALBOX_INACTIVE_MNT:-/run/albox-upgrade/inactive}
 BOOT_MOUNT_ROOT=${ALBOX_BOOT_MOUNT_ROOT:-/boot}
 WORK=${ALBOX_TMP:-/run/albox-upgrade}
@@ -196,7 +196,7 @@ overlay_lower_source() {
 	[ "$#" -eq 1 ] || die "MP overlay has $# read-only ext4 lower mounts: $LOWER_MNT"
 	case "$1" in
 		/dev/*) ;;
-		*) die "MP lower source is not a device: $1" ;;
+		*) die "overlay lower source is not a device: $1" ;;
 	esac
 	printf '%s\n' "$1"
 }
@@ -221,20 +221,20 @@ check_overlay_lower() {
 	done
 	[ "$selections" -eq 1 ] || die "kernel cmdline has $selections root PARTUUID selectors"
 	[ "$selection" = "$expected_partuuid" ] ||
-		die "root selector PARTUUID does not match MP lower: actual=${selection:-none} expected=$expected_partuuid"
-	[ -d "$LOWER_MNT" ] && [ ! -L "$LOWER_MNT" ] || die "MP lower mount is not a directory: $LOWER_MNT"
-	[ -d "$LOWER_MNT/etc" ] && [ ! -L "$LOWER_MNT/etc" ] || die "MP lower etc is not a directory"
+		die "root selector PARTUUID does not match overlay lower: actual=${selection:-none} expected=$expected_partuuid"
+	[ -d "$LOWER_MNT" ] && [ ! -L "$LOWER_MNT" ] || die "overlay lower mount is not a directory: $LOWER_MNT"
+	[ -d "$LOWER_MNT/etc" ] && [ ! -L "$LOWER_MNT/etc" ] || die "overlay lower etc is not a directory"
 	[ -f "$LOWER_ID_FILE" ] && [ ! -L "$LOWER_ID_FILE" ] ||
-		die "MP lower ID is missing or not a regular file: $LOWER_ID_FILE"
-	lower_root=$(canonical_path "$LOWER_MNT") || die "cannot resolve MP lower mount: $LOWER_MNT"
-	lower_id_path=$(canonical_path "$LOWER_ID_FILE") || die "cannot resolve MP lower ID: $LOWER_ID_FILE"
+		die "overlay lower ID is missing or not a regular file: $LOWER_ID_FILE"
+	lower_root=$(canonical_path "$LOWER_MNT") || die "cannot resolve overlay lower mount: $LOWER_MNT"
+	lower_id_path=$(canonical_path "$LOWER_ID_FILE") || die "cannot resolve overlay lower ID: $LOWER_ID_FILE"
 	case "$lower_id_path" in
 		"$lower_root"/*) ;;
-		*) die "MP lower ID is outside the lower mount: $LOWER_ID_FILE" ;;
+		*) die "overlay lower ID is outside the lower mount: $LOWER_ID_FILE" ;;
 	esac
-	lower_id=$(cat "$LOWER_ID_FILE") || die "cannot read MP lower ID: $LOWER_ID_FILE"
+	lower_id=$(cat "$LOWER_ID_FILE") || die "cannot read overlay lower ID: $LOWER_ID_FILE"
 	printf '%s\n' "$lower_id" | grep -Eq '^duo-[0-9a-f]{64}$' ||
-		die "MP lower ID is not slot-neutral duo-<digest>: actual=${lower_id:-none}"
+		die "overlay lower ID is not slot-neutral duo-<digest>: actual=${lower_id:-none}"
 }
 
 resolve_root_slot() {
@@ -618,18 +618,18 @@ check_inactive() {
 		*abcd1234-02*|*abcd1234-03*) die "inactive fstab still references slot PARTUUID" ;;
 	esac
 	if [ "$ROOT_IS_OVERLAY" = 1 ]; then
-		inactive_id_file="$INACTIVE_MNT/etc/albox-mp-lower-id"
+		inactive_id_file="$INACTIVE_MNT/etc/albox-overlay-lower-id"
 		[ -f "$inactive_id_file" ] && [ ! -L "$inactive_id_file" ] ||
-			die "inactive MP lower ID is missing or not a regular file: $inactive_id_file"
+			die "inactive overlay lower ID is missing or not a regular file: $inactive_id_file"
 		inactive_mnt_root=$(canonical_path "$INACTIVE_MNT") || die "cannot resolve inactive mount: $INACTIVE_MNT"
-		inactive_id_path=$(canonical_path "$inactive_id_file") || die "cannot resolve inactive MP lower ID: $inactive_id_file"
+		inactive_id_path=$(canonical_path "$inactive_id_file") || die "cannot resolve inactive overlay lower ID: $inactive_id_file"
 		case "$inactive_id_path" in
 			"$inactive_mnt_root"/*) ;;
-			*) die "inactive MP lower ID is outside the inactive mount: $inactive_id_file" ;;
+			*) die "inactive overlay lower ID is outside the inactive mount: $inactive_id_file" ;;
 		esac
-		inactive_id=$(cat "$inactive_id_file") || die "cannot read inactive MP lower ID"
+		inactive_id=$(cat "$inactive_id_file") || die "cannot read inactive overlay lower ID"
 		printf '%s\n' "$inactive_id" | grep -Eq '^duo-[0-9a-f]{64}$' ||
-			die "inactive MP lower ID is not slot-neutral duo-<digest>: actual=${inactive_id:-none}"
+			die "inactive overlay lower ID is not slot-neutral duo-<digest>: actual=${inactive_id:-none}"
 	fi
 }
 

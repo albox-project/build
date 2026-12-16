@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MP boot-policy and image wiring checks without a BitBake image build."""
+"""overlay boot-policy and image wiring checks without a BitBake image build."""
 from pathlib import Path
 import os
 import re
@@ -12,13 +12,13 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[4]
 COMMON = ROOT / 'meta-albox/recipes-core/images/albox-image-common.inc'
 POLICY = ROOT / 'meta-albox/recipes-core/images/files/albox-root-mount-policy'
-INIT = ROOT / 'meta-albox/recipes-core/images/files/albox-mp-init'
-STATE = ROOT / 'meta-albox/recipes-core/images/files/albox-mp-overlay-state'
-HASH = ROOT / 'meta-albox/recipes-core/images/files/albox-mp-lower-id.py'
-MP_INIT_RECIPE = ROOT / 'meta-albox/recipes-core/mp-init/albox-mp-init_1.0.bb'
-DISCOVER_RECIPE = ROOT / 'meta-solovox/recipes-core/mp-init/solovox-mp-discover_1.0.bb'
-INITRAMFS_RECIPE = ROOT / 'meta-solovox/recipes-core/images/albox-mp-initramfs.bb'
-DISCOVER = ROOT / 'meta-solovox/recipes-core/images/files/mp-initramfs/discover-root'
+INIT = ROOT / 'meta-albox/recipes-core/images/files/albox-overlay-init'
+STATE = ROOT / 'meta-albox/recipes-core/images/files/albox-overlay-state'
+HASH = ROOT / 'meta-albox/recipes-core/images/files/albox-overlay-lower-id.py'
+OVERLAY_INIT_RECIPE = ROOT / 'meta-albox/recipes-core/overlay-init/albox-overlay-init_1.0.bb'
+DISCOVER_RECIPE = ROOT / 'meta-solovox/recipes-core/overlay-init/solovox-overlay-discover_1.0.bb'
+INITRAMFS_RECIPE = ROOT / 'meta-solovox/recipes-core/images/albox-overlay-initramfs.bb'
+DISCOVER = ROOT / 'meta-solovox/recipes-core/images/files/overlay-initramfs/discover-root'
 APPEND = ROOT / 'meta-solovox/recipes-core/images/albox-image-%.bbappend'
 SOLOVOX_IMAGE_COMMON = ROOT / 'meta-solovox/recipes-core/images/solovox-image-common.inc'
 SINGLE_CONF = ROOT / 'meta-solovox/recipes-kernel/linux/files/extlinux.conf'
@@ -77,12 +77,12 @@ def check_fallback(case, reason, mutation=None, profile='mp', fallback_reason=No
         (path / 'cmdline').write_text('console=ttyS0 root=PARTUUID=abcd1234-01 ro\n')
         source = source.replace('/proc/cmdline', str(path / 'cmdline'))
         source = source.replace('. /sbin/discover-root', ':')
-        source = source.replace('. /sbin/albox-mp-overlay-state',
-                                'mp_read_lower_id() { MP_ID=single-0123456789abcdef; }; '
-                                'mp_read_request() { MP_REQUEST_OP=; }')
+        source = source.replace('. /sbin/albox-overlay-state',
+                                'overlay_read_lower_id() { OVERLAY_ID=single-0123456789abcdef; }; '
+                                'overlay_read_request() { OVERLAY_REQUEST_OP=; }')
         source = source.replace('if ! discover_root; then halt_boot "root selector invalid"; fi',
                                 f'ROOT_DEV=/dev/fake-root; SLOT=single; DATA_DEV={"/dev/fake-data" if case in ("unformatted", "full") else ""}; DATA_REASON="{fallback_reason or reason}"')
-        source = source.replace('/sbin/grow-data --mp-initramfs', '/bin/true')
+        source = source.replace('/sbin/grow-data --overlay-initramfs', '/bin/true')
         source = source.replace('while :; do sleep 60; done', 'exit 90')
         source = source.replace('/dev/console', str(path / 'console'))
         for old, new in (('/oldroot', str(path / 'lower')), ('/data', str(path / 'data')),
@@ -180,26 +180,26 @@ def check_state():
         data = path / 'data'
         (lower / 'etc').mkdir(parents=True)
         data.mkdir()
-        (lower / 'etc/albox-mp-lower-id').write_text(id_a + '\n')
-        prefix = f'MP_DATA={data}; MP_LOWER={lower}; MP_SLOT=single\n'
-        first = state_script(path, prefix + '. ./state; mp_read_lower_id; mp_select_upper; ' +
-                            'printf installed >"$MP_UPPER/opkg-marker"; printf "%s\\n" "$MP_UPPER"')
+        (lower / 'etc/albox-overlay-lower-id').write_text(id_a + '\n')
+        prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
+        first = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; ' +
+                            'printf installed >"$OVERLAY_UPPER/opkg-marker"; printf "%s\\n" "$OVERLAY_UPPER"')
         assert first.returncode == 0 and (data / f'overlay/root/single/ids/{id_a}/upper/opkg-marker').read_text() == 'installed', first
         assert (data / 'overlay/root/single/active-id').read_text().strip() == id_a
-        second = state_script(path, prefix + '. ./state; mp_read_lower_id; mp_select_upper; '
-                              'cat "$MP_UPPER/opkg-marker"')
+        second = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; '
+                              'cat "$OVERLAY_UPPER/opkg-marker"')
         assert second.returncode == 0 and second.stdout.strip() == 'installed', second
-        (lower / 'etc/albox-mp-lower-id').write_text(id_b + '\n')
-        changed = state_script(path, prefix + '. ./state; mp_read_lower_id; mp_select_upper; '
-                               'test ! -e "$MP_UPPER/opkg-marker"; cat "$MP_DATA/overlay/root/single/active-id"')
+        (lower / 'etc/albox-overlay-lower-id').write_text(id_b + '\n')
+        changed = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; '
+                               'test ! -e "$OVERLAY_UPPER/opkg-marker"; cat "$OVERLAY_DATA/overlay/root/single/active-id"')
         assert changed.returncode == 0 and changed.stdout.strip() == id_b, changed
         assert (data / f'overlay/root/single/retired/{id_a}').read_text().strip() == id_a
         assert (data / f'overlay/root/single/ids/{id_a}/upper/opkg-marker').read_text() == 'installed'
-        (lower / 'etc/albox-mp-lower-id').write_text(id_a + '\n')
-        rollback = state_script(path, prefix + '. ./state; mp_read_lower_id; mp_select_upper; '
-                                'cat "$MP_UPPER/opkg-marker"')
+        (lower / 'etc/albox-overlay-lower-id').write_text(id_a + '\n')
+        rollback = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; '
+                                'cat "$OVERLAY_UPPER/opkg-marker"')
         assert rollback.returncode == 0 and rollback.stdout.strip() == 'installed', rollback
-    print('PASS MP state: changed ID clean; same ID persistent; A rollback exact; old pair dormant')
+    print('PASS overlay state: changed ID clean; same ID persistent; A rollback exact; old pair dormant')
 
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
@@ -207,7 +207,7 @@ def check_state():
         data = path / 'data'
         (lower / 'etc').mkdir(parents=True)
         data.mkdir()
-        (lower / 'etc/albox-mp-lower-id').write_text(id_a + '\n')
+        (lower / 'etc/albox-overlay-lower-id').write_text(id_a + '\n')
         legacy = data / 'overlay/root/single'
         (legacy / 'upper').mkdir(parents=True)
         (legacy / 'work').mkdir()
@@ -215,15 +215,15 @@ def check_state():
         (legacy / 'ids').mkdir(parents=True)
         (legacy / 'ids/.stage.left/upper').mkdir(parents=True)
         (legacy / f'ids/{id_a}/upper').mkdir(parents=True)
-        prefix = f'MP_DATA={data}; MP_LOWER={lower}; MP_SLOT=single\n'
-        recovered = state_script(path, prefix + '. ./state; mp_read_lower_id; mp_select_upper; '
-                                 'test ! -e "$MP_UPPER/legacy-marker"')
+        prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
+        recovered = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; '
+                                 'test ! -e "$OVERLAY_UPPER/legacy-marker"')
         assert recovered.returncode == 0, recovered
         assert any((legacy / 'legacy').glob('pair.*/upper/legacy-marker'))
         assert not (legacy / 'ids/.stage.left').exists()
         assert (legacy / 'incomplete' / id_a).exists()
         assert (legacy / 'active-id').read_text().strip() == id_a
-    print('PASS MP state: legacy pair quarantined; interrupted staging recovered before upper use')
+    print('PASS overlay state: legacy pair quarantined; interrupted staging recovered before upper use')
 
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
@@ -237,14 +237,14 @@ def check_state():
         (target / 'work').mkdir()
         (target / 'upper/marker').write_text('untouched\n')
         pair.symlink_to(target, target_is_directory=True)
-        (lower / 'etc/albox-mp-lower-id').write_text(id_a + '\n')
-        prefix = f'MP_DATA={data}; MP_LOWER={lower}; MP_SLOT=single\n'
-        rejected = state_script(path, prefix + '. ./state; if mp_select_upper; then exit 77; fi; '
-                                'test -z "${MP_UPPER:-}"')
+        (lower / 'etc/albox-overlay-lower-id').write_text(id_a + '\n')
+        prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
+        rejected = state_script(path, prefix + '. ./state; if overlay_select_upper; then exit 77; fi; '
+                                'test -z "${OVERLAY_UPPER:-}"')
         assert rejected.returncode == 0, rejected
         assert 'ID pair is a symlink' in (path / 'console').read_text()
         assert pair.is_symlink() and (target / 'upper/marker').read_text() == 'untouched\n'
-    print('PASS MP state: symlinked ID pair rejected before upper selection')
+    print('PASS overlay state: symlinked ID pair rejected before upper selection')
 
 
 def check_slot_symlink(mutation=None):
@@ -257,13 +257,26 @@ def check_slot_symlink(mutation=None):
         (data / 'overlay/root').mkdir(parents=True)
         outside.mkdir()
         (data / 'overlay/root/single').symlink_to(outside, target_is_directory=True)
-        (lower / 'etc/albox-mp-lower-id').write_text('single-' + 'a' * 64 + '\n')
-        prefix = f'MP_DATA={data}; MP_LOWER={lower}; MP_SLOT=single\n'
-        result = state_script(path, prefix + '. ./state; mp_select_upper', mutation)
+        (lower / 'etc/albox-overlay-lower-id').write_text('single-' + 'a' * 64 + '\n')
+        prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
+        result = state_script(path, prefix + '. ./state; overlay_select_upper', mutation)
         assert result.returncode != 0, result
         assert not list(outside.iterdir()), 'state was created outside the data filesystem'
         assert 'overlay state ancestor is unsafe' in (path / 'console').read_text()
-    print('PASS MP state: symlinked slot directory rejected before upper selection')
+    print('PASS overlay state: symlinked slot directory rejected before upper selection')
+
+
+def check_legacy_lower_id_rejected(mutation=None):
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp)
+        lower = path / 'lower'
+        (lower / 'etc').mkdir(parents=True)
+        legacy_id_name = 'albox-' + 'mp-lower-id'
+        (lower / 'etc' / legacy_id_name).write_text('single-' + 'a' * 64 + '\n')
+        result = state_script(path, f'OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n. ./state; overlay_read_lower_id', mutation)
+        assert result.returncode != 0, result
+        assert 'lower ID is missing or not a regular file' in (path / 'console').read_text()
+    print('PASS overlay state: legacy-only lower ID rejected')
 
 
 def check_lower_id_symlink(mutation=None):
@@ -273,11 +286,11 @@ def check_lower_id_symlink(mutation=None):
         (lower / 'etc').mkdir(parents=True)
         target = path / 'forged-id'
         target.write_text('single-' + 'a' * 64 + '\n')
-        (lower / 'etc/albox-mp-lower-id').symlink_to(target)
-        result = state_script(path, f'MP_LOWER={lower}; MP_SLOT=single\n. ./state; mp_read_lower_id', mutation)
+        (lower / 'etc/albox-overlay-lower-id').symlink_to(target)
+        result = state_script(path, f'OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n. ./state; overlay_read_lower_id', mutation)
         assert result.returncode != 0, result
         assert 'lower ID is missing or not a regular file' in (path / 'console').read_text()
-    print('PASS MP state: symlinked lower ID rejected')
+    print('PASS overlay state: symlinked lower ID rejected')
 
 
 def check_unconfirmed_factory(mutation=None):
@@ -286,16 +299,16 @@ def check_unconfirmed_factory(mutation=None):
         data = path / 'data'
         data.mkdir()
         (data / 'user-marker').write_text('keep\n')
-        result = state_script(path, f'MP_DATA={data}; MP_ID=single-' + 'a' * 64 +
-                              '\nMP_SLOT=single\n. ./state; mp_process_reset factory no-confirm ""', mutation)
+        result = state_script(path, f'OVERLAY_DATA={data}; OVERLAY_ID=single-' + 'a' * 64 +
+                              '\nOVERLAY_SLOT=single\n. ./state; overlay_process_reset factory no-confirm ""', mutation)
         assert result.returncode != 0, result
         assert (data / 'user-marker').read_text() == 'keep\n'
         assert 'factory reset needs confirm=ERASE-DATA' in (path / 'console').read_text()
-    print('PASS MP reset: unconfirmed factory request preserves data')
+    print('PASS overlay reset: unconfirmed factory request preserves data')
 
 
 def check_packaged_init(discover_mutation=None):
-    recipe = MP_INIT_RECIPE.read_text()
+    recipe = OVERLAY_INIT_RECIPE.read_text()
     body = recipe.split('do_install() {\n', 1)[1].split('\n}', 1)[0]
     discover_recipe = DISCOVER_RECIPE.read_text()
     if discover_mutation:
@@ -313,9 +326,9 @@ def check_packaged_init(discover_mutation=None):
         result = subprocess.run(['/bin/sh', '-ec', discover_body], capture_output=True, text=True, env=discover_env)
         assert result.returncode == 0, result
         installed_init = (path / 'init').read_text()
-        assert '. /sbin/albox-mp-overlay-state' in installed_init
-        assert (path / 'sbin/albox-mp-overlay-state').is_file()
-        assert 'FILES:${PN} = "/init /sbin/albox-mp-overlay-state"' in recipe
+        assert '. /sbin/albox-overlay-state' in installed_init
+        assert (path / 'sbin/albox-overlay-state').is_file()
+        assert 'FILES:${PN} = "/init /sbin/albox-overlay-state"' in recipe
         assert '. /sbin/discover-root' in installed_init
         assert (path / 'sbin/discover-root').is_file(), 'discover-root missing from /sbin in D'
         assert 'FILES:${PN} = "${base_sbindir}/discover-root"' in discover_recipe
@@ -331,28 +344,28 @@ def check_reset():
         data = path / 'data'
         (lower / 'etc').mkdir(parents=True)
         data.mkdir()
-        (lower / 'etc/albox-mp-lower-id').write_text('single-' + 'a' * 64 + '\n')
-        prefix = f'MP_DATA={data}; MP_LOWER={lower}; MP_SLOT=single\n'
-        setup = state_script(path, prefix + '. ./state; mp_read_lower_id; mp_select_upper; '
-                             'printf installed >"$MP_UPPER/opkg-marker"; printf user >"$MP_DATA/user-marker"')
+        (lower / 'etc/albox-overlay-lower-id').write_text('single-' + 'a' * 64 + '\n')
+        prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
+        setup = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; '
+                             'printf installed >"$OVERLAY_UPPER/opkg-marker"; printf user >"$OVERLAY_DATA/user-marker"')
         assert setup.returncode == 0, setup
         assert (data / ('overlay/root/single/ids/single-' + 'a' * 64 + '/upper/opkg-marker')).read_text() == 'installed'
         (data / 'another-file').write_text('old')
-        factory = state_script(path, prefix + '. ./state; mp_read_lower_id; mp_write_request factory ' +
-                               nonce_factory + ' ERASE-DATA; mp_read_request; '
-                               'mp_process_reset "$MP_REQUEST_OP" "$MP_REQUEST_NONCE" "$MP_REQUEST_CONFIRM"')
+        factory = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_write_request factory ' +
+                               nonce_factory + ' ERASE-DATA; overlay_read_request; '
+                               'overlay_process_reset "$OVERLAY_REQUEST_OP" "$OVERLAY_REQUEST_NONCE" "$OVERLAY_REQUEST_CONFIRM"')
         assert factory.returncode == 0, factory
         assert not (data / 'user-marker').exists() and not (data / 'another-file').exists()
         assert not (data / 'overlay').exists()
-        assert (data / f'.mp-control/consumed/{nonce_factory}').exists()
+        assert (data / f'.overlay-control/consumed/{nonce_factory}').exists()
 
         (data / 'after-factory').write_text('new')
-        replay = state_script(path, prefix + '. ./state; mp_write_request factory ' + nonce_factory +
-                              ' ERASE-DATA; mp_read_request; '
-                              'mp_process_reset "$MP_REQUEST_OP" "$MP_REQUEST_NONCE" "$MP_REQUEST_CONFIRM"')
+        replay = state_script(path, prefix + '. ./state; overlay_write_request factory ' + nonce_factory +
+                              ' ERASE-DATA; overlay_read_request; '
+                              'overlay_process_reset "$OVERLAY_REQUEST_OP" "$OVERLAY_REQUEST_NONCE" "$OVERLAY_REQUEST_CONFIRM"')
         assert replay.returncode == 0 and 'already consumed' in (path / 'console').read_text(), replay
         assert (data / 'after-factory').read_text() == 'new', 'a completed nonce repeated the factory wipe'
-        assert not (data / '.mp-control/reset-request').exists()
+        assert not (data / '.overlay-control/reset-request').exists()
 
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
@@ -360,23 +373,23 @@ def check_reset():
         data = path / 'data'
         (lower / 'etc').mkdir(parents=True)
         data.mkdir()
-        (lower / 'etc/albox-mp-lower-id').write_text('single-' + 'a' * 64 + '\n')
-        prefix = f'MP_DATA={data}; MP_LOWER={lower}; MP_SLOT=single\n'
+        (lower / 'etc/albox-overlay-lower-id').write_text('single-' + 'a' * 64 + '\n')
+        prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
         (data / 'user-marker').write_text('old')
         interrupted = state_script(
-            path, prefix + '. ./state; mp_read_lower_id; mp_write_request factory interrupt ERASE-DATA; '
-            'mp_read_request; mp_process_reset "$MP_REQUEST_OP" "$MP_REQUEST_NONCE" "$MP_REQUEST_CONFIRM"; '
+            path, prefix + '. ./state; overlay_read_lower_id; overlay_write_request factory interrupt ERASE-DATA; '
+            'overlay_read_request; overlay_process_reset "$OVERLAY_REQUEST_OP" "$OVERLAY_REQUEST_NONCE" "$OVERLAY_REQUEST_CONFIRM"; '
             'exit 0',
-            mutation=('mp_reset_factory || return 1',
-                      'find "$MP_DATA" -xdev -mindepth 1 -maxdepth 1 ! -name .mp-control -print | '
+            mutation=('overlay_reset_factory || return 1',
+                      'find "$OVERLAY_DATA" -xdev -mindepth 1 -maxdepth 1 ! -name .overlay-control -print | '
                       'head -n 1 | while IFS= read -r entry; do rm -rf "$entry"; done\nexit 3'))
         assert interrupted.returncode == 3, interrupted
-        assert (data / '.mp-control/reset-request').exists(), 'durable intent vanished during a partial wipe'
-        resumed = state_script(path, prefix + '. ./state; mp_read_lower_id; mp_read_request; '
-                               'mp_process_reset "$MP_REQUEST_OP" "$MP_REQUEST_NONCE" "$MP_REQUEST_CONFIRM"; '
-                               'test ! -e "$MP_DATA/user-marker"')
-        assert resumed.returncode == 0 and (data / '.mp-control/consumed/interrupt').exists(), resumed
-    print('PASS MP reset: factory removes user marker; interruption resumes before upper mount')
+        assert (data / '.overlay-control/reset-request').exists(), 'durable intent vanished during a partial wipe'
+        resumed = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_read_request; '
+                               'overlay_process_reset "$OVERLAY_REQUEST_OP" "$OVERLAY_REQUEST_NONCE" "$OVERLAY_REQUEST_CONFIRM"; '
+                               'test ! -e "$OVERLAY_DATA/user-marker"')
+        assert resumed.returncode == 0 and (data / '.overlay-control/consumed/interrupt').exists(), resumed
+    print('PASS overlay reset: factory removes user marker; interruption resumes before upper mount')
 
 
 def check_factory_control(mutation=None):
@@ -386,10 +399,10 @@ def check_factory_control(mutation=None):
         data.mkdir()
         outside = path / 'outside'
         outside.write_text('untouched\n')
-        prefix = f'MP_DATA={data}; MP_SLOT=single\n'
-        queued = state_script(path, prefix + '. ./state; mp_write_request factory cleanup ERASE-DATA')
+        prefix = f'OVERLAY_DATA={data}; OVERLAY_SLOT=single\n'
+        queued = state_script(path, prefix + '. ./state; overlay_write_request factory cleanup ERASE-DATA')
         assert queued.returncode == 0, queued
-        control = data / '.mp-control'
+        control = data / '.overlay-control'
         (control / 'stale').write_text('old\n')
         (control / '.hidden').write_text('old\n')
         (control / 'old-dir').mkdir()
@@ -401,8 +414,8 @@ def check_factory_control(mutation=None):
         (control / 'consumed/old-dir').mkdir()
         (control / 'consumed/old-link').symlink_to(outside)
         (data / 'user-marker').write_text('old\n')
-        body = prefix + '. ./state; mp_read_request || exit 1; '
-        body += 'mp_process_reset "$MP_REQUEST_OP" "$MP_REQUEST_NONCE" "$MP_REQUEST_CONFIRM"'
+        body = prefix + '. ./state; overlay_read_request || exit 1; '
+        body += 'overlay_process_reset "$OVERLAY_REQUEST_OP" "$OVERLAY_REQUEST_NONCE" "$OVERLAY_REQUEST_CONFIRM"'
         wiped = state_script(path, body, mutation)
         assert wiped.returncode == 0, wiped
         assert not (data / 'user-marker').exists()
@@ -411,10 +424,10 @@ def check_factory_control(mutation=None):
         assert (control / 'consumed/cleanup').is_file()
         assert {p.name for p in (control / 'consumed').iterdir()} == {'prior-valid', 'cleanup'}
         (data / 'after-wipe').write_text('new\n')
-        replay = state_script(path, prefix + '. ./state; mp_write_request factory cleanup ERASE-DATA; '
-                              'mp_read_request; mp_process_reset "$MP_REQUEST_OP" "$MP_REQUEST_NONCE" "$MP_REQUEST_CONFIRM"')
+        replay = state_script(path, prefix + '. ./state; overlay_write_request factory cleanup ERASE-DATA; '
+                              'overlay_read_request; overlay_process_reset "$OVERLAY_REQUEST_OP" "$OVERLAY_REQUEST_NONCE" "$OVERLAY_REQUEST_CONFIRM"')
         assert replay.returncode == 0 and (data / 'after-wipe').read_text() == 'new\n', replay
-    print('PASS MP reset: command factory clears stale control and invalid consumed entries; nonce cannot replay')
+    print('PASS overlay reset: command factory clears stale control and invalid consumed entries; nonce cannot replay')
 
 
 def check_factory_find_failure(after_entry):
@@ -431,23 +444,23 @@ def check_factory_find_failure(after_entry):
         else:
             fake.write_text('#!/bin/sh\nexit 7\n')
         fake.chmod(0o755)
-        prefix = f'MP_DATA={data}; MP_SLOT=single\n'
-        queued = state_script(path, prefix + '. ./state; mp_write_request factory retry ERASE-DATA')
+        prefix = f'OVERLAY_DATA={data}; OVERLAY_SLOT=single\n'
+        queued = state_script(path, prefix + '. ./state; overlay_write_request factory retry ERASE-DATA')
         assert queued.returncode == 0, queued
         body = f'PATH={path}/bin:$PATH; export PATH\n' + prefix
-        body += '. ./state; mp_read_request || exit 1; mp_process_reset "$MP_REQUEST_OP" "$MP_REQUEST_NONCE" "$MP_REQUEST_CONFIRM"'
+        body += '. ./state; overlay_read_request || exit 1; overlay_process_reset "$OVERLAY_REQUEST_OP" "$OVERLAY_REQUEST_NONCE" "$OVERLAY_REQUEST_CONFIRM"'
         failed = state_script(path, body)
         assert failed.returncode != 0, failed
-        assert (data / '.mp-control/reset-request').is_file()
-        assert not (data / '.mp-control/consumed/retry').exists()
+        assert (data / '.overlay-control/reset-request').is_file()
+        assert not (data / '.overlay-control/consumed/retry').exists()
         assert (data / 'other-marker').is_file()
         assert 'scan or deletion failed' in (path / 'console').read_text()
-        resumed = state_script(path, prefix + '. ./state; mp_read_request || exit 1; '
-                               'mp_process_reset "$MP_REQUEST_OP" "$MP_REQUEST_NONCE" "$MP_REQUEST_CONFIRM"')
+        resumed = state_script(path, prefix + '. ./state; overlay_read_request || exit 1; '
+                               'overlay_process_reset "$OVERLAY_REQUEST_OP" "$OVERLAY_REQUEST_NONCE" "$OVERLAY_REQUEST_CONFIRM"')
         assert resumed.returncode == 0, resumed
         assert not (data / 'other-marker').exists()
-        assert (data / '.mp-control/consumed/retry').is_file()
-    print('PASS MP reset: failed find scan retains request and resumes' + (' after partial deletion' if after_entry else ''))
+        assert (data / '.overlay-control/consumed/retry').is_file()
+    print('PASS overlay reset: failed find scan retains request and resumes' + (' after partial deletion' if after_entry else ''))
 
 
 def check_factory_delete_failure():
@@ -460,20 +473,20 @@ def check_factory_delete_failure():
         fake = path / 'bin/rm'
         fake.write_text('#!/bin/sh\nexit 7\n')
         fake.chmod(0o755)
-        prefix = f'MP_DATA={data}; MP_SLOT=single\n'
-        queued = state_script(path, prefix + '. ./state; mp_write_request factory retry-delete ERASE-DATA')
+        prefix = f'OVERLAY_DATA={data}; OVERLAY_SLOT=single\n'
+        queued = state_script(path, prefix + '. ./state; overlay_write_request factory retry-delete ERASE-DATA')
         assert queued.returncode == 0, queued
         body = f'PATH={path}/bin:$PATH; export PATH\n' + prefix
-        body += '. ./state; mp_read_request || exit 1; mp_process_reset "$MP_REQUEST_OP" "$MP_REQUEST_NONCE" "$MP_REQUEST_CONFIRM"'
+        body += '. ./state; overlay_read_request || exit 1; overlay_process_reset "$OVERLAY_REQUEST_OP" "$OVERLAY_REQUEST_NONCE" "$OVERLAY_REQUEST_CONFIRM"'
         failed = state_script(path, body)
         assert failed.returncode != 0, failed
         assert (data / 'user-marker').is_file()
-        assert (data / '.mp-control/reset-request').is_file()
-        assert not (data / '.mp-control/consumed/retry-delete').exists()
-        resumed = state_script(path, prefix + '. ./state; mp_read_request || exit 1; '
-                               'mp_process_reset "$MP_REQUEST_OP" "$MP_REQUEST_NONCE" "$MP_REQUEST_CONFIRM"')
+        assert (data / '.overlay-control/reset-request').is_file()
+        assert not (data / '.overlay-control/consumed/retry-delete').exists()
+        resumed = state_script(path, prefix + '. ./state; overlay_read_request || exit 1; '
+                               'overlay_process_reset "$OVERLAY_REQUEST_OP" "$OVERLAY_REQUEST_NONCE" "$OVERLAY_REQUEST_CONFIRM"')
         assert resumed.returncode == 0 and not (data / 'user-marker').exists(), resumed
-    print('PASS MP reset: failed deletion retains request and resumes')
+    print('PASS overlay reset: failed deletion retains request and resumes')
 
 
 
@@ -494,27 +507,27 @@ def check_soft_refused(state_mutation=None, init_mutation=None):
             (lower / 'etc').mkdir(parents=True)
             (lower / 'etc/albox-boot-profile').write_text('mp\n')
             data.mkdir()
-            (lower / 'etc/albox-mp-lower-id').write_text(id_a + '\n')
-            state_prefix = f'MP_DATA={data}; MP_LOWER={lower}; MP_SLOT=single\n'
+            (lower / 'etc/albox-overlay-lower-id').write_text(id_a + '\n')
+            state_prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
 
             def state(body):
                 return state_script(path, body, state_mutation)
 
-            setup = state(state_prefix + '. ./state; mp_read_lower_id; mp_select_upper; '
-                          'printf installed >"$MP_UPPER/opkg-marker"; printf user >"$MP_DATA/user-marker"')
+            setup = state(state_prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; '
+                          'printf installed >"$OVERLAY_UPPER/opkg-marker"; printf user >"$OVERLAY_DATA/user-marker"')
             assert setup.returncode == 0, setup
             upper = data / f'overlay/root/single/ids/{id_a}/upper'
             assert (upper / 'opkg-marker').read_bytes() == b'installed'
             if source == 'request':
-                control = data / '.mp-control'
+                control = data / '.overlay-control'
                 control.mkdir()
                 (control / 'reset-request').write_text(f'op=soft\nnonce={nonce}\n')
             snapshot = tree_bytes(data)
 
             if source == 'request':
                 console = path / 'console'
-                for operation in ('mp_read_request', 'mp_write_request soft ' + nonce,
-                                  'mp_process_reset soft ' + nonce + ' ""'):
+                for operation in ('overlay_read_request', 'overlay_write_request soft ' + nonce,
+                                  'overlay_process_reset soft ' + nonce + ' ""'):
                     console.write_text('')
                     refused = state(state_prefix + '. ./state; ' + operation)
                     assert refused.returncode != 0, refused
@@ -531,7 +544,7 @@ def check_soft_refused(state_mutation=None, init_mutation=None):
             (path / 'bin/switch_root').write_text(f'#!/bin/sh\necho "$*" >> {path}/switch-log\n')
             for entry in (path / 'bin').iterdir():
                 entry.chmod(0o755)
-            cmdline = ('console=ttyS0 root=PARTUUID=abcd1234-01 ro albox.mp.reset=soft:n1\n'
+            cmdline = ('console=ttyS0 root=PARTUUID=abcd1234-01 ro albox.overlay.reset=soft:n1\n'
                        if source == 'bootarg' else 'console=ttyS0 root=PARTUUID=abcd1234-01 ro\n')
             (path / 'cmdline').write_text(cmdline)
             state_source = STATE.read_text().replace('>/dev/console', f'>>{path}/console')
@@ -548,10 +561,10 @@ def check_soft_refused(state_mutation=None, init_mutation=None):
             source_init = source_init.replace('PATH=/sbin:/bin:/usr/sbin:/usr/bin', f'PATH={path}/bin:/usr/bin:/bin')
             source_init = source_init.replace('/proc/cmdline', str(path / 'cmdline'))
             source_init = source_init.replace('. /sbin/discover-root', ':')
-            source_init = source_init.replace('. /sbin/albox-mp-overlay-state', '. ./state')
+            source_init = source_init.replace('. /sbin/albox-overlay-state', '. ./state')
             source_init = source_init.replace('if ! discover_root; then halt_boot "root selector invalid"; fi',
                                               'ROOT_DEV=/dev/fake-root; SLOT=single; DATA_DEV=/dev/fake-data; DATA_REASON=')
-            source_init = source_init.replace('/sbin/grow-data --mp-initramfs', '/bin/true')
+            source_init = source_init.replace('/sbin/grow-data --overlay-initramfs', '/bin/true')
             source_init = source_init.replace('while :; do sleep 60; done', 'exit 90')
             source_init = source_init.replace('>/dev/console', f'>>{path}/console')
             source_init = source_init.replace('/dev/console', str(path / 'console'))
@@ -563,7 +576,7 @@ def check_soft_refused(state_mutation=None, init_mutation=None):
             console_path = path / 'console'
             assert result.returncode == 0, (source, result, console_path.read_text() if console_path.exists() else '')
             console = console_path.read_text()
-            expected = ('unsupported MP boot argument albox.mp.reset=soft:n1; only factory reset is supported'
+            expected = ('unsupported overlay boot argument albox.overlay.reset=soft:n1; only factory reset is supported'
                         if source == 'bootarg' else 'unsupported reset operation soft; only factory is supported')
             assert expected in console, (source, console)
             assert 'overlay' not in (path / 'mount-log').read_text()
@@ -577,25 +590,25 @@ def check_boot_modes():
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
         for cmdline, expected in (
-            ('console=ttyS0 root=PARTUUID=abcd1234-01 ro albox.mp.safe=1', 'safe=1 op= nonce= confirm= reason='),
-            ('root=PARTUUID=abcd1234-01 albox.mp.reset=factory:f1 albox.mp.confirm=ERASE-DATA',
+            ('console=ttyS0 root=PARTUUID=abcd1234-01 ro albox.overlay.safe=1', 'safe=1 op= nonce= confirm= reason='),
+            ('root=PARTUUID=abcd1234-01 albox.overlay.reset=factory:f1 albox.overlay.confirm=ERASE-DATA',
              'safe=0 op=factory nonce=f1 confirm=ERASE-DATA reason='),
-            ('root=PARTUUID=abcd1234-01 albox.mp.reset=factory:f1', 'reason=factory reset needs confirm=ERASE-DATA'),
-            ('root=PARTUUID=abcd1234-01 albox.mp.safe=1 albox.mp.reset=factory:f1 albox.mp.confirm=ERASE-DATA',
+            ('root=PARTUUID=abcd1234-01 albox.overlay.reset=factory:f1', 'reason=factory reset needs confirm=ERASE-DATA'),
+            ('root=PARTUUID=abcd1234-01 albox.overlay.safe=1 albox.overlay.reset=factory:f1 albox.overlay.confirm=ERASE-DATA',
              'reason=safe and reset boot'),
-            ('root=PARTUUID=abcd1234-01 albox.mp.safe=1 albox.mp.safe=1', 'reason=duplicate safe boot argument'),
-            ('root=PARTUUID=abcd1234-01 albox.mp.reset=factory:bad! albox.mp.confirm=ERASE-DATA', 'reason=invalid reset nonce'),
+            ('root=PARTUUID=abcd1234-01 albox.overlay.safe=1 albox.overlay.safe=1', 'reason=duplicate safe boot argument'),
+            ('root=PARTUUID=abcd1234-01 albox.overlay.reset=factory:bad! albox.overlay.confirm=ERASE-DATA', 'reason=invalid reset nonce'),
         ):
             (path / 'cmdline').write_text(cmdline + '\n')
             source = ('parse_boot_mode() {\n' + function + '\n}\n'
                       'parse_boot_mode\n'
                       'printf "safe=%s op=%s nonce=%s confirm=%s reason=%s\\n" '
-                      '"$MP_SAFE" "$MP_RESET_OP" "$MP_RESET_NONCE" "$MP_RESET_CONFIRM" "$MP_MODE_REASON"\n')
+                      '"$OVERLAY_SAFE" "$OVERLAY_RESET_OP" "$OVERLAY_RESET_NONCE" "$OVERLAY_RESET_CONFIRM" "$OVERLAY_MODE_REASON"\n')
             source = source.replace('/proc/cmdline', str(path / 'cmdline'))
             result = subprocess.run(['/bin/sh', '-c', source], capture_output=True, text=True, timeout=5)
             assert result.returncode == 0 and expected in result.stdout, (cmdline, result)
-    assert '"${MP_SAFE:-0}" = 1' in DISCOVER.read_text(), 'safe mode did not skip data discovery'
-    print('PASS MP boot modes: exact safe, one-shot factory nonce; conflicts and unconfirmed factory plain ro')
+    assert '"${OVERLAY_SAFE:-0}" = 1' in DISCOVER.read_text(), 'safe mode did not skip data discovery'
+    print('PASS overlay boot modes: exact safe, one-shot factory nonce; conflicts and unconfirmed factory plain ro')
 
 
 def check_dev_profile_boot():
@@ -603,12 +616,12 @@ def check_dev_profile_boot():
         path = Path(temp)
         lower = path / 'lower'
         data = path / 'data'
-        for name in ('lower/etc', 'lower/home', 'lower/root', 'lower/proc', 'lower/sys', 'lower/dev', 'data/.mp-control', 'bin'):
+        for name in ('lower/etc', 'lower/home', 'lower/root', 'lower/proc', 'lower/sys', 'lower/dev', 'data/.overlay-control', 'bin'):
             (path / name).mkdir(parents=True, exist_ok=True)
         for name in ('merged/mnt/albox-lower/home', 'merged/mnt/albox-lower/root', 'merged/opt/apps'):
             (path / name).mkdir(parents=True, exist_ok=True)
         (lower / 'etc/albox-boot-profile').write_text('dev\n')
-        request = data / '.mp-control/reset-request'
+        request = data / '.overlay-control/reset-request'
         request.write_text('op=factory\nnonce=queued\n')
         fakebin = path / 'bin'
         for name, body in {
@@ -626,15 +639,15 @@ def check_dev_profile_boot():
         (path / 'cmdline').write_text('console=ttyS0 root=PARTUUID=abcd1234-01 ro\n')
         source = source.replace('/proc/cmdline', str(path / 'cmdline'))
         source = source.replace('. /sbin/discover-root', ':')
-        source = source.replace('. /sbin/albox-mp-overlay-state', '''
-mp_read_lower_id() { MP_ID=single-0123456789abcdef; }
-mp_select_upper() { MP_UPPER=/data/overlay/root/upper; MP_WORK=/data/overlay/root/work; mkdir -p "$MP_UPPER" "$MP_WORK"; }
-mp_read_request() { echo called > "''' + str(path / 'read-request-called') + '''"; MP_REQUEST_OP=; }
-mp_process_reset() { echo called > "''' + str(path / 'reset-called') + '''"; }
+        source = source.replace('. /sbin/albox-overlay-state', '''
+overlay_read_lower_id() { OVERLAY_ID=single-0123456789abcdef; }
+overlay_select_upper() { OVERLAY_UPPER=/data/overlay/root/upper; OVERLAY_WORK=/data/overlay/root/work; mkdir -p "$OVERLAY_UPPER" "$OVERLAY_WORK"; }
+overlay_read_request() { echo called > "''' + str(path / 'read-request-called') + '''"; OVERLAY_REQUEST_OP=; }
+overlay_process_reset() { echo called > "''' + str(path / 'reset-called') + '''"; }
 ''')
         source = source.replace('if ! discover_root; then halt_boot "root selector invalid"; fi',
                                 'ROOT_DEV=/dev/fake-root; SLOT=single; DATA_DEV=/dev/fake-data; DATA_REASON=')
-        source = source.replace('/sbin/grow-data --mp-initramfs', '/bin/true')
+        source = source.replace('/sbin/grow-data --overlay-initramfs', '/bin/true')
         source = source.replace('while :; do sleep 60; done', 'exit 90')
         source = source.replace('/dev/console', str(path / 'console'))
         for old, new in (('/oldroot', str(lower)), ('/data', str(data)), ('/merged', str(path / 'merged'))):
@@ -642,15 +655,15 @@ mp_process_reset() { echo called > "''' + str(path / 'reset-called') + '''"; }
         (path / 'init').write_text(source)
         result = subprocess.run(['/bin/sh', str(path / 'init')], capture_output=True, text=True, timeout=5)
         assert result.returncode == 0, (result, (path / 'console').read_text())
-        assert not (path / 'read-request-called').exists(), 'dev profile read the queued MP reset request'
-        assert not (path / 'reset-called').exists(), 'dev profile processed an MP reset request'
+        assert not (path / 'read-request-called').exists(), 'dev profile read the queued overlay reset request'
+        assert not (path / 'reset-called').exists(), 'dev profile processed an overlay reset request'
         assert request.read_text() == 'op=factory\nnonce=queued\n', 'dev profile changed the queued request'
         mounts = (path / 'mount-log').read_text()
         assert 'overlay overlay -o' in mounts and '--bind ' + str(data / 'identity/dropbear') in mounts, mounts
         assert f'{path / "merged"} /sbin/init' in (path / 'switch-log').read_text()
 
         (path / 'cmdline').write_text(
-            'console=ttyS0 root=PARTUUID=abcd1234-01 ro albox.mp.reset=factory:x albox.mp.confirm=ERASE-DATA\n')
+            'console=ttyS0 root=PARTUUID=abcd1234-01 ro albox.overlay.reset=factory:x albox.overlay.confirm=ERASE-DATA\n')
         result = subprocess.run(['/bin/sh', str(path / 'init')], capture_output=True, text=True, timeout=5)
         assert result.returncode == 0 and 'reset arguments are unavailable in dev profile' in (path / 'console').read_text()
         assert request.read_text() == 'op=factory\nnonce=queued\n'
@@ -664,7 +677,7 @@ def check_apps_bind_mount(mutation=None):
         data = path / 'data'
         merged = path / 'merged'
         for name in ('lower/etc', 'lower/home', 'lower/root', 'lower/proc', 'lower/sys', 'lower/dev',
-                     'data/.mp-control', 'data/apps', 'bin', 'merged/mnt/albox-lower/home', 'merged/mnt/albox-lower/root',
+                     'data/.overlay-control', 'data/apps', 'bin', 'merged/mnt/albox-lower/home', 'merged/mnt/albox-lower/root',
                      'merged/opt/apps'):
             (path / name).mkdir(parents=True, exist_ok=True)
         (merged / 'opt/apps/seed').mkdir()
@@ -689,14 +702,14 @@ def check_apps_bind_mount(mutation=None):
         (path / 'cmdline').write_text('console=ttyS0 root=PARTUUID=abcd1234-01 ro\n')
         source = source.replace('/proc/cmdline', str(path / 'cmdline'))
         source = source.replace('. /sbin/discover-root', ':')
-        source = source.replace('. /sbin/albox-mp-overlay-state', '''
-mp_read_lower_id() { MP_ID=single-0123456789abcdef; }
-mp_select_upper() { MP_UPPER=/data/overlay/root/upper; MP_WORK=/data/overlay/root/work; mkdir -p "$MP_UPPER" "$MP_WORK"; }
-mp_read_request() { MP_REQUEST_OP=; }
+        source = source.replace('. /sbin/albox-overlay-state', '''
+overlay_read_lower_id() { OVERLAY_ID=single-0123456789abcdef; }
+overlay_select_upper() { OVERLAY_UPPER=/data/overlay/root/upper; OVERLAY_WORK=/data/overlay/root/work; mkdir -p "$OVERLAY_UPPER" "$OVERLAY_WORK"; }
+overlay_read_request() { OVERLAY_REQUEST_OP=; }
 ''')
         source = source.replace('if ! discover_root; then halt_boot "root selector invalid"; fi',
                                 'ROOT_DEV=/dev/fake-root; SLOT=single; DATA_DEV=/dev/fake-data; DATA_REASON=')
-        source = source.replace('/sbin/grow-data --mp-initramfs', '/bin/true')
+        source = source.replace('/sbin/grow-data --overlay-initramfs', '/bin/true')
         source = source.replace('while :; do sleep 60; done', 'exit 90')
         source = source.replace('/dev/console', str(path / 'console'))
         for old, new in (('/oldroot', str(lower)), ('/merged', str(merged)), ('/data', str(data))):
@@ -718,8 +731,8 @@ def check_factory_apps_wipe(mutation=None):
         data = path / 'data'
         (lower / 'etc').mkdir(parents=True)
         data.mkdir()
-        (lower / 'etc/albox-mp-lower-id').write_text(id_a + '\n')
-        prefix = f'MP_DATA={data}; MP_LOWER={lower}; MP_SLOT=single\n'
+        (lower / 'etc/albox-overlay-lower-id').write_text(id_a + '\n')
+        prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
         if mutation:
             before, after = mutation
             assert before in STATE.read_text()
@@ -728,20 +741,20 @@ def check_factory_apps_wipe(mutation=None):
             state_path = path / 'state-mutant'
         else:
             state_path = STATE
-        setup = state_script(path, prefix + '. ./state; mp_read_lower_id; mp_select_upper; '
-                             'mkdir -p "$MP_DATA/apps/flutter-hello-sgc" "$MP_DATA/albox-install/info"; '
-                             'printf code >"$MP_DATA/apps/flutter-hello-sgc/app.toml"; '
-                             'printf pkg >"$MP_DATA/albox-install/status"', source_path=state_path)
+        setup = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; '
+                             'mkdir -p "$OVERLAY_DATA/apps/flutter-hello-sgc" "$OVERLAY_DATA/albox-install/info"; '
+                             'printf code >"$OVERLAY_DATA/apps/flutter-hello-sgc/app.toml"; '
+                             'printf pkg >"$OVERLAY_DATA/albox-install/status"', source_path=state_path)
         assert setup.returncode == 0, setup
         assert (data / 'apps/flutter-hello-sgc/app.toml').read_text() == 'code'
-        factory = state_script(path, prefix + '. ./state; mp_read_lower_id; mp_write_request factory wipe-apps ERASE-DATA; '
-                               'mp_read_request; '
-                               'mp_process_reset "$MP_REQUEST_OP" "$MP_REQUEST_NONCE" "$MP_REQUEST_CONFIRM"',
+        factory = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_write_request factory wipe-apps ERASE-DATA; '
+                               'overlay_read_request; '
+                               'overlay_process_reset "$OVERLAY_REQUEST_OP" "$OVERLAY_REQUEST_NONCE" "$OVERLAY_REQUEST_CONFIRM"',
                                source_path=state_path)
         assert factory.returncode == 0, factory
         assert not (data / 'apps').exists()
         assert not (data / 'albox-install').exists()
-        assert (data / '.mp-control/consumed/wipe-apps').exists()
+        assert (data / '.overlay-control/consumed/wipe-apps').exists()
     print('PASS MP factory reset: albox-install apps and database are removed with data')
 
 
@@ -861,7 +874,7 @@ def check_mount_present(source):
         assert present.returncode == 0 and present.stderr == '', present
 
 
-def check_mp_mount_rewrite(source):
+def check_overlay_mount_rewrite(source):
     # Run the shared image shell through its common fstab/inittab rewrite.
     body = source.split('albox_overlay_rootfs() {\n', 1)[1].split('\n}\n', 1)[0]
     body = body.split('\n\tinstall -d "$root/sbin"', 1)[0]
@@ -922,7 +935,7 @@ def check_profile_lower_id_separation():
         etc = root / 'etc'
         etc.mkdir()
         (etc / 'config').write_text('same lower contents\n')
-        helper = ROOT / 'meta-albox/recipes-core/images/files/albox-mp-lower-id.py'
+        helper = ROOT / 'meta-albox/recipes-core/images/files/albox-overlay-lower-id.py'
         values = []
         for profile in ('mp', 'dev'):
             (etc / 'albox-boot-profile').write_text(profile + '\n')
@@ -955,7 +968,7 @@ def main():
     assert 'exec switch_root /oldroot /sbin/init' in init
     assert 'ro,noload' in init and 'rw,nodev,nosuid' in init
     assert 'root=PARTUUID=' in adapter and all(x in adapter for x in ('abcd1234-01', 'abcd1234-02', 'abcd1234-03'))
-    assert 'INITRD /boot/albox-mp-initramfs.cpio.gz' in solovox_common
+    assert 'INITRD /boot/albox-overlay-initramfs.cpio.gz' in solovox_common
     awk = re.search(r"\n\tawk '(.*?)' \"\$conf\" > \"\$conf.overlay\"", solovox_common, re.S)
     assert awk, 'shared overlay selector rewrite missing'
     for layout, conf, expected in (('single', SINGLE_CONF, ('bsp',)),
@@ -964,25 +977,25 @@ def main():
                                 capture_output=True, text=True, check=True).stdout
         for label in expected:
             entry = output.split(f'LABEL {label}\n', 1)[1].split('\nLABEL ', 1)[0]
-            assert 'INITRD /boot/albox-mp-initramfs.cpio.gz' in entry
+            assert 'INITRD /boot/albox-overlay-initramfs.cpio.gz' in entry
             assert ' ro ' in entry and ' rw ' not in entry
         if layout == 'single':
             flash = output.split('LABEL flash\n', 1)[1]
             assert 'INITRD /boot/albox-flash-initramfs.cpio.gz' in flash
-            assert 'albox-mp-initramfs' not in flash
-    assert '--mp-initramfs' in GROW.read_text() and 'refusing active overlay root' in GROW.read_text()
-    print('PASS MP policy: single/duo anchors; mount-a and rcS keep overlay rw or plain ro')
+            assert 'albox-overlay-initramfs' not in flash
+    assert '--overlay-initramfs' in GROW.read_text() and 'refusing active overlay root' in GROW.read_text()
+    print('PASS overlay policy: single/duo anchors; mount-a and rcS keep overlay rw or plain ro')
 
     check_mount_present(init)
     mutation_killed('unreadable proc mounts guard', lambda: check_mount_present(
         init.replace('\t[ -r /proc/mounts ] || return 1\n', '', 1)))
-    check_mp_mount_rewrite(common)
+    check_overlay_mount_rewrite(common)
     check_profile_lower_id_separation()
-    mutation_killed('MP inittab mount anchor guard', lambda: check_mp_mount_rewrite(
+    mutation_killed('MP inittab mount anchor guard', lambda: check_overlay_mount_rewrite(
         common.replace('\t\t[ "$(grep -Fxc "$entry" "$inittab")" -eq 1 ] || bbfatal "Overlay BusyBox mount anchor changed: $entry"\n', '', 1)))
-    mutation_killed('MP duplicate mount removal', lambda: check_mp_mount_rewrite(
+    mutation_killed('MP duplicate mount removal', lambda: check_overlay_mount_rewrite(
         common.replace('\t\tsed -i ', '\t\t: # sed -i ', 1)))
-    mutation_killed('shared profile installer', lambda: check_mp_mount_rewrite(
+    mutation_killed('shared profile installer', lambda: check_overlay_mount_rewrite(
         common.replace('printf \'%s\\n\' "${ALBOX_BOOT_PROFILE}" > "$profile" || bbfatal "Cannot write boot profile"', ':', 1)))
     print('PASS MP mount rewrite: silent early proc probe, MP-only inittab and duo boot fstab guards')
 
@@ -992,13 +1005,13 @@ def main():
     assert 'overlay root' in check_policy(overlay.replace('rw,relatime', 'ro,relatime', 1), 90)
     assert check_policy('/dev/loop0 / ext4 ro,relatime 0 0\n', 0) == ''
     assert 'unexpected root' in check_policy('tmpfs / tmpfs rw 0 0\n', 90)
-    print('PASS MP policy: overlay rw with ro lower; plain ext4 ro; unknown roots halt')
+    print('PASS overlay policy: overlay rw with ro lower; plain ext4 ro; unknown roots halt')
 
     for case, evidence in [('missing', 'missing LABEL=data'), ('duplicate', 'duplicate LABEL=data'),
                            ('unformatted', 'not formatted ext4'), ('full', 'unwritable or full')]:
         assert evidence in (init + adapter)
         check_fallback(case, evidence)
-        print(f'PASS MP fallback: {case}; no data mount; lower unchanged')
+        print(f'PASS overlay fallback: {case}; no data mount; lower unchanged')
     check_fallback('missing-profile', 'missing or invalid /etc/albox-boot-profile', profile=None)
     check_fallback('invalid-profile', 'missing or invalid /etc/albox-boot-profile', profile='invalid')
     check_fallback('symlink-profile', 'missing or invalid /etc/albox-boot-profile', profile='symlink')
@@ -1031,29 +1044,34 @@ def main():
     assert mutated_awk != awk.group(1)
     mutation_killed('selector ro', lambda: assert_selector_ro(mutated_awk, SINGLE_CONF.read_text().replace(' ro ', ' rw ')))
 
-    assert 'albox_overlay_write_lower_id' in common and 'albox-mp-lower-id.py' in common
+    assert 'albox_overlay_write_lower_id' in common and 'albox-overlay-lower-id.py' in common
+    assert '/etc/albox-overlay-lower-id' in common
     assert 'ROOTFS_POSTPROCESS_COMMAND:append = " ${@\'albox_overlay_write_lower_id;' in common
-    assert 'do_rootfs[file-checksums] += "${ALBOX_OVERLAY_FILES_DIR}/albox-mp-lower-id.py:True"' in common
+    assert 'do_rootfs[file-checksums] += "${ALBOX_OVERLAY_FILES_DIR}/albox-overlay-lower-id.py:True"' in common
     assert 'do_rootfs[vardeps] += "ALBOX_OVERLAY_ID_SLOT ALBOX_OVERLAY_ENABLED"' in common
     assert 'IMAGE_PREPROCESS_COMMAND:append' not in common
-    assert 'albox-mp-' + 'reset' not in common and '/sbin/albox-mp-overlay-state' in init
-    assert 'mp_select_upper || plain_boot' in init and 'mp_process_reset' in init
-    assert 'lowerdir=/oldroot,upperdir=$MP_UPPER,workdir=$MP_WORK' in init
+    assert '/sbin/albox-overlay-state' in init
+    assert 'overlay_select_upper || plain_boot' in init and 'overlay_process_reset' in init
+    assert 'lowerdir=/oldroot,upperdir=$OVERLAY_UPPER,workdir=$OVERLAY_WORK' in init
     check_packaged_init()
     mutation_killed('discover-root installed to sbindir', lambda: check_packaged_init((
         '${base_sbindir}', '${sbindir}')))
     check_state()
     check_slot_symlink()
     check_lower_id_symlink()
+    check_legacy_lower_id_rejected()
+    mutation_killed('removed legacy lower-ID fallback', lambda: check_legacy_lower_id_rejected((
+        'local file="$OVERLAY_LOWER/etc/albox-overlay-lower-id"\n\tOVERLAY_ID=',
+        'local file="$OVERLAY_LOWER/etc/albox-overlay-lower-id"\n\t[ -f "$file" ] || file="$OVERLAY_LOWER/etc/' + ('albox-' + 'mp-lower-id') + '"\n\tOVERLAY_ID=')))
     check_unconfirmed_factory()
     mutation_killed('symlinked slot directory', lambda: check_slot_symlink((
         '[ -d "$1" ] && [ ! -L "$1" ] || return 1',
         '[ -d "$1" ] || return 1')))
     mutation_killed('symlinked lower ID', lambda: check_lower_id_symlink((
-        'mp_file_ok() { [ -f "$1" ] && [ ! -L "$1" ]; }',
-        'mp_file_ok() { [ -f "$1" ]; }')))
+        'overlay_file_ok() { [ -f "$1" ] && [ ! -L "$1" ]; }',
+        'overlay_file_ok() { [ -f "$1" ]; }')))
     mutation_killed('unconfirmed factory reset', lambda: check_unconfirmed_factory((
-        '[ "$confirm" = ERASE-DATA ] || { mp_fail "factory reset needs confirm=ERASE-DATA"; return 1; }',
+        '[ "$confirm" = ERASE-DATA ] || { overlay_fail "factory reset needs confirm=ERASE-DATA"; return 1; }',
         ':')))
     check_reset()
     check_factory_control()
@@ -1064,23 +1082,23 @@ def main():
         'find "$control" -xdev -mindepth 1 -maxdepth 1 ! -name reset-request ! -name consumed ! -name factory-in-progress -exec rm -rf -- {} +',
         ':')))
     mutation_killed('invalid consumed ledger cleanup', lambda: check_factory_control((
-        'mp_prune_consumed || return 1', ':')))
+        'overlay_prune_consumed || return 1', ':')))
     check_soft_refused()
-    soft_op = 'case "$op" in factory) ;; *) { mp_fail "unsupported reset operation $op; only factory is supported"; return 1; } ;; esac'
-    soft_op_mutant = 'case "$op" in factory | soft) ;; *) { mp_fail "unsupported reset operation $op; only factory is supported"; return 1; } ;; esac'
-    soft_request = 'case "$MP_REQUEST_OP" in factory) ;; *) { mp_fail "unsupported reset operation $MP_REQUEST_OP; only factory is supported"; return 1; } ;; esac'
-    soft_request_mutant = 'case "$MP_REQUEST_OP" in factory | soft) ;; *) { mp_fail "unsupported reset operation $MP_REQUEST_OP; only factory is supported"; return 1; } ;; esac'
+    soft_op = 'case "$op" in factory) ;; *) { overlay_fail "unsupported reset operation $op; only factory is supported"; return 1; } ;; esac'
+    soft_op_mutant = 'case "$op" in factory | soft) ;; *) { overlay_fail "unsupported reset operation $op; only factory is supported"; return 1; } ;; esac'
+    soft_request = 'case "$OVERLAY_REQUEST_OP" in factory) ;; *) { overlay_fail "unsupported reset operation $OVERLAY_REQUEST_OP; only factory is supported"; return 1; } ;; esac'
+    soft_request_mutant = 'case "$OVERLAY_REQUEST_OP" in factory | soft) ;; *) { overlay_fail "unsupported reset operation $OVERLAY_REQUEST_OP; only factory is supported"; return 1; } ;; esac'
     mutation_killed('boot argument soft refusal', lambda: check_soft_refused(init_mutation=(
-        '\t\t\talbox.mp.*) MP_MODE_REASON="unsupported MP boot argument $word; only factory reset is supported" ;;',
-        '\t\t\talbox.mp.*) ;;')))
+        '\t\t\talbox.overlay.*) OVERLAY_MODE_REASON="unsupported overlay boot argument $word; only factory reset is supported" ;;',
+        '\t\t\talbox.overlay.*) ;;')))
     mutation_killed('write request soft refusal', lambda: check_soft_refused(state_mutation=(
-        '\t' + soft_op + '\n\tmp_control_validate || return 1\n\tmkdir -p "$control/consumed"',
-        '\t' + soft_op_mutant + '\n\tmp_control_validate || return 1\n\tmkdir -p "$control/consumed"')))
+        '\t' + soft_op + '\n\toverlay_control_validate || return 1\n\tmkdir -p "$control/consumed"',
+        '\t' + soft_op_mutant + '\n\toverlay_control_validate || return 1\n\tmkdir -p "$control/consumed"')))
     mutation_killed('read request soft refusal', lambda: check_soft_refused(state_mutation=(
         '\t' + soft_request, '\t' + soft_request_mutant)))
     mutation_killed('process reset soft refusal', lambda: check_soft_refused(state_mutation=(
-        '\t' + soft_op + '\n\tmp_control_validate || return 1\n\tif [ -e "$control/reset-request" ]; then',
-        '\t' + soft_op_mutant + '\n\tmp_control_validate || return 1\n\tif [ -e "$control/reset-request" ]; then')))
+        '\t' + soft_op + '\n\toverlay_control_validate || return 1\n\tif [ -e "$control/reset-request" ]; then',
+        '\t' + soft_op_mutant + '\n\toverlay_control_validate || return 1\n\tif [ -e "$control/reset-request" ]; then')))
 
     check_boot_modes()
     check_dev_profile_boot()
@@ -1089,7 +1107,7 @@ def main():
         ('mount --bind /merged/mnt/data/apps /merged/opt/apps || halt_boot "apps bind failed"', ':')))
     check_factory_apps_wipe()
     mutation_killed('factory wipe of apps and database', lambda: check_factory_apps_wipe(
-        ('find "$MP_DATA" -xdev -mindepth 1 -maxdepth 1 ! -path "$control" -exec rm -rf -- {} + || { mp_fail "factory wipe scan or deletion failed"; return 1; }',
+        ('find "$OVERLAY_DATA" -xdev -mindepth 1 -maxdepth 1 ! -path "$control" -exec rm -rf -- {} + || { overlay_fail "factory wipe scan or deletion failed"; return 1; }',
          ':')))
     check_resolv_conf()
     mutation_killed('ro-rootfs resolv.conf symlink', lambda: check_resolv_conf(mutation='omit-symlink'))
@@ -1126,13 +1144,13 @@ def _check_dd_conv_init(mutation=None):
         (path / 'cmdline').write_text('console=ttyS0 root=PARTUUID=abcd1234-01 ro\n')
         source = source.replace('/proc/cmdline', str(path / 'cmdline'))
         source = source.replace('. /sbin/discover-root', ':')
-        source = source.replace('. /sbin/albox-mp-overlay-state',
-                                'mp_read_lower_id() { MP_ID=single-0123456789abcdef; }; '
-                                'mp_read_request() { MP_REQUEST_OP=; }; '
-                                'mp_select_upper() { echo PROBE_OK > ' + str(path / 'probe-ok') + '; exit 0; }')
+        source = source.replace('. /sbin/albox-overlay-state',
+                                'overlay_read_lower_id() { OVERLAY_ID=single-0123456789abcdef; }; '
+                                'overlay_read_request() { OVERLAY_REQUEST_OP=; }; '
+                                'overlay_select_upper() { echo PROBE_OK > ' + str(path / 'probe-ok') + '; exit 0; }')
         source = source.replace('if ! discover_root; then halt_boot "root selector invalid"; fi',
                                 'ROOT_DEV=/dev/fake-root; SLOT=single; DATA_DEV=/dev/fake-data; DATA_REASON=""')
-        source = source.replace('/sbin/grow-data --mp-initramfs', '/bin/true')
+        source = source.replace('/sbin/grow-data --overlay-initramfs', '/bin/true')
         source = source.replace('while :; do sleep 60; done', 'exit 90')
         source = source.replace('/dev/console', str(path / 'console'))
         for old, new in (('/oldroot', str(path / 'lower')), ('/data', str(path / 'data')),
@@ -1142,7 +1160,7 @@ def _check_dd_conv_init(mutation=None):
         script.write_text(source)
         res = subprocess.run(['/bin/sh', str(script)], capture_output=True, text=True, timeout=5)
         assert res.returncode == 0, res.stderr
-        assert (path / 'probe-ok').exists(), 'albox-mp-init fell back instead of passing write probe'
+        assert (path / 'probe-ok').exists(), 'albox-overlay-init fell back instead of passing write probe'
 
 
 def check_resolv_conf(mutation=None):
@@ -1255,8 +1273,8 @@ def check_rootfs_tarball(tar_path):
         assert fstab_m is not None
         fstab_text = tf.extractfile(fstab_m).read().decode()
         assert any(line.split()[:3] == ['tmpfs', '/run', 'tmpfs'] for line in fstab_text.splitlines() if line.strip() and not line.strip().startswith('#'))
-        tmp_lines = [l.split() for l in fstab_text.splitlines() if l.split()[1:2] == ['/tmp']]
-        assert tmp_lines == [['tmpfs', '/tmp', 'tmpfs', 'mode=1777,nodev,nosuid', '0', '0']], tmp_lines
+        toverlay_lines = [l.split() for l in fstab_text.splitlines() if l.split()[1:2] == ['/tmp']]
+        assert toverlay_lines == [['tmpfs', '/tmp', 'tmpfs', 'mode=1777,nodev,nosuid', '0', '0']], toverlay_lines
         profile = members.get('etc/albox-boot-profile')
         assert profile is not None and tf.extractfile(profile).read().decode().strip() in ('mp', 'dev')
         if tf.extractfile(profile).read().decode().strip() == 'dev':

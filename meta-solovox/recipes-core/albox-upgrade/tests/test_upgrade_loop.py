@@ -185,7 +185,7 @@ done
 
 if [ "$OVERLAY" = 1 ]; then
   mkdir -p "$LOWER_MNT/etc" "$CASE/proc/self"
-  printf '%s\\n' "$LOWER_ID" > "$LOWER_MNT/etc/albox-mp-lower-id"
+  printf '%s\\n' "$LOWER_ID" > "$LOWER_MNT/etc/albox-overlay-lower-id"
   printf '36 25 0:31 / / rw,relatime - overlay overlay rw,lowerdir=%s,upperdir=/data/overlay/upper,workdir=/data/overlay/work,uuid=on\\n' "$ROOT_LOWERDIR" > "$CASE/proc/self/mountinfo"
   if [ "$FOREIGN_LOWER" = 1 ]; then
     printf '39 25 0:34 / /unrelated ro,noload - ext4 /dev/mmcblk0p4 ro\\n' >> "$CASE/proc/self/mountinfo"
@@ -487,7 +487,7 @@ def deployed_payload(slot, directory, rootfs, bmap):
         ("boot/vmlinuz-6.18.53-ophub", "boot/vmlinuz-6.18.53-ophub"),
         ("boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb",
          "boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb"),
-        ("boot/albox-mp-initramfs.cpio.gz", "boot/albox-mp-initramfs.cpio.gz"),
+        ("boot/albox-overlay-initramfs.cpio.gz", "boot/albox-overlay-initramfs.cpio.gz"),
         ("boot/extlinux/extlinux.conf", "boot/extlinux/extlinux.conf"),
     ):
         path = stage / target
@@ -504,7 +504,7 @@ def selector_text(slot, initrd=True, append_mode="ro"):
     other = "B" if slot == "A" else "A"
     partuuid = "02" if slot == "A" else "03"
     other_uuid = "03" if slot == "A" else "02"
-    initrd_line = "  INITRD /boot/albox-mp-initramfs.cpio.gz\n" if initrd else ""
+    initrd_line = "  INITRD /boot/albox-overlay-initramfs.cpio.gz\n" if initrd else ""
     return """DEFAULT bsp-%s
 TIMEOUT 30
 
@@ -532,7 +532,7 @@ def slot_payload(slot, directory):
         (stage / "etc/fstab", "PARTUUID=abcd1234-%s / ext4 ro,noatime 0 1\n" % part),
         (stage / "boot/vmlinuz-6.18.53-ophub", ("kernel-%s-%s\n" % (slot, STAMP)).encode() + b"K" * (42 * MIB)),
         (stage / "boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb", ("dtb-%s-%s\n" % (slot, STAMP)).encode() + b"D" * (3 * MIB)),
-        (stage / "boot/albox-mp-initramfs.cpio.gz", ("initramfs-%s-%s\n" % (slot, STAMP)).encode() + b"I" * (2 * MIB)),
+        (stage / "boot/albox-overlay-initramfs.cpio.gz", ("initramfs-%s-%s\n" % (slot, STAMP)).encode() + b"I" * (2 * MIB)),
         (stage / "boot/extlinux/extlinux.conf", selector_text(slot)),
     ):
         write(path, content)
@@ -836,10 +836,10 @@ def main():
               refuse_pattern="MP overlay root is not bound to the verified lower mount")),
         ("overlay-refuse-lower-id", "A", False, 1, refusal_markers,
          dict(grown, overlay=True, lower_id="B-" + "c" * 64, short_mode=True, expect_refuse=True,
-              refuse_pattern="MP lower ID does not match slot A")),
+              refuse_pattern="overlay lower ID does not match slot A")),
         ("overlay-refuse-selector", "A", False, 1, refusal_markers,
          dict(grown, overlay=True, selected_partuuid="abcd1234-03", short_mode=True,
-              expect_refuse=True, refuse_pattern="root selector PARTUUID does not match MP lower")),
+              expect_refuse=True, refuse_pattern="root selector PARTUUID does not match overlay lower")),
         ("overlay-refuse-data-start", "A", False, 1, refusal_markers,
          dict(grown, overlay=True, data_start=PART_STARTS[3] + 512, short_mode=True,
               expect_refuse=True, refuse_pattern="data start mismatch|PARTUUID mismatch")),

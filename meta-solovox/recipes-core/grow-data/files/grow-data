@@ -10,13 +10,13 @@
 ### END INIT INFO
 
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
-MP_INITRAMFS=0
+OVERLAY_INITRAMFS=0
 DATA_MOUNT=/mnt/data
-STAMP_ROOT=
-if [ "${1:-}" = --mp-initramfs ]; then
-	MP_INITRAMFS=1
+OVERLAY_ROOT=
+if [ "${1:-}" = --overlay-initramfs ]; then
+	OVERLAY_INITRAMFS=1
 	dev=$2
-	STAMP_ROOT=$3
+	OVERLAY_ROOT=$3
 	DATA_MOUNT=/data
 else
 	# A root overlay must never be active while changing its upper partition.
@@ -44,7 +44,7 @@ mount_data() {
 
 fail() {
 	log "$*"
-	if [ "$MP_INITRAMFS" = 1 ]; then
+	if [ "$OVERLAY_INITRAMFS" = 1 ]; then
 		exit 1
 	elif [ -n "$dev" ]; then
 		mount_data "$dev" || true
@@ -56,7 +56,7 @@ fail() {
 
 mdev -s
 
-if [ "$MP_INITRAMFS" != 1 ]; then
+if [ "$OVERLAY_INITRAMFS" != 1 ]; then
 	dev=$(busybox blkid | sed -n 's/^\([^:]*\):.*LABEL="data".*/\1/p' | head -n 1)
 fi
 if [ -z "$dev" ]; then
@@ -81,8 +81,8 @@ if [ ! -r "/sys/class/block/$part/start" ] || [ ! -r "/sys/class/block/$part/siz
 fi
 
 start=$(cat "/sys/class/block/$part/start")
-layout=$(cat "$STAMP_ROOT/etc/albox-rootfs-layout" 2>/dev/null || true)
-slot_bytes=$(cat "$STAMP_ROOT/etc/albox-slot-size-bytes" 2>/dev/null || true)
+layout=$(cat "$OVERLAY_ROOT/etc/albox-rootfs-layout" 2>/dev/null || true)
+slot_bytes=$(cat "$OVERLAY_ROOT/etc/albox-slot-size-bytes" 2>/dev/null || true)
 case "$slot_bytes" in
 	''|*[!0-9]*) fail "invalid or missing rootfs slot size stamp" ;;
 esac
@@ -179,7 +179,7 @@ if [ "$table_end" -lt "$last" ]; then
 	wd=
 	if { exec 3>/dev/watchdog; } 2>/dev/null; then wd=1; else log "no /dev/watchdog; rebooting without backstop"; fi
 	disarm() { if [ -n "$wd" ]; then printf V >&3; exec 3>&-; wd=; fi; }
-	if [ "$MP_INITRAMFS" != 1 ] && ! busybox mount -o remount,ro /; then
+	if [ "$OVERLAY_INITRAMFS" != 1 ] && ! busybox mount -o remount,ro /; then
 		disarm
 		fail "cannot remount / read-only; not rebooting; table grown, next boot resizes"
 	fi
@@ -187,7 +187,7 @@ if [ "$table_end" -lt "$last" ]; then
 	reboot -f
 	rc=$?
 	# Only reached if the restart call failed.
-	if [ "$MP_INITRAMFS" != 1 ] && busybox mount -o remount,rw /; then
+	if [ "$OVERLAY_INITRAMFS" != 1 ] && busybox mount -o remount,rw /; then
 		disarm
 		fail "reboot -f returned $rc; table grown, next boot resizes"
 	fi
@@ -225,7 +225,7 @@ else
 fi
 
 mount_data "$dev" || exit 1
-if [ "$MP_INITRAMFS" = 1 ]; then
+if [ "$OVERLAY_INITRAMFS" = 1 ]; then
 	umount "$DATA_MOUNT" || fail "cannot unmount data after resize"
 fi
 

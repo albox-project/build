@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derive an MP lower compatibility ID from a canonical tree hash."""
+"""Derive an overlay lower ID from a canonical tree hash."""
 import hashlib
 import os
 import stat
@@ -19,7 +19,7 @@ def walk(digest, root, relative=b""):
     for entry in children:
         name = os.fsencode(entry.name)
         path = relative + b"/" + name if relative else name
-        if path == b"etc/albox-mp-lower-id":
+        if path == b"etc/albox-overlay-lower-id":
             continue
         info = entry.stat(follow_symlinks=False)
         kind = stat.S_IFMT(info.st_mode)
@@ -53,17 +53,17 @@ def walk(digest, root, relative=b""):
         elif stat.S_ISFIFO(info.st_mode):
             add(digest, b"fifo")
         else:
-            raise SystemExit("albox-mp-lower-id: unsupported entry %s" % os.fsdecode(path))
+            raise SystemExit("albox-overlay-lower-id: unsupported entry %s" % os.fsdecode(path))
 
 
 def main():
     if len(sys.argv) != 3:
-        raise SystemExit("usage: albox-mp-lower-id.py ROOT SLOT")
+        raise SystemExit("usage: albox-overlay-lower-id.py ROOT SLOT")
     root, slot = sys.argv[1:]
     if not slot or len(slot) > 32 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in slot):
-        raise SystemExit("albox-mp-lower-id: invalid slot %r" % slot)
+        raise SystemExit("albox-overlay-lower-id: invalid slot %r" % slot)
     if not os.path.isdir(root) or os.path.islink(root):
-        raise SystemExit("albox-mp-lower-id: root is not a directory: %s" % root)
+        raise SystemExit("albox-overlay-lower-id: root is not a directory: %s" % root)
     digest = hashlib.sha256()
     walk(digest, root)
     print("%s-%s" % (slot, digest.hexdigest()))

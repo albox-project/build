@@ -7,7 +7,7 @@ ALBOX_DUO_UPGRADE_PACKAGES = "${@'albox-upgrade' if d.getVar('ALBOX_ROOTFS_LAYOU
 ALBOX_DUO_WIC_DEPEND = "${@'u-boot-mkimage-native:do_populate_sysroot' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
 ALBOX_DUO_PREPROCESS = "${@'albox_install_duo_selector; albox_set_duo_fstab;' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
 ALBOX_DUO_BOOT_METADATA = "${@'albox_install_duo_boot_metadata;' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
-ALBOX_OVERLAY_INITRAMFS_DEPEND = "${@'albox-mp-initramfs:do_image_complete' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
+ALBOX_OVERLAY_INITRAMFS_DEPEND = "${@'albox-overlay-initramfs:do_image_complete' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
 ALBOX_OVERLAY_INITRAMFS_POSTPROCESS = "${@'albox_install_overlay_initramfs;' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
 WIC_CREATE_EXTRA_ARGS:append:solovox-z8pro = "${@' --no-fstab-update' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
 
@@ -18,16 +18,16 @@ ROOTFS_POSTPROCESS_COMMAND:prepend = "${ALBOX_DUO_PREPROCESS}"
 ROOTFS_POSTPROCESS_COMMAND += " ${ALBOX_SINGLE_FLASH_POSTPROCESS} ${ALBOX_OVERLAY_INITRAMFS_POSTPROCESS} ${ALBOX_DUO_BOOT_METADATA} albox_record_build_stamp;"
 
 albox_install_overlay_initramfs() {
-	archive="${DEPLOY_DIR_IMAGE}/albox-mp-initramfs-${MACHINE}.cpio.gz"
+	archive="${DEPLOY_DIR_IMAGE}/albox-overlay-initramfs-${MACHINE}.cpio.gz"
 	[ -f "$archive" ] || bbfatal "Missing shared overlay initramfs: $archive"
 	install -d ${IMAGE_ROOTFS}/boot
-	install -m 0644 "$archive" ${IMAGE_ROOTFS}/boot/albox-mp-initramfs.cpio.gz
+	install -m 0644 "$archive" ${IMAGE_ROOTFS}/boot/albox-overlay-initramfs.cpio.gz
 	conf="${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf"
 	[ -f "$conf" ] || bbfatal "Overlay extlinux selector missing"
 	awk '
 		/^LABEL bsp([[:space:]]|-|$)/ { selected=1; initrd_seen=0; count++; print; next }
 		/^LABEL / { selected=0 }
-		selected && /^[[:space:]]*FDT / { if (initrd_seen) exit 1; print; print "  INITRD /boot/albox-mp-initramfs.cpio.gz"; initrd_seen=1; initrd_count++; next }
+		selected && /^[[:space:]]*FDT / { if (initrd_seen) exit 1; print; print "  INITRD /boot/albox-overlay-initramfs.cpio.gz"; initrd_seen=1; initrd_count++; next }
 		selected && /^[[:space:]]*INITRD / { exit 1 }
 		selected && /^[[:space:]]*APPEND / { gsub(/ rw /, " ro "); if ($0 !~ / ro /) exit 1 }
 		{ print }

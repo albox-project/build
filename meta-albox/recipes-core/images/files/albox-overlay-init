@@ -1,8 +1,8 @@
 #!/bin/sh
-# MP early boot. No mount below /oldroot is ever writable.
+# Overlay early boot. No mount below /oldroot is ever writable.
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
 export PATH
-reason() { echo "albox-mp-init: $*" >/dev/console; }
+reason() { echo "albox-overlay-init: $*" >/dev/console; }
 halt_boot() { reason "$*; halting"; while :; do sleep 60; done; }
 validate_boot_profile() {
 	profile_file=/oldroot/etc/albox-boot-profile
@@ -27,43 +27,43 @@ mount_present() {
 }
 parse_boot_mode() {
 	local word safe_args=0 reset_args=0 confirm_args=0 nonce
-	MP_SAFE=0
-	MP_RESET_OP=
-	MP_RESET_NONCE=
-	MP_RESET_CONFIRM=
-	MP_MODE_REASON=
+	OVERLAY_SAFE=0
+	OVERLAY_RESET_OP=
+	OVERLAY_RESET_NONCE=
+	OVERLAY_RESET_CONFIRM=
+	OVERLAY_MODE_REASON=
 	for word in $(cat /proc/cmdline); do
 		case "$word" in
-			albox.mp.safe=*)
+			albox.overlay.safe=*)
 				safe_args=$((safe_args + 1))
-				MP_SAFE=1
-				[ "$word" = albox.mp.safe=1 ] || MP_MODE_REASON="unsupported safe argument $word"
+				OVERLAY_SAFE=1
+				[ "$word" = albox.overlay.safe=1 ] || OVERLAY_MODE_REASON="unsupported safe argument $word"
 				;;
-			albox.mp.reset=factory:*)
+			albox.overlay.reset=factory:*)
 				reset_args=$((reset_args + 1))
-				MP_RESET_OP=factory
-				nonce=${word#albox.mp.reset=factory:}
-				case "$nonce" in '' | *[!A-Za-z0-9._-]*) MP_MODE_REASON="invalid reset nonce" ;; esac
-				[ "${#nonce}" -le 64 ] || MP_MODE_REASON="reset nonce is too long"
-				MP_RESET_NONCE=$nonce
+				OVERLAY_RESET_OP=factory
+				nonce=${word#albox.overlay.reset=factory:}
+				case "$nonce" in '' | *[!A-Za-z0-9._-]*) OVERLAY_MODE_REASON="invalid reset nonce" ;; esac
+				[ "${#nonce}" -le 64 ] || OVERLAY_MODE_REASON="reset nonce is too long"
+				OVERLAY_RESET_NONCE=$nonce
 				;;
-			albox.mp.confirm=ERASE-DATA)
+			albox.overlay.confirm=ERASE-DATA)
 				confirm_args=$((confirm_args + 1))
-				MP_RESET_CONFIRM=ERASE-DATA
+				OVERLAY_RESET_CONFIRM=ERASE-DATA
 				;;
-			albox.mp.*) MP_MODE_REASON="unsupported MP boot argument $word; only factory reset is supported" ;;
+			albox.overlay.*) OVERLAY_MODE_REASON="unsupported overlay boot argument $word; only factory reset is supported" ;;
 		esac
 	done
-	[ "$safe_args" -le 1 ] || MP_MODE_REASON="duplicate safe boot argument"
-	[ "$reset_args" -le 1 ] || MP_MODE_REASON="duplicate reset boot argument"
-	[ "$confirm_args" -le 1 ] || MP_MODE_REASON="duplicate confirmation boot argument"
+	[ "$safe_args" -le 1 ] || OVERLAY_MODE_REASON="duplicate safe boot argument"
+	[ "$reset_args" -le 1 ] || OVERLAY_MODE_REASON="duplicate reset boot argument"
+	[ "$confirm_args" -le 1 ] || OVERLAY_MODE_REASON="duplicate confirmation boot argument"
 	if [ "$safe_args" -gt 0 ] && [ $((reset_args + confirm_args)) -gt 0 ]; then
-		MP_MODE_REASON="safe and reset boot arguments conflict"
+		OVERLAY_MODE_REASON="safe and reset boot arguments conflict"
 	fi
-	if [ "$MP_RESET_OP" = factory ] && [ "$MP_RESET_CONFIRM" != ERASE-DATA ]; then
-		MP_MODE_REASON="factory reset needs confirm=ERASE-DATA"
+	if [ "$OVERLAY_RESET_OP" = factory ] && [ "$OVERLAY_RESET_CONFIRM" != ERASE-DATA ]; then
+		OVERLAY_MODE_REASON="factory reset needs confirm=ERASE-DATA"
 	fi
-	export MP_SAFE
+	export OVERLAY_SAFE
 }
 mount_present /proc proc || mount -t proc proc /proc || halt_boot "proc mount failed"
 mount_present /sys sysfs || mount -t sysfs sysfs /sys || halt_boot "sys mount failed"
@@ -73,44 +73,44 @@ parse_boot_mode
 . /sbin/discover-root
 if ! discover_root; then halt_boot "root selector invalid"; fi
 mount -t ext4 -o ro,noload "$ROOT_DEV" /oldroot || halt_boot "lower mount failed: $ROOT_DEV"
-[ -z "$MP_MODE_REASON" ] || plain_boot "$MP_MODE_REASON"
+[ -z "$OVERLAY_MODE_REASON" ] || plain_boot "$OVERLAY_MODE_REASON"
 validate_boot_profile || plain_boot "missing or invalid /etc/albox-boot-profile"
-if [ "$BOOT_PROFILE" = dev ] && [ -n "$MP_RESET_OP$MP_RESET_CONFIRM" ]; then
-	plain_boot "MP reset arguments are unavailable in dev profile"
+if [ "$BOOT_PROFILE" = dev ] && [ -n "$OVERLAY_RESET_OP$OVERLAY_RESET_CONFIRM" ]; then
+	plain_boot "overlay reset arguments are unavailable in dev profile"
 fi
-if [ "$BOOT_PROFILE" = dev ] && [ "$MP_SAFE" = 1 ]; then
-	plain_boot "MP safe mode is unavailable in dev profile"
+if [ "$BOOT_PROFILE" = dev ] && [ "$OVERLAY_SAFE" = 1 ]; then
+	plain_boot "overlay safe mode is unavailable in dev profile"
 fi
-MP_LOWER=/oldroot
-MP_SLOT=$SLOT
-. /sbin/albox-mp-overlay-state
-mp_read_lower_id || plain_boot "lower ID is unusable"
+OVERLAY_LOWER=/oldroot
+OVERLAY_SLOT=$SLOT
+. /sbin/albox-overlay-state
+overlay_read_lower_id || plain_boot "lower ID is unusable"
 [ -n "$DATA_DEV" ] || plain_boot "$DATA_REASON"
 [ "$(blkid -p -s TYPE -o value "$DATA_DEV" 2>/dev/null)" = ext4 ] || plain_boot "data is not formatted ext4"
 # Geometry changes and resize run before data can become an overlay upper.
-if ! /sbin/grow-data --mp-initramfs "$DATA_DEV" /oldroot; then plain_boot "data growth preflight failed"; fi
+if ! /sbin/grow-data --overlay-initramfs "$DATA_DEV" /oldroot; then plain_boot "data growth preflight failed"; fi
 mount -t ext4 -o rw,nodev,nosuid "$DATA_DEV" /data || plain_boot "data mount failed"
-MP_DATA=/data
+OVERLAY_DATA=/data
 if [ "$BOOT_PROFILE" = mp ]; then
-	if [ "$MP_RESET_OP" = factory ]; then
+	if [ "$OVERLAY_RESET_OP" = factory ]; then
 		# The confirmed boot selector remains the intent even when data is full.
-		MP_FACTORY_BOOTARG=1
-		MP_REQUEST_OP=factory
-		MP_REQUEST_NONCE=$MP_RESET_NONCE
-		MP_REQUEST_CONFIRM=$MP_RESET_CONFIRM
+		OVERLAY_FACTORY_BOOTARG=1
+		OVERLAY_REQUEST_OP=factory
+		OVERLAY_REQUEST_NONCE=$OVERLAY_RESET_NONCE
+		OVERLAY_REQUEST_CONFIRM=$OVERLAY_RESET_CONFIRM
 	else
-		mp_read_request || plain_boot "reset request is invalid"
+		overlay_read_request || plain_boot "reset request is invalid"
 	fi
-	if [ -n "$MP_REQUEST_OP" ]; then
-		mp_process_reset "$MP_REQUEST_OP" "$MP_REQUEST_NONCE" "$MP_REQUEST_CONFIRM" || plain_boot "reset failed"
+	if [ -n "$OVERLAY_REQUEST_OP" ]; then
+		overlay_process_reset "$OVERLAY_REQUEST_OP" "$OVERLAY_REQUEST_NONCE" "$OVERLAY_REQUEST_CONFIRM" || plain_boot "reset failed"
 	fi
 fi
 { dd if=/dev/zero of=/data/.albox-write-probe bs=4096 count=1 >/dev/null 2>&1 && sync; } || plain_boot "data is unwritable or full"
 rm -f /data/.albox-write-probe || plain_boot "data write probe cleanup failed"
-mp_select_upper || plain_boot "overlay state is unusable"
+overlay_select_upper || plain_boot "overlay state is unusable"
 mkdir -p /merged || halt_boot "merged mountpoint unavailable"
 [ ! -e /data/overlay/etc ] || reason "old /etc overlay retained at /mnt/data/overlay/etc"
-mount -t overlay overlay -o "lowerdir=/oldroot,upperdir=$MP_UPPER,workdir=$MP_WORK" /merged || plain_boot "overlay mount failed"
+mount -t overlay overlay -o "lowerdir=/oldroot,upperdir=$OVERLAY_UPPER,workdir=$OVERLAY_WORK" /merged || plain_boot "overlay mount failed"
 mkdir -p /merged/mnt/albox-lower /merged/mnt/data /merged/proc /merged/sys /merged/dev /merged/home /merged/root || halt_boot "merged mountpoints unavailable"
 mkdir -p /data/identity || plain_boot "persistent identity parent unavailable"
 [ -d /data/identity ] && [ ! -L /data/identity ] || plain_boot "persistent identity parent is unsafe"

@@ -351,7 +351,7 @@ printf '%s\\n' '@ROOT_LINE@' > "$CASE/proc/mounts"
 if [ "$SCENARIO" = overlay ]; then
   printf '%s\\n' '/dev/mmcblk0p1 /mnt/albox-lower ext4 ro,noload 0 0' >> "$CASE/proc/mounts"
 fi
-printf 'console=ttyS0,115200 root=PARTUUID=abcd1234-01 albox.mp.safe=1 flash_url=%s flash_bmap=%s flash_cid=%s\\n' \\
+printf 'console=ttyS0,115200 root=PARTUUID=abcd1234-01 albox.overlay.safe=1 flash_url=%s flash_bmap=%s flash_cid=%s\\n' \\
   "$URL" "$CHECKSUM" "$CID" > "$CASE/proc/cmdline"
 
 cat > "$CASE/bin/findmnt" <<'WRAP'

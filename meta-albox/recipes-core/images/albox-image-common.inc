@@ -12,7 +12,7 @@ IMAGE_INSTALL:append:solovox-z8pro = " albox-nftables"
 # Developer graphics images use the shared early boot and overlay implementation.
 FILESEXTRAPATHS:prepend:solovox-z8pro := "${@os.path.dirname(d.getVar('FILE'))}/files:"
 ALBOX_OVERLAY_FILES_DIR = "${@os.path.dirname(d.getVar('FILE'))}/files"
-SRC_URI:append:solovox-z8pro = " file://albox-root-mount-policy file://albox-mp-lower-id.py file://albox-mp-opkg"
+SRC_URI:append:solovox-z8pro = " file://albox-root-mount-policy file://albox-overlay-lower-id.py file://albox-overlay-opkg"
 ALBOX_OVERLAY_ENABLED = "${@'1' if d.getVar('MACHINE') == 'solovox-z8pro' and d.getVar('ALBOX_BOOT_PROFILE') == 'dev' else ''}"
 ALBOX_OVERLAY_ID_SLOT = "${@'duo' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else 'single'}"
 ALBOX_OVERLAY_ROOTFS_POSTPROCESS = "${@'albox_overlay_rootfs;' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
@@ -21,36 +21,36 @@ ROOTFS_POSTPROCESS_COMMAND:append = " ${ALBOX_OVERLAY_ROOTFS_POSTPROCESS}"
 # Record the lower ID while constructing rootfs. Mutating IMAGE_ROOTFS from
 # IMAGE_PREPROCESS_COMMAND makes do_image alter an input to its own basehash.
 ROOTFS_POSTPROCESS_COMMAND:append = " ${@'albox_overlay_write_lower_id;' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
-do_rootfs[file-checksums] += "${ALBOX_OVERLAY_FILES_DIR}/albox-mp-lower-id.py:True"
-do_rootfs[file-checksums] += "${@'${ALBOX_OVERLAY_FILES_DIR}/albox-mp-opkg:True' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
+do_rootfs[file-checksums] += "${ALBOX_OVERLAY_FILES_DIR}/albox-overlay-lower-id.py:True"
+do_rootfs[file-checksums] += "${@'${ALBOX_OVERLAY_FILES_DIR}/albox-overlay-opkg:True' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
 do_rootfs[vardeps] += "ALBOX_OVERLAY_ID_SLOT ALBOX_OVERLAY_ENABLED"
 
-python albox_mp_install_opkg_guard() {
+python albox_overlay_install_opkg_guard() {
     import os
 
     root = d.getVar('IMAGE_ROOTFS')
     wrapper = os.path.join(root, 'usr/bin/opkg')
-    real_dir = os.path.join(root, 'usr/libexec/albox-mp')
+    real_dir = os.path.join(root, 'usr/libexec/albox-overlay')
     real = os.path.join(real_dir, 'opkg')
     if not os.path.isfile(wrapper):
-        bb.fatal('MP opkg binary missing')
+        bb.fatal('Overlay opkg binary missing')
     os.makedirs(real_dir, exist_ok=True)
     os.replace(wrapper, real)
-    source = os.path.join(d.getVar('ALBOX_OVERLAY_FILES_DIR'), 'albox-mp-opkg')
+    source = os.path.join(d.getVar('ALBOX_OVERLAY_FILES_DIR'), 'albox-overlay-opkg')
     with open(source, 'rb') as stream:
         data = stream.read()
     with open(wrapper, 'wb') as stream:
         stream.write(data)
     os.chmod(wrapper, 0o755)
 }
-ROOTFS_POSTPROCESS_COMMAND:append = " ${@'albox_mp_install_opkg_guard;' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
+ROOTFS_POSTPROCESS_COMMAND:append = " ${@'albox_overlay_install_opkg_guard;' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
 
 albox_overlay_write_lower_id() {
-	helper="${ALBOX_OVERLAY_FILES_DIR}/albox-mp-lower-id.py"
+	helper="${ALBOX_OVERLAY_FILES_DIR}/albox-overlay-lower-id.py"
 	id=$(python3 "$helper" "${IMAGE_ROOTFS}" "${ALBOX_OVERLAY_ID_SLOT}") || bbfatal "Overlay lower ID hash failed"
-	printf '%s\n' "$id" > "${IMAGE_ROOTFS}/etc/albox-mp-lower-id" || bbfatal "Cannot write overlay lower ID"
+	printf '%s\n' "$id" > "${IMAGE_ROOTFS}/etc/albox-overlay-lower-id" || bbfatal "Cannot write overlay lower ID"
 	if [ -n "$REPRODUCIBLE_TIMESTAMP_ROOTFS" ]; then
-		touch -h --date=@"$REPRODUCIBLE_TIMESTAMP_ROOTFS" "${IMAGE_ROOTFS}/etc/albox-mp-lower-id"
+		touch -h --date=@"$REPRODUCIBLE_TIMESTAMP_ROOTFS" "${IMAGE_ROOTFS}/etc/albox-overlay-lower-id"
 	fi
 }
 

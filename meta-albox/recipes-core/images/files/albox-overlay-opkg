@@ -1,8 +1,8 @@
 #!/bin/sh
 set -u
 
-real=${ALBOX_MP_OPKG_REAL:-/usr/libexec/albox-mp/opkg}
-mounts=${ALBOX_MP_OPKG_MOUNTS:-/proc/mounts}
+real=${ALBOX_OVERLAY_OPKG_REAL:-/usr/libexec/albox-overlay/opkg}
+mounts=${ALBOX_OVERLAY_OPKG_MOUNTS:-/proc/mounts}
 
 fail() {
 	echo "opkg $1 refused: ${2:-unsupported rootfs}" >&2

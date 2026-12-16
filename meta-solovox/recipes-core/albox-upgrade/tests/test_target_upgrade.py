@@ -90,7 +90,7 @@ def inactive_selector(slot, initrd=True, append_mode="ro"):
     other = "B" if slot == "A" else "A"
     target_uuid = "abcd1234-0%s" % ("2" if slot == "A" else "3")
     other_uuid = "abcd1234-0%s" % ("3" if slot == "A" else "2")
-    initrd_line = "  INITRD /boot/albox-mp-initramfs.cpio.gz\n" if initrd else ""
+    initrd_line = "  INITRD /boot/albox-overlay-initramfs.cpio.gz\n" if initrd else ""
     return """DEFAULT bsp-%s
 TIMEOUT 30
 
@@ -283,11 +283,11 @@ class TargetUpgradeTest(unittest.TestCase):
             (case / "inactive/etc/fstab", "/dev/root / ext4 ro 0 1\n"),
             (case / "inactive/boot/vmlinuz-6.18.53-ophub", "kernel-%s\n" % inactive),
             (case / "inactive/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb", "dtb-%s\n" % inactive),
-            (case / "inactive/boot/albox-mp-initramfs.cpio.gz", "initramfs-%s\n" % inactive),
+            (case / "inactive/boot/albox-overlay-initramfs.cpio.gz", "initramfs-%s\n" % inactive),
             (case / "inactive/boot/albox-slot-boot.env",
              "albox_kernel=/boot/vmlinuz-6.18.53-ophub\n"
              "albox_fdt=/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb\n"
-             + ("" if options.get("no_initrd") else "albox_initrd=/boot/albox-mp-initramfs.cpio.gz\n")
+             + ("" if options.get("no_initrd") else "albox_initrd=/boot/albox-overlay-initramfs.cpio.gz\n")
              + "albox_bootargs_tail=console=ttyS0,115200 rootwait\n"),
             (case / "p1/boot.scr", "boot-scr\n"),
             (case / "p1/albox-slot", "albox_slot=%s\n" % active),
@@ -302,8 +302,8 @@ class TargetUpgradeTest(unittest.TestCase):
             lower.mkdir(parents=True, exist_ok=True)
             (lower / "etc").mkdir(parents=True, exist_ok=True)
             lower_id = options.get("lower_id", "duo-" + "a" * 64)
-            write(lower / "etc/albox-mp-lower-id", lower_id + "\n")
-            write(case / "inactive/etc/albox-mp-lower-id", options.get("inactive_lower_id", "duo-" + "a" * 64) + "\n")
+            write(lower / "etc/albox-overlay-lower-id", lower_id + "\n")
+            write(case / "inactive/etc/albox-overlay-lower-id", options.get("inactive_lower_id", "duo-" + "a" * 64) + "\n")
             write(case / "proc/cmdline", "root=PARTUUID=abcd1234-0%s rw console=ttyS0,115200\n" % root_part)
             lower_opts = options.get("lower_opts", "ro,noload,relatime")
             super_opts = options.get("lower_super_opts", "ro,data=ordered")
@@ -548,7 +548,7 @@ exec %s -L %s %s mv "$@"
             "active": fixture["active_dev"].read_bytes(),
             "data": fixture["data_dev"].read_bytes(),
         }
-        lower_id = fixture["case"] / "lower/etc/albox-mp-lower-id"
+        lower_id = fixture["case"] / "lower/etc/albox-overlay-lower-id"
         if lower_id.exists():
             state["lower_id"] = lower_id.read_bytes()
         return state
@@ -943,7 +943,7 @@ exec %s -L %s %s mv "$@"
              "MP overlay root is not bound to the verified lower mount"),
             ("root-lower-foreign-device", {"root_lowerdir": "/unrelated", "foreign_lower_mount": True},
              "MP overlay root is not bound to the verified lower mount"),
-            ("lower-id", {"lower_id": "B-" + "c" * 64}, "MP lower ID is not slot-neutral duo-<digest>"),
+            ("lower-id", {"lower_id": "B-" + "c" * 64}, "overlay lower ID is not slot-neutral duo-<digest>"),
             ("data-start", {"data_start": DATA_START_SECTOR + 512}, "data start mismatch"),
             ("data-size", {"data_sectors": DATA_MIN_SECTORS - 1, "data_size": DATA_BYTES - 512}, "size too small"),
             ("data-overrun", {"data_sectors": overrun_sectors, "data_size": overrun_sectors * 512},
