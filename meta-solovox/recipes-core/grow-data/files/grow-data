@@ -81,8 +81,8 @@ if [ ! -r "/sys/class/block/$part/start" ] || [ ! -r "/sys/class/block/$part/siz
 fi
 
 start=$(cat "/sys/class/block/$part/start")
-layout=$(cat "$OVERLAY_ROOT/etc/albox-rootfs-layout" 2>/dev/null || true)
-slot_bytes=$(cat "$OVERLAY_ROOT/etc/albox-slot-size-bytes" 2>/dev/null || true)
+layout=$(cat "$OVERLAY_ROOT/etc/albox-platform/rootfs-layout" 2>/dev/null || true)
+slot_bytes=$(cat "$OVERLAY_ROOT/etc/albox-platform/slot-size-bytes" 2>/dev/null || true)
 case "$slot_bytes" in
 	''|*[!0-9]*) fail "invalid or missing rootfs slot size stamp" ;;
 esac

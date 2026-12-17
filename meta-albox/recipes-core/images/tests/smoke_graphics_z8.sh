@@ -46,7 +46,7 @@ after(){ lines_after "$1" "$2" | grep -E "$3" || :; }
 wait_until_gone(){ deadline=$(( $(now_ms) + $2*1000 )); while is_alive "$1" && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; }
 check_build(){
  [ -n "${EXPECTED_BUILD:-}" ] || fail 'EXPECTED_BUILD is unset'
- actual=; [ ! -r "$ETC_DIR/albox-build" ] || IFS= read -r actual < "$ETC_DIR/albox-build" || :
+ actual=; [ ! -r "$ETC_DIR/albox-platform/build" ] || IFS= read -r actual < "$ETC_DIR/albox-platform/build" || :
  [ "$actual" = "$EXPECTED_BUILD" ] || fail "build stamp mismatch observed=${actual:-missing}"
  note "BUILD_OK build=$actual"
 }

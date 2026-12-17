@@ -113,10 +113,10 @@ printf '%s\\n' "@CID@" > "$CASE/sys/block/mmcblk0/device/cid"
 mount -t ext4 -o rw "${LOOP}p1" "$CASE/mnt" || exit 1
 MOUNTED=1
 mkdir -p "$CASE/mnt/boot/extlinux"
-mkdir -p "$CASE/mnt/etc"
+mkdir -p "$CASE/mnt/etc/albox-platform"
 cat "$CONF" > "$CASE/mnt/boot/extlinux/extlinux.conf"
 cat "$BAK" > "$CASE/mnt/boot/extlinux/extlinux.conf.bak"
-printf '%s\n' "@STAMP@" > "$CASE/mnt/etc/albox-build"
+printf '%s\n' "@STAMP@" > "$CASE/mnt/etc/albox-platform/build"
 umount "$CASE/mnt" || exit 1
 MOUNTED=0
 
@@ -431,10 +431,10 @@ chmod 0755 "$CASE/bin/findmnt" "$CASE/bin/blkid" "$CASE/bin/blockdev" "$CASE/bin
   "$CASE/bin/mount" "$CASE/bin/sync" "$CASE/bin/cp" "$CASE/bin/mv" "$CASE/bin/rm"
 
 /usr/bin/mount -t ext4 -o rw,noatime "${LOOP}p1" "$CASE/p1mnt" || exit 1
-mkdir -p "$CASE/p1mnt/boot/extlinux" "$CASE/p1mnt/etc"
+mkdir -p "$CASE/p1mnt/boot/extlinux" "$CASE/p1mnt/etc/albox-platform"
 cat "$CONF" > "$CASE/p1mnt/boot/extlinux/extlinux.conf"
 [ ! -s "$BAK" ] || cat "$BAK" > "$CASE/p1mnt/boot/extlinux/extlinux.conf.bak"
-printf '%s\\n' '@STAMP@' > "$CASE/p1mnt/etc/albox-build"
+printf '%s\\n' '@STAMP@' > "$CASE/p1mnt/etc/albox-platform/build"
 if [ "$SCENARIO" = overlay ]; then
   printf 'UNOWNED-STAGE\\n' > "$CASE/p1mnt/boot/extlinux/extlinux.conf.new"
   printf 'UPPER-UNCHANGED\\n' > "$CASE/data/upper-marker"
@@ -591,8 +591,8 @@ def make_fixture_artifacts():
     name = "albox-image-simple-graphics-solovox-z8pro-single.rootfs-%s.rootfs" % FIXTURE_STAMP
     payload = fixture / name
     stage = fixture / "stage"
-    (stage / "etc").mkdir(parents=True, exist_ok=True)
-    (stage / "etc/albox-build").write_text(FIXTURE_STAMP + "\n")
+    (stage / "etc/albox-platform").mkdir(parents=True, exist_ok=True)
+    (stage / "etc/albox-platform/build").write_text(FIXTURE_STAMP + "\n")
     subprocess.run(["truncate", "-s", str(P1_SIZE), str(payload)], check=True)
     subprocess.run(
         ["/usr/sbin/mkfs.ext4", "-q", "-F", "-L", "rootfs", "-U", ROOTFS_UUID,
@@ -921,7 +921,7 @@ with open(target, "r+b") as disk:
         case.mkdir(parents=True)
         conf = case / "extlinux.conf"
         bak = case / "extlinux.conf.bak"
-        layout = case / "albox-rootfs-layout"
+        layout = case / "albox-platform-rootfs-layout"
         conf.write_text(c2.armed_config(cid=CID, checksum=real_checksum, url=flash_url)
                         if scenario == "overlay" else c2.UNARMED)
         bak.write_text(c2.UNARMED if scenario == "overlay" else "")

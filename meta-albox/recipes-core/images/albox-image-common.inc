@@ -46,11 +46,12 @@ python albox_overlay_install_opkg_guard() {
 ROOTFS_POSTPROCESS_COMMAND:append = " ${@'albox_overlay_install_opkg_guard;' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
 
 albox_overlay_write_lower_id() {
+	install -d -m 0755 "${IMAGE_ROOTFS}/etc/albox-platform"
 	helper="${ALBOX_OVERLAY_FILES_DIR}/albox-overlay-lower-id.py"
 	id=$(python3 "$helper" "${IMAGE_ROOTFS}" "${ALBOX_OVERLAY_ID_SLOT}") || bbfatal "Overlay lower ID hash failed"
-	printf '%s\n' "$id" > "${IMAGE_ROOTFS}/etc/albox-overlay-lower-id" || bbfatal "Cannot write overlay lower ID"
+	printf '%s\n' "$id" > "${IMAGE_ROOTFS}/etc/albox-platform/overlay-lower-id" || bbfatal "Cannot write overlay lower ID"
 	if [ -n "$REPRODUCIBLE_TIMESTAMP_ROOTFS" ]; then
-		touch -h --date=@"$REPRODUCIBLE_TIMESTAMP_ROOTFS" "${IMAGE_ROOTFS}/etc/albox-overlay-lower-id"
+		touch -h --date=@"$REPRODUCIBLE_TIMESTAMP_ROOTFS" "${IMAGE_ROOTFS}/etc/albox-platform/overlay-lower-id"
 	fi
 }
 
@@ -58,7 +59,8 @@ albox_overlay_rootfs() {
 	root="${IMAGE_ROOTFS}"
 	inittab="$root/etc/inittab"
 	fstab="$root/etc/fstab"
-	profile="$root/etc/albox-boot-profile"
+	profile="$root/etc/albox-platform/boot-profile"
+	install -d -m 0755 "$root/etc/albox-platform"
 	[ "${ALBOX_OVERLAY_ENABLED}" = 1 ] || bbfatal "Overlay rootfs hook ran without an overlay profile"
 	[ "${ALBOX_BOOT_PROFILE}" = dev ] || bbfatal "Invalid overlay boot profile"
 	[ -f "$inittab" ] && [ -f "$fstab" ] || bbfatal "Overlay image requires inittab and fstab"

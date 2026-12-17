@@ -106,13 +106,13 @@ def prepare_root(root_device, layout):
                  'mount -o remount,ro /', 'mount -o remount,rw /'))
             for line in inittab.splitlines())
         (mountpoint / 'etc/inittab').write_text(inittab)
-        profile = mountpoint / 'etc/albox-boot-profile'
+        profile = mountpoint / 'etc/albox-platform/boot-profile'
         assert profile.is_file() and not profile.is_symlink() and profile.read_text() == 'mp\n'
         fstab = mountpoint / 'etc/fstab'
         lines = fstab.read_text().splitlines()
         if layout == 'single':
             lines = [line for line in lines if len(line.split()) < 2 or line.split()[1] not in ('/boot', '/rootfs-B')]
-            (mountpoint / 'etc/albox-rootfs-layout').write_text('single\n')
+            (mountpoint / 'etc/albox-platform/rootfs-layout').write_text('single\n')
         roots = [i for i, line in enumerate(lines) if line.split()[:2] and line.split()[1] == '/']
         assert len(roots) == 1
         fields = lines[roots[0]].split()
@@ -126,7 +126,7 @@ def prepare_root(root_device, layout):
                 lines[i] = ' '.join(fields)
         fstab.write_text('\n'.join(lines) + '\n')
         slot_id = 'single' if layout == 'single' else ('B' if str(root_device).endswith('p3') else 'A')
-        (mountpoint / 'etc/albox-overlay-lower-id').write_text(
+        (mountpoint / 'etc/albox-platform/overlay-lower-id').write_text(
             slot_id + '-' + ('b' if slot_id == 'B' else 'a') * 64 + '\n')
         (mountpoint / 'etc/rcS.d/S06grow-data').unlink(missing_ok=True)
         for mdev_init in (mountpoint / 'etc/rcS.d').glob('*mdev*'):

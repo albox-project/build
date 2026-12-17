@@ -228,7 +228,7 @@ Rows: T-numbers in the board.
 
 ### Build, flash, proof
 - **Build with ONE `bitbake` invocation.** Two (`-f -c rootfs`, then the
-  image) leave `/etc/albox-build` older than the deploy stamp and confuse the
+  image) leave `/etc/albox-platform/build` older than the deploy stamp and confuse the
   reviewer and the human.
 - **Flash straight from `tmp/deploy/images/solovox-z8pro/`.** The `.wic` and
   `.wic.bmap` symlinks point at the latest build. Do not stage copies of the
@@ -248,11 +248,11 @@ Rows: T-numbers in the board.
   `test -b /dev/<disk> && sudo bmaptool copy --bmap <image>.wic.bmap <image>.wic /dev/<disk>`;
   never write to `nvme0n1`. A typo or non-block target can make `bmaptool`
   silently create a regular file in `/dev`, finish in a fraction of a second,
-  and leave the board on its old image. After flashing, verify `/etc/albox-build`
+  and leave the board on its old image. After flashing, verify `/etc/albox-platform/build`
   on the board. If `ls -l /dev/sd*` shows a disk-named entry beginning with `-`,
   it is a regular file and should be removed.
 - **Inspect the deploy WIC before asking anyone to flash it.** Use `debugfs` to
-  stat files that must be present or absent and read `/etc/albox-build` from the
+  stat files that must be present or absent and read `/etc/albox-platform/build` from the
   WIC root filesystem, so the requested flash is tied to the intended build.
 - **Treat `git diff --check` reports in patch files carefully.** Space-before-tab
   on unified-diff context lines in `.patch` or patch-like files can be a false

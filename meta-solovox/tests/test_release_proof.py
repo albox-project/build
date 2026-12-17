@@ -221,11 +221,11 @@ def verify_geometry(artifacts, layout, scratch):
 
 
 def verify_filesystem(image, layout, stamp, slot, scratch):
-    if ext4_cat(image, "etc/albox-rootfs-layout").decode().strip() != layout:
+    if ext4_cat(image, "etc/albox-platform/rootfs-layout").decode().strip() != layout:
         raise RuntimeError("%s layout stamp mismatch" % slot)
-    if ext4_cat(image, "etc/albox-slot-size-bytes").decode().strip() != str(SLOT_BYTES):
+    if ext4_cat(image, "etc/albox-platform/slot-size-bytes").decode().strip() != str(SLOT_BYTES):
         raise RuntimeError("%s slot size stamp mismatch" % slot)
-    if ext4_cat(image, "etc/albox-build").decode().strip() != stamp:
+    if ext4_cat(image, "etc/albox-platform/build").decode().strip() != stamp:
         raise RuntimeError("%s build stamp mismatch" % slot)
     for name in (KERNEL, DTB):
         if not ext4_cat(image, name):
@@ -366,9 +366,9 @@ def grow_data_case(layout, artifacts, entries, card_bytes, scratch):
         (directory / "partition").write_text("%d\n" % number)
         (sysblock / part).symlink_to("mmcblk0/" + part)
     etc = case / "etc"
-    etc.mkdir()
-    (etc / "albox-rootfs-layout").write_text(layout + "\n")
-    (etc / "albox-slot-size-bytes").write_text("%d\n" % SLOT_BYTES)
+    (etc / "albox-platform").mkdir(parents=True)
+    (etc / "albox-platform/rootfs-layout").write_text(layout + "\n")
+    (etc / "albox-platform/slot-size-bytes").write_text("%d\n" % SLOT_BYTES)
     (case / "proc").mkdir()
     (case / "mnt").mkdir()
     (case / "proc/mounts").write_text("root / ext4 rw 0 0\n%s %s ext4 rw 0 0\n" % (
@@ -428,8 +428,8 @@ exit 0
         "/proc/mounts": str(case / "proc/mounts"),
         '-v mountpoint="$DATA_MOUNT"': '-v mountpoint="%s"' % (case / "mnt"),
         "/mnt/data": str(case / "mnt"),
-        "/etc/albox-rootfs-layout": str(etc / "albox-rootfs-layout"),
-        "/etc/albox-slot-size-bytes": str(etc / "albox-slot-size-bytes"),
+        "/etc/albox-platform/rootfs-layout": str(etc / "albox-platform/rootfs-layout"),
+        "/etc/albox-platform/slot-size-bytes": str(etc / "albox-platform/slot-size-bytes"),
         "PATH=/sbin:/bin:/usr/sbin:/usr/bin": "PATH=%s:/bin:/usr/bin" % bindir,
         "reboot -f": "echo REBOOT-REQUESTED; exit 0",
         'if { exec 3>/dev/watchdog; } 2>/dev/null; then wd=1; else log "no /dev/watchdog; rebooting without backstop"; fi': "wd=",

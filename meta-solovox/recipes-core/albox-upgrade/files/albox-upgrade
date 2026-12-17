@@ -10,10 +10,10 @@ DEV=${ALBOX_DEV:-/dev}
 MOUNTS=${ALBOX_MOUNTS:-$PROC/mounts}
 MOUNTINFO=${ALBOX_MOUNTINFO:-$PROC/self/mountinfo}
 ACTIVE_ETC=${ALBOX_ACTIVE_ETC:-/etc}
-LAYOUT_FILE=${ALBOX_LAYOUT_FILE:-$ACTIVE_ETC/albox-rootfs-layout}
+LAYOUT_FILE=${ALBOX_LAYOUT_FILE:-$ACTIVE_ETC/albox-platform/rootfs-layout}
 LOWER_MNT=${ALBOX_LOWER_MNT:-/mnt/albox-lower}
 INIT_LOWER_MNT=/oldroot
-LOWER_ID_FILE=${ALBOX_LOWER_ID_FILE:-$LOWER_MNT/etc/albox-overlay-lower-id}
+LOWER_ID_FILE=${ALBOX_LOWER_ID_FILE:-$LOWER_MNT/etc/albox-platform/overlay-lower-id}
 INACTIVE_MNT=${ALBOX_INACTIVE_MNT:-/run/albox-upgrade/inactive}
 BOOT_MOUNT_ROOT=${ALBOX_BOOT_MOUNT_ROOT:-/boot}
 WORK=${ALBOX_TMP:-/run/albox-upgrade}
@@ -607,10 +607,10 @@ check_inactive() {
 	mount -t ext4 -o ro "$INACTIVE" "$INACTIVE_MNT" || die "inactive ro mount failed"
 	INACTIVE_MOUNTED=1
 	validate_inactive_boot_env "$INACTIVE_MNT/boot/albox-slot-boot.env"
-	layout=$(cat "$INACTIVE_MNT/etc/albox-rootfs-layout" 2>/dev/null) || layout=
+	layout=$(cat "$INACTIVE_MNT/etc/albox-platform/rootfs-layout" 2>/dev/null) || layout=
 	[ "$layout" = duo ] || die "inactive layout stamp is not duo: actual=${layout:-none}"
-	STAMP=$(cat "$INACTIVE_MNT/etc/albox-build" 2>/dev/null) || STAMP=
-	printf '%s\n' "$STAMP" | grep -Eq '^[0-9]{14}$' || die "inactive /etc/albox-build is missing or invalid: ${STAMP:-none}"
+	STAMP=$(cat "$INACTIVE_MNT/etc/albox-platform/build" 2>/dev/null) || STAMP=
+	printf '%s\n' "$STAMP" | grep -Eq '^[0-9]{14}$' || die "inactive /etc/albox-platform/build is missing or invalid: ${STAMP:-none}"
 	fstab=$(cat "$INACTIVE_MNT/etc/fstab" 2>/dev/null) || fstab=
 	printf '%s\n' "$fstab" | awk 'NR==1 { exit ($1 == "/dev/root" && $2 == "/" && $3 == "ext4") ? 0 : 1 }' ||
 		die "inactive fstab line 1 is not /dev/root / ext4"
@@ -618,7 +618,7 @@ check_inactive() {
 		*abcd1234-02*|*abcd1234-03*) die "inactive fstab still references slot PARTUUID" ;;
 	esac
 	if [ "$ROOT_IS_OVERLAY" = 1 ]; then
-		inactive_id_file="$INACTIVE_MNT/etc/albox-overlay-lower-id"
+		inactive_id_file="$INACTIVE_MNT/etc/albox-platform/overlay-lower-id"
 		[ -f "$inactive_id_file" ] && [ ! -L "$inactive_id_file" ] ||
 			die "inactive overlay lower ID is missing or not a regular file: $inactive_id_file"
 		inactive_mnt_root=$(canonical_path "$INACTIVE_MNT") || die "cannot resolve inactive mount: $INACTIVE_MNT"

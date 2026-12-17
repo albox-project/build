@@ -37,7 +37,7 @@ CONF=${ALBOX_EXTLINUX:-/boot/extlinux/extlinux.conf}
 BAK="${CONF}.bak"
 NEW="${CONF}.new"
 WORK=${ALBOX_TMP:-/tmp}
-LAYOUT_FILE=${ALBOX_LAYOUT_FILE:-/etc/albox-rootfs-layout}
+LAYOUT_FILE=${ALBOX_LAYOUT_FILE:-/etc/albox-platform/rootfs-layout}
 SINGLE_P1_BYTES=2147483648
 
 DISK=

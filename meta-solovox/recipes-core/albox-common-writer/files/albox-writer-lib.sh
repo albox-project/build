@@ -1,4 +1,4 @@
-ALBOX_SLOT_SIZE_FILE=${ALBOX_SLOT_SIZE_FILE:-/etc/albox-slot-size-bytes}
+ALBOX_SLOT_SIZE_FILE=${ALBOX_SLOT_SIZE_FILE:-/etc/albox-platform/slot-size-bytes}
 if [ -z "${ALBOX_IMAGE_SIZE:-}" ] && [ -r "$ALBOX_SLOT_SIZE_FILE" ]; then
 	IFS= read -r ALBOX_IMAGE_SIZE < "$ALBOX_SLOT_SIZE_FILE" || ALBOX_IMAGE_SIZE=
 fi
@@ -32,7 +32,7 @@ build_stamp_ok() {
 	mountpoint=$2
 	stamp=$(url_stamp "$url")
 	[ -n "$stamp" ] || return 1
-	actual=$(cat "$mountpoint/etc/albox-build" 2>/dev/null) || return 1
+	actual=$(cat "$mountpoint/etc/albox-platform/build" 2>/dev/null) || return 1
 	[ "$actual" = "$stamp" ] || return 1
 	return 0
 }

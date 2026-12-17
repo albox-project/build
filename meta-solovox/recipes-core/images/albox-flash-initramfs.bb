@@ -25,6 +25,6 @@ albox_flash_initramfs_skeleton() {
 }
 
 albox_flash_initramfs_slot_size() {
-	install -d -m 0755 ${IMAGE_ROOTFS}/etc
-	printf '%s\n' "${ALBOX_SLOT_SIZE_BYTES}" > ${IMAGE_ROOTFS}/etc/albox-slot-size-bytes
+	install -d -m 0755 ${IMAGE_ROOTFS}/etc/albox-platform
+	printf '%s\n' "${ALBOX_SLOT_SIZE_BYTES}" > ${IMAGE_ROOTFS}/etc/albox-platform/slot-size-bytes
 }

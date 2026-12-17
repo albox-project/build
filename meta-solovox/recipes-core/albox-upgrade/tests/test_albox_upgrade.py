@@ -568,15 +568,15 @@ class UpgradeTest(unittest.TestCase):
         lower = case / "lower"
         if options.get("overlay"):
             lower.mkdir(parents=True, exist_ok=True)
-            (lower / "etc").mkdir(parents=True, exist_ok=True)
+            (lower / "etc/albox-platform").mkdir(parents=True, exist_ok=True)
             lower_id = options.get("lower_id", "duo-" + "a" * 64)
             if not options.get("lower_id_missing"):
                 if options.get("lower_id_symlink"):
                     outside = case / "outside-lower-id"
                     write(outside, lower_id + "\n")
-                    (lower / "etc/albox-overlay-lower-id").symlink_to(str(outside))
+                    (lower / "etc/albox-platform/overlay-lower-id").symlink_to(str(outside))
                 else:
-                    write(lower / "etc/albox-overlay-lower-id", lower_id + "\n")
+                    write(lower / "etc/albox-platform/overlay-lower-id", lower_id + "\n")
             selection = options.get("cmdline_partuuid", "abcd1234-0" + root_part)
             write(case / "proc/cmdline", "root=PARTUUID=%s rw console=ttyS0,115200\n" % selection)
             root_opts = options.get("overlay_root_opts", "rw,relatime")
@@ -603,8 +603,8 @@ class UpgradeTest(unittest.TestCase):
             canonical = case / "dev" / ("loop0p%s" % inactive_part)
             link.rename(canonical)
             link.symlink_to(canonical.name)
-        write(case / "active/etc/albox-rootfs-layout", options.get("root_layout", "duo") + "\n")
-        write(case / "active/etc/albox-build", STAMP + "\n")
+        write(case / "active/etc/albox-platform/rootfs-layout", options.get("root_layout", "duo") + "\n")
+        write(case / "active/etc/albox-platform/build", STAMP + "\n")
 
         if options.get("legacy_p1"):
             selector = SELECTOR.replace("DEFAULT bsp-A", "DEFAULT bsp-" + active)
@@ -614,12 +614,12 @@ class UpgradeTest(unittest.TestCase):
             write(case / "p1/albox-slot", "albox_slot=%s\n" % active)
         write(case / "p1/boot/vmlinuz-6.18.53-ophub", "kernel-%s\n" % active)
         write(case / "p1/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb", "dtb-%s\n" % active)
-        write(case / "inactive/etc/albox-rootfs-layout", options.get("inactive_layout", "duo") + "\n")
-        write(case / "inactive/etc/albox-build", options.get("inactive_stamp", STAMP) + "\n")
+        write(case / "inactive/etc/albox-platform/rootfs-layout", options.get("inactive_layout", "duo") + "\n")
+        write(case / "inactive/etc/albox-platform/build", options.get("inactive_stamp", STAMP) + "\n")
         fstab = options.get("inactive_fstab", "/dev/root / ext4 ro,noatime 0 1\n")
         write(case / "inactive/etc/fstab", fstab)
         if options.get("overlay"):
-            write(case / "inactive/etc/albox-overlay-lower-id", options.get("inactive_lower_id", "duo-" + "a" * 64) + "\n")
+            write(case / "inactive/etc/albox-platform/overlay-lower-id", options.get("inactive_lower_id", "duo-" + "a" * 64) + "\n")
         write(case / "inactive/boot/vmlinuz-6.18.53-ophub", "kernel-%s\n" % inactive_slot)
         write(case / "inactive/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb", "dtb-%s\n" % inactive_slot)
         if options.get("initrd", True):
@@ -677,7 +677,7 @@ class UpgradeTest(unittest.TestCase):
                 str(case / "proc/self/mountinfo") if options.get("flip_lower_after_fetch") else ""
             ),
             "ALBOX_ACTIVE_ETC": str(case / "active/etc"),
-            "ALBOX_LAYOUT_FILE": str(case / "active/etc/albox-rootfs-layout"),
+            "ALBOX_LAYOUT_FILE": str(case / "active/etc/albox-platform/rootfs-layout"),
             "ALBOX_INACTIVE_MNT": str(case / "inactive"),
             "ALBOX_P1_MNT": str(case / "p1"),
             "ALBOX_TMP": str(case / "work"),
@@ -751,7 +751,7 @@ class UpgradeTest(unittest.TestCase):
             "active": fixture["active_dev"].read_bytes(),
             "data": fixture["data_dev"].read_bytes(),
         }
-        lower_id = fixture["path"] / "lower/etc/albox-overlay-lower-id"
+        lower_id = fixture["path"] / "lower/etc/albox-platform/overlay-lower-id"
         if lower_id.exists():
             state["lower_id"] = lower_id.read_bytes()
         return state
@@ -1332,7 +1332,7 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(fb_label, "rootfs-B")
         for name, overrides, expected in (
             ("non-duo-layout", {"inactive_layout": "single"}, "inactive layout stamp is not duo"),
-            ("bad-build-stamp", {"inactive_stamp": "bad-stamp"}, "inactive /etc/albox-build is missing or invalid"),
+            ("bad-build-stamp", {"inactive_stamp": "bad-stamp"}, "inactive /etc/albox-platform/build is missing or invalid"),
             ("slot-pinned-fstab", {"inactive_fstab": "PARTUUID=abcd1234-02 / ext4 ro 0 1\n"}, "inactive fstab line 1 is not /dev/root / ext4"),
             ("bad-mp-lower-id", {"overlay": True, "inactive_lower_id": "A-" + "a" * 64}, "inactive overlay lower ID is not slot-neutral"),
         ):

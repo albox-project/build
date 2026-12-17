@@ -217,8 +217,8 @@ build_slot_payload() {
 	[ "$(stat -c %s "$image")" -eq "$slot_bytes" ] || fail "duo payload is not ${slot_bytes} bytes"
 	[ -n "$(fs_value "$image" 'Filesystem UUID')" ] || fail "duo payload UUID missing"
 
-	layout=$(debugfs -R 'cat /etc/albox-rootfs-layout' "$image" 2>/dev/null || true)
-	[ "$layout" = "duo" ] || fail "duo payload /etc/albox-rootfs-layout is ${layout:-missing}, expected duo"
+	layout=$(debugfs -R 'cat /etc/albox-platform/rootfs-layout' "$image" 2>/dev/null || true)
+	[ "$layout" = "duo" ] || fail "duo payload /etc/albox-platform/rootfs-layout is ${layout:-missing}, expected duo"
 
 	fstab=$(debugfs -R 'cat /etc/fstab' "$image" 2>/dev/null || true)
 	[ -n "$fstab" ] || fail "duo payload has no /etc/fstab"
@@ -230,7 +230,7 @@ build_slot_payload() {
 
 	lower_id=
 	case "$boot_profile" in mp|dev)
-		lower_id=$(debugfs -R 'cat /etc/albox-overlay-lower-id' "$image" 2>/dev/null || true)
+		lower_id=$(debugfs -R 'cat /etc/albox-platform/overlay-lower-id' "$image" 2>/dev/null || true)
 		printf '%s\n' "$lower_id" | grep -Eq '^duo-[0-9a-f]{64}$' ||
 			fail "$boot_profile duo payload has no valid duo-<digest> overlay lower ID: ${lower_id:-missing}"
 		;;

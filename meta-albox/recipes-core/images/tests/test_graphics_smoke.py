@@ -573,12 +573,12 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
     work = tmp_path / "w"
     work.mkdir()
     run, etc, binp, fix, shims, state = (work / n for n in ("run", "etc", "bin", "fixture", "shims", "state"))
-    for d in (run, etc / "albox", etc / "init.d", binp, fix, shims, state):
+    for d in (run, etc / "albox", etc / "albox-platform", etc / "init.d", binp, fix, shims, state):
         d.mkdir(parents=True)
     stub = work / "stub.py"
     stub.write_text(STUB)
     py = os.path.realpath(sys.executable)
-    (etc / "albox-build").write_text("build-1\n")
+    (etc / "albox-platform/build").write_text("build-1\n")
     (etc / "inittab").write_text("::sysinit:/bin/true\n")
     (etc / "albox/compositor-managed.toml").write_text("managed = true\n")
     # Distinct argv0 per test: the fixture is a symlink to the interpreter.

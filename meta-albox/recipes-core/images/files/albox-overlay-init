@@ -5,7 +5,7 @@ export PATH
 reason() { echo "albox-overlay-init: $*" >/dev/console; }
 halt_boot() { reason "$*; halting"; while :; do sleep 60; done; }
 validate_boot_profile() {
-	profile_file=/oldroot/etc/albox-boot-profile
+	profile_file=/oldroot/etc/albox-platform/boot-profile
 	[ -f "$profile_file" ] && [ ! -L "$profile_file" ] || return 1
 	[ "$(wc -l < "$profile_file")" -eq 1 ] || return 1
 	BOOT_PROFILE=$(cat "$profile_file")
@@ -74,7 +74,7 @@ parse_boot_mode
 if ! discover_root; then halt_boot "root selector invalid"; fi
 mount -t ext4 -o ro,noload "$ROOT_DEV" /oldroot || halt_boot "lower mount failed: $ROOT_DEV"
 [ -z "$OVERLAY_MODE_REASON" ] || plain_boot "$OVERLAY_MODE_REASON"
-validate_boot_profile || plain_boot "missing or invalid /etc/albox-boot-profile"
+validate_boot_profile || plain_boot "missing or invalid /etc/albox-platform/boot-profile"
 if [ "$BOOT_PROFILE" = dev ] && [ -n "$OVERLAY_RESET_OP$OVERLAY_RESET_CONFIRM" ]; then
 	plain_boot "overlay reset arguments are unavailable in dev profile"
 fi

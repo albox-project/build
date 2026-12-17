@@ -19,7 +19,7 @@ def walk(digest, root, relative=b""):
     for entry in children:
         name = os.fsencode(entry.name)
         path = relative + b"/" + name if relative else name
-        if path == b"etc/albox-overlay-lower-id":
+        if path == b"etc/albox-platform/overlay-lower-id":
             continue
         info = entry.stat(follow_symlinks=False)
         kind = stat.S_IFMT(info.st_mode)

@@ -276,10 +276,10 @@ class TargetUpgradeTest(unittest.TestCase):
         for path, content in (
             (case / "sys/block/mmcblk0/device/cid", CID + "\n"),
             (case / "sys/block/mmcblk1/device/cid", OTHER_CID + "\n"),
-            (case / "active/etc/albox-rootfs-layout", "duo\n"),
-            (case / "active/etc/albox-build", STAMP + "\n"),
-            (case / "inactive/etc/albox-rootfs-layout", "duo\n"),
-            (case / "inactive/etc/albox-build", STAMP + "\n"),
+            (case / "active/etc/albox-platform/rootfs-layout", "duo\n"),
+            (case / "active/etc/albox-platform/build", STAMP + "\n"),
+            (case / "inactive/etc/albox-platform/rootfs-layout", "duo\n"),
+            (case / "inactive/etc/albox-platform/build", STAMP + "\n"),
             (case / "inactive/etc/fstab", "/dev/root / ext4 ro 0 1\n"),
             (case / "inactive/boot/vmlinuz-6.18.53-ophub", "kernel-%s\n" % inactive),
             (case / "inactive/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb", "dtb-%s\n" % inactive),
@@ -302,8 +302,8 @@ class TargetUpgradeTest(unittest.TestCase):
             lower.mkdir(parents=True, exist_ok=True)
             (lower / "etc").mkdir(parents=True, exist_ok=True)
             lower_id = options.get("lower_id", "duo-" + "a" * 64)
-            write(lower / "etc/albox-overlay-lower-id", lower_id + "\n")
-            write(case / "inactive/etc/albox-overlay-lower-id", options.get("inactive_lower_id", "duo-" + "a" * 64) + "\n")
+            write(lower / "etc/albox-platform/overlay-lower-id", lower_id + "\n")
+            write(case / "inactive/etc/albox-platform/overlay-lower-id", options.get("inactive_lower_id", "duo-" + "a" * 64) + "\n")
             write(case / "proc/cmdline", "root=PARTUUID=abcd1234-0%s rw console=ttyS0,115200\n" % root_part)
             lower_opts = options.get("lower_opts", "ro,noload,relatime")
             super_opts = options.get("lower_super_opts", "ro,data=ordered")
@@ -492,7 +492,7 @@ exec %s -L %s %s mv "$@"
             "ALBOX_DEV": str(case / "dev"),
             "ALBOX_MOUNTS": str(case / "proc/mounts"),
             "ALBOX_ACTIVE_ETC": str(case / "active/etc"),
-            "ALBOX_LAYOUT_FILE": str(case / "active/etc/albox-rootfs-layout"),
+            "ALBOX_LAYOUT_FILE": str(case / "active/etc/albox-platform/rootfs-layout"),
             "ALBOX_INACTIVE_MNT": str(case / "inactive"),
             "ALBOX_P1_MNT": str(case / "p1"),
             "ALBOX_TMP": str(case / "work"),
@@ -548,7 +548,7 @@ exec %s -L %s %s mv "$@"
             "active": fixture["active_dev"].read_bytes(),
             "data": fixture["data_dev"].read_bytes(),
         }
-        lower_id = fixture["case"] / "lower/etc/albox-overlay-lower-id"
+        lower_id = fixture["case"] / "lower/etc/albox-platform/overlay-lower-id"
         if lower_id.exists():
             state["lower_id"] = lower_id.read_bytes()
         return state

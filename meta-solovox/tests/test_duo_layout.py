@@ -287,19 +287,19 @@ reset() {
 def check_slot_payloads(mp=False):
     source = SCRATCH / "rootfs-source"
     shutil.rmtree(source, ignore_errors=True)
-    (source / "etc").mkdir(parents=True)
+    (source / "etc/albox-platform").mkdir(parents=True)
     shutil.copytree(SCRATCH / "boot-source/boot", source / "boot", dirs_exist_ok=True)
     (source / "etc/fstab").write_text(
         "/dev/root / ext4 noatime,errors=remount-ro 0 1\n"
         "LABEL=data /mnt/data ext4 defaults,nodev,nosuid 0 2\n")
-    (source / "etc/albox-rootfs-layout").write_text("duo\n")
-    (source / "etc/albox-slot-size-bytes").write_text("%d\n" % SLOT_BYTES)
+    (source / "etc/albox-platform/rootfs-layout").write_text("duo\n")
+    (source / "etc/albox-platform/slot-size-bytes").write_text("%d\n" % SLOT_BYTES)
     (source / "etc/albox-slot-marker").write_text("slot-neutral\n")
     if mp:
         duo_id = subprocess.check_output(
             [sys.executable, str(OVERLAY_ID_HELPER), str(source), "duo"], text=True).strip()
         assert re.fullmatch(r"duo-[0-9a-f]{64}", duo_id), duo_id
-        (source / "etc/albox-overlay-lower-id").write_text(duo_id + "\n")
+        (source / "etc/albox-platform/overlay-lower-id").write_text(duo_id + "\n")
     duo_image = SCRATCH / "rootfs-A.img"
     ext4_file(duo_image, SLOT_BYTES, "rootfs", A_UUID, source)
     duo_hash = sha256(duo_image)
@@ -337,11 +337,11 @@ def check_slot_payloads(mp=False):
     link = deploy / (link_name + ".rootfs.gz")
     assert link.is_symlink() and link.resolve().name == base + ".rootfs.gz"
     if mp:
-        final_id = ext4_cat(duo_image, "etc/albox-overlay-lower-id").strip()
+        final_id = ext4_cat(duo_image, "etc/albox-platform/overlay-lower-id").strip()
         assert final_id == duo_id and re.fullmatch(r"duo-[0-9a-f]{64}", final_id), final_id
         print("PASS duo payload: 2147483648-byte bmap, bmaptool copy match, auto UUID, /dev/root fstab, duo lower ID")
     else:
-        assert ext4_cat(duo_image, "etc/albox-overlay-lower-id") == ""
+        assert ext4_cat(duo_image, "etc/albox-platform/overlay-lower-id") == ""
         print("PASS duo payload: 2147483648-byte bmap, bmaptool copy match, auto UUID, /dev/root fstab")
 
 
@@ -368,9 +368,9 @@ def grow_case(name, layout="duo", missing_p3=False):
     disk_sectors = START_P4 + DATA_MIB * 2048 + 1024 * 2048
     (sysroot / "mmcblk0/size").write_text("%d\n" % disk_sectors)
     etc = case / "etc"
-    etc.mkdir()
-    (etc / "albox-rootfs-layout").write_text(layout + "\n")
-    (etc / "albox-slot-size-bytes").write_text("%d\n" % SLOT_BYTES)
+    (etc / "albox-platform").mkdir(parents=True)
+    (etc / "albox-platform/rootfs-layout").write_text(layout + "\n")
+    (etc / "albox-platform/slot-size-bytes").write_text("%d\n" % SLOT_BYTES)
     (case / "proc").mkdir()
     (case / "mnt").mkdir()
     data_image = case / "data.ext4"
@@ -435,8 +435,8 @@ exit 0
         '[ "$data_src" != "$dev" ]': '[ "$data_src" != "%s" ]' % data,
         "/proc/mounts": str(case / "proc/mounts"),
         "/mnt/data": str(case / "mnt"),
-        "/etc/albox-rootfs-layout": str(etc / "albox-rootfs-layout"),
-        "/etc/albox-slot-size-bytes": str(etc / "albox-slot-size-bytes"),
+        "/etc/albox-platform/rootfs-layout": str(etc / "albox-platform/rootfs-layout"),
+        "/etc/albox-platform/slot-size-bytes": str(etc / "albox-platform/slot-size-bytes"),
         "PATH=/sbin:/bin:/usr/sbin:/usr/bin": "PATH=%s:/bin:/usr/bin" % bin_dir,
         "reboot -f": "echo REBOOT-REQUESTED; exit 0",
         'if { exec 3>/dev/watchdog; } 2>/dev/null; then wd=1; else log "no /dev/watchdog; rebooting without backstop"; fi': "wd=",
@@ -526,7 +526,7 @@ def check_overlay_fstab():
 def check_lower_id_hash():
     tree = SCRATCH / "lower-id-tree"
     shutil.rmtree(tree, ignore_errors=True)
-    (tree / "etc").mkdir(parents=True)
+    (tree / "etc/albox-platform").mkdir(parents=True)
     (tree / "bin").mkdir()
     (tree / "etc/albox-release").write_text("release-1\n")
     (tree / "bin/app").write_text("first\n")
@@ -539,7 +539,7 @@ def check_lower_id_hash():
 
     first = derive()
     assert re.fullmatch(r"A-[0-9a-f]{64}", first), first
-    (tree / "etc/albox-overlay-lower-id").write_text(OVERLAY_ID_PREFIX + "\n")
+    (tree / "etc/albox-platform/overlay-lower-id").write_text(OVERLAY_ID_PREFIX + "\n")
     for path in tree.rglob("*"):
         path.touch(exist_ok=True)
     assert derive() == first, "mtimes or the ID file changed the digest"
@@ -558,8 +558,8 @@ def check_overlay_fixture_rejection():
     source = SCRATCH / "rootfs-A.img"
     a_image = SCRATCH / "rootfs-A-no-id.img"
     shutil.copyfile(source, a_image)
-    container("debugfs -w -R 'rm /etc/albox-overlay-lower-id' %s >/dev/null 2>&1 || true" % a_image)
-    assert ext4_cat(a_image, "etc/albox-overlay-lower-id") == ""
+    container("debugfs -w -R 'rm /etc/albox-platform/overlay-lower-id' %s >/dev/null 2>&1 || true" % a_image)
+    assert ext4_cat(a_image, "etc/albox-platform/overlay-lower-id") == ""
     deploy = SCRATCH / "deploy"
     work = SCRATCH / "payload-reject"
     shutil.rmtree(work, ignore_errors=True)
@@ -569,12 +569,12 @@ def check_overlay_fixture_rejection():
     quoted = " ".join("'" + str(arg).replace("'", "'\\''") + "'" for arg in args)
     result = subprocess.run([str(DOCKER), "sh", "-c", "sh " + quoted],
                             text=True, capture_output=True)
-    assert result.returncode != 0 and "no valid duo-<digest> lower ID" in result.stderr, result
-    container("printf 'bad\\n' > %s/id-bad; printf 'rm /etc/albox-overlay-lower-id\\nwrite %s/id-bad /etc/albox-overlay-lower-id\\n' > %s/debugfs-bad; debugfs -w -f %s/debugfs-bad %s >/dev/null 2>&1" %
+    assert result.returncode != 0 and "no valid duo-<digest> overlay lower ID" in result.stderr, result
+    container("printf 'bad\\n' > %s/id-bad; printf 'rm /etc/albox-platform/overlay-lower-id\\nwrite %s/id-bad /etc/albox-platform/overlay-lower-id\\n' > %s/debugfs-bad; debugfs -w -f %s/debugfs-bad %s >/dev/null 2>&1" %
               (work, work, work, work, a_image))
     result = subprocess.run([str(DOCKER), "sh", "-c", "sh " + quoted],
                             text=True, capture_output=True)
-    assert result.returncode != 0 and "no valid duo-<digest> lower ID" in result.stderr, result
+    assert result.returncode != 0 and "no valid duo-<digest> overlay lower ID" in result.stderr, result
     print("PASS MP finalizer rejects a missing or malformed A lower ID before publishing")
 
 

@@ -134,8 +134,8 @@ def main():
     assert "1073741824" not in p1_class and "1024M" not in p1_class
     assert "albox_record_slot_size" in variable("ROOTFS_POSTPROCESS_COMMAND", layout_class)
     assert "${ALBOX_SLOT_SIZE_BYTES}" in layout_class
-    assert "/etc/albox-rootfs-layout" in layout_class
-    assert "/etc/albox-slot-size-bytes" in layout_class and "/etc/albox-slot-size-bytes" in INITRAMFS.read_text()
+    assert "/etc/albox-platform/rootfs-layout" in layout_class
+    assert "/etc/albox-platform/slot-size-bytes" in layout_class and "/etc/albox-platform/slot-size-bytes" in INITRAMFS.read_text()
     assert "IMAGE_CLASSES = \"\"" in INITRAMFS.read_text()
     print("2147483648 bytes in WKS, slicer, rootfs and initramfs config")
 
@@ -187,7 +187,7 @@ def main():
     assert "write_slot" in lib and "verify_slot" in lib
     assert "ranges target-device mapped-bytes-file" in stream
     grow = GROW_DATA.read_text()
-    assert "/etc/albox-rootfs-layout" in grow and "/etc/albox-slot-size-bytes" in grow
+    assert "/etc/albox-platform/rootfs-layout" in grow and "/etc/albox-platform/slot-size-bytes" in grow
     assert "expected_partno=4" in grow and "expected_partno=2" in grow
     assert "ALBOX_OVERLAY_PAYLOAD_PROFILE" in layout_class and "ALBOX_BOOT_PROFILE" in layout_class
     assert 'case "$boot_profile" in mp|dev)' in HELPER.read_text()

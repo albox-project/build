@@ -92,6 +92,7 @@ albox_install_flash_initramfs() {
 }
 
 albox_record_build_stamp() {
+	install -d -m 0755 ${IMAGE_ROOTFS}/etc/albox-platform
 	stamp="${IMAGE_VERSION_SUFFIX}"
-	printf '%s\n' "${stamp#-}" > ${IMAGE_ROOTFS}/etc/albox-build
+	printf '%s\n' "${stamp#-}" > ${IMAGE_ROOTFS}/etc/albox-platform/build
 }

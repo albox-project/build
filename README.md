@@ -171,7 +171,7 @@ albox-flash --cancel
 `--now` can follow the URL as well as precede it.
 
 Arming validates the URL stamp and the bmap checksum, binds the update to the
-boot disk's mmC CID, and requires `/etc/albox-rootfs-layout` to contain `single`
+boot disk's mmC CID, and requires `/etc/albox-platform/rootfs-layout` to contain `single`
 and p1 to be exactly 2147483648 bytes. It does not write the disk. On a
 read-only root it briefly remounts read-write for the extlinux edit and restores
 read-only. A missing or different layout stamp, or a 1 GiB p1, is refused before
@@ -207,7 +207,7 @@ unmapped holes are skipped, not zeroed. It hashes each mapped range while
 writing, prints progress every ~10 s by input bytes
 (`WRITE: progress <bytes>/<total> (<percent>%) elapsed=<elapsed>s`), then reads
 the mapped ranges back, checks the ext4 label/UUID and mounts p1 `ro,noload` to
-compare `/etc/albox-build` with the URL stamp before requesting a reboot. The
+compare `/etc/albox-platform/build` with the URL stamp before requesting a reboot. The
 MBR, SPL at 8 KiB and p2 are never opened. The console reports one outcome:
 
 - `WRITE-OK` then `REBOOT-REQUEST`: mapped ranges match the image and the build
@@ -250,7 +250,7 @@ ALBOX_REQUIRE_TARGET_BUSYBOX=1 python3 -m unittest discover \
 ```
 
 The final real-board check is manual: write a file to p2, arm and flash an
-update, boot the new image, then confirm `/etc/albox-build` matches the armed
+update, boot the new image, then confirm `/etc/albox-platform/build` matches the armed
 URL timestamp and the p2 file is still present.
 
 ## Update an inactive duo slot online
@@ -354,7 +354,7 @@ gunzip -c tmp/deploy/images/solovox-z8pro/<stamped>.wic.gz | sudo dd of=/dev/sdX
 ### Move an old 1 GiB single-layout card to the 2 GiB single layout
 
 `albox-flash` never resizes the partition table. It refuses a card whose
-`/etc/albox-rootfs-layout` is not `single` or whose p1 is not 2147483648 bytes,
+`/etc/albox-platform/rootfs-layout` is not `single` or whose p1 is not 2147483648 bytes,
 before editing extlinux or rebooting. Flash mode repeats the geometry check
 before it mounts, fetches or writes p1. To migrate an existing 1 GiB card, copy
 the whole stamped single-layout WIC with the matching `.wic.bmap` from a PC as
@@ -390,8 +390,8 @@ duo and single stamps and their SHA-256 hashes).
 
    Use `gunzip -c ... | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync`
    only if `bmaptool` is unavailable. Boot the card and record the serial console
-   showing `state=selected-A`, `/etc/albox-rootfs-layout` = `duo`, and
-   `/etc/albox-build` equal to the duo stamp. Write a marker to the data
+   showing `state=selected-A`, `/etc/albox-platform/rootfs-layout` = `duo`, and
+   `/etc/albox-platform/build` equal to the duo stamp. Write a marker to the data
    partition (p4) and record it for steps 2-5.
 
 2. **Healthy slot-agnostic upgrade.** On the running duo system, preview and then
@@ -403,7 +403,7 @@ duo and single stamps and their SHA-256 hashes).
    ```
 
    Confirm `UPGRADE-OK active=A selected=B`, reboot, then record the console
-   showing `state=selected-B`, `/etc/albox-build` equal to the B payload stamp and
+   showing `state=selected-B`, `/etc/albox-platform/build` equal to the B payload stamp and
    the p4 marker still present. The A slot and p4 must be unchanged before the
    selector flip.
 
@@ -425,7 +425,7 @@ duo and single stamps and their SHA-256 hashes).
    ```
 
    Select the `flash` extlinux label when prompted; after `WRITE-OK` and
-   `REBOOT-REQUEST`, record the new `/etc/albox-build`, a 2147483648-byte p1
+   `REBOOT-REQUEST`, record the new `/etc/albox-platform/build`, a 2147483648-byte p1
    (`lsblk -b`), and the preserved p2 data marker.
 
 5. **PC migrations both ways.** For single-to-duo and duo-to-single, back up the
@@ -442,7 +442,7 @@ duo and single stamps and their SHA-256 hashes).
    ```
 
    Repeat for the reverse direction; use the `dd` fallback only if `bmaptool`
-   is unavailable. Record `/etc/albox-rootfs-layout`, the build stamp, partition
+   is unavailable. Record `/etc/albox-platform/rootfs-layout`, the build stamp, partition
    geometry and restored marker after each migration. Leave the protocol marked
    pending here until a human has run all five steps and attached serial logs.
 

@@ -172,7 +172,7 @@ verify_build_stamp() {
 		writer_step build-stamp "$WORK" "mount rc=$?"
 		return 1
 	}
-	actual=$(cat "$P1_MNT/etc/albox-build" 2>/dev/null) || actual=none
+	actual=$(cat "$P1_MNT/etc/albox-platform/build" 2>/dev/null) || actual=none
 	if build_stamp_ok "$FLASH_URL" "$P1_MNT"; then
 		rc=0
 	else

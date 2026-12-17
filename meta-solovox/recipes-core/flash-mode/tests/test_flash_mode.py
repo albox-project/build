@@ -167,7 +167,7 @@ def prepare_writer(case, ranges=WRITER_RANGES, blocks=WRITER_BLOCKS, checksums=N
     checksum = bmap_checksum(body)
     write(case["path"] / "bmap/valid.bmap", body)
     write(case["p1conf"], armed_config(checksum=checksum))
-    write(case["p1etc"] / "albox-build", url_stamp(URL) + "\n")
+    write(case["p1etc"] / "albox-platform/build", url_stamp(URL) + "\n")
     write(case["path"] / "proc/cmdline", "console=ttyS0,115200 flash_url=%s flash_bmap=%s flash_cid=%s\n" % (URL, checksum, CID))
     return checksum
 
@@ -452,7 +452,7 @@ def make_case(name, **options):
             write(case / "dev" / (disk + suffix), b"device-sentinel")
     layout = options.get("layout", "single")
     if layout is not None:
-        write(case / "etc/albox-rootfs-layout", layout + "\n")
+        write(case / "etc/albox-platform/rootfs-layout", layout + "\n")
 
     valid = bmap_text()
     write(case / "bmap/valid.bmap", valid)
@@ -526,7 +526,7 @@ exit $rc
             "ALBOX_PROC": str(case / "proc"),
             "ALBOX_DEV": str(case / "dev"),
             "ALBOX_EXTLINUX": str(case / "boot/extlinux/extlinux.conf"),
-            "ALBOX_LAYOUT_FILE": str(case / "etc/albox-rootfs-layout"),
+            "ALBOX_LAYOUT_FILE": str(case / "etc/albox-platform/rootfs-layout"),
             "ALBOX_P1_MNT": str(case / "p1"),
             "ALBOX_TMP": str(case / "work"),
             "ALBOX_TEST": "1",

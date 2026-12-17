@@ -28,7 +28,7 @@ overlay_control_validate() {
 }
 
 overlay_read_lower_id() {
-	local file="$OVERLAY_LOWER/etc/albox-overlay-lower-id"
+	local file="$OVERLAY_LOWER/etc/albox-platform/overlay-lower-id"
 	OVERLAY_ID=
 	overlay_file_ok "$file" || { overlay_fail "lower ID is missing or not a regular file"; return 1; }
 	OVERLAY_ID=$(cat "$file" 2>/dev/null) || { overlay_fail "lower ID is unreadable"; return 1; }

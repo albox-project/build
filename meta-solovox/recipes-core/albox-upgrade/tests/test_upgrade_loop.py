@@ -184,8 +184,8 @@ done
 : > "$CALLS"
 
 if [ "$OVERLAY" = 1 ]; then
-  mkdir -p "$LOWER_MNT/etc" "$CASE/proc/self"
-  printf '%s\\n' "$LOWER_ID" > "$LOWER_MNT/etc/albox-overlay-lower-id"
+  mkdir -p "$LOWER_MNT/etc/albox-platform" "$CASE/proc/self"
+  printf '%s\\n' "$LOWER_ID" > "$LOWER_MNT/etc/albox-platform/overlay-lower-id"
   printf '36 25 0:31 / / rw,relatime - overlay overlay rw,lowerdir=%s,upperdir=/data/overlay/upper,workdir=/data/overlay/work,uuid=on\\n' "$ROOT_LOWERDIR" > "$CASE/proc/self/mountinfo"
   if [ "$FOREIGN_LOWER" = 1 ]; then
     printf '39 25 0:34 / /unrelated ro,noload - ext4 /dev/mmcblk0p4 ro\\n' >> "$CASE/proc/self/mountinfo"
@@ -324,7 +324,7 @@ UPGRADE_URL="$URL"
 PATH="$CASE/bin:$PATH" ALBOX_LIB="@LIB@" ALBOX_STREAM_HELPER="$CASE/bin/albox-flash-stream" \\
   ALBOX_SYSFS="$CASE/sys" ALBOX_PROC="$CASE/proc" ALBOX_DEV=/dev ALBOX_MOUNTS=/proc/mounts \\
   ALBOX_LOWER_MNT="$LOWER_MNT" \\
-  ALBOX_ACTIVE_ETC="$CASE/active/etc" ALBOX_LAYOUT_FILE="$CASE/active/etc/albox-rootfs-layout" \\
+  ALBOX_ACTIVE_ETC="$CASE/active/etc" ALBOX_LAYOUT_FILE="$CASE/active/etc/albox-platform/rootfs-layout" \\
   ALBOX_INACTIVE_MNT="$CASE/inactive" ALBOX_P1_MNT="$CASE/p1" ALBOX_TMP="$WORK" \\
   ALBOX_IMAGE_SIZE="@SLOT_BYTES@" ALBOX_SLOT_SIZE_FILE="$CASE/no-slot-size" \\
   T586_LOOP_FAIL_SELECTOR="@FAIL_SELECTOR@" \\
@@ -527,8 +527,8 @@ def slot_payload(slot, directory):
     payload = slot_dir / name
     part = "02" if slot == "A" else "03"
     for path, content in (
-        (stage / "etc/albox-rootfs-layout", "duo\n"),
-        (stage / "etc/albox-build", STAMP + "\n"),
+        (stage / "etc/albox-platform/rootfs-layout", "duo\n"),
+        (stage / "etc/albox-platform/build", STAMP + "\n"),
         (stage / "etc/fstab", "PARTUUID=abcd1234-%s / ext4 ro,noatime 0 1\n" % part),
         (stage / "boot/vmlinuz-6.18.53-ophub", ("kernel-%s-%s\n" % (slot, STAMP)).encode() + b"K" * (42 * MIB)),
         (stage / "boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb", ("dtb-%s-%s\n" % (slot, STAMP)).encode() + b"D" * (3 * MIB)),

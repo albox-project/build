@@ -43,7 +43,7 @@
  
  case "$1" in
    start)
-+    if [ -f /etc/albox-boot-profile ] && ! albox_select_host_key; then
++    if [ -f /etc/albox-platform/boot-profile ] && ! albox_select_host_key; then
 +        echo "Dropbear skipped: persistent identity unavailable" >&2
 +        exit 0
 +    fi
@@ -54,7 +54,7 @@
  	echo "$NAME."
  	;;
    restart|force-reload)
-+    if [ -f /etc/albox-boot-profile ] && ! albox_select_host_key; then
++    if [ -f /etc/albox-platform/boot-profile ] && ! albox_select_host_key; then
 +        echo "Dropbear skipped: persistent identity unavailable" >&2
 +        exit 0
 +    fi

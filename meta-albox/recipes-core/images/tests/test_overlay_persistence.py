@@ -48,9 +48,9 @@ def check_policy(mounts, expected):
 def check_fallback(case, reason, mutation=None, profile='mp', fallback_reason=None):
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
-        for name in ('lower/proc', 'lower/sys', 'lower/dev', 'lower/etc', 'data', 'merged/opt/apps', 'bin'):
+        for name in ('lower/proc', 'lower/sys', 'lower/dev', 'lower/etc/albox-platform', 'data', 'merged/opt/apps', 'bin'):
             (path / name).mkdir(parents=True)
-        profile_path = path / 'lower/etc/albox-boot-profile'
+        profile_path = path / 'lower/etc/albox-platform/boot-profile'
         if profile == 'symlink':
             (path / 'lower/etc/profile-target').write_text('mp\n')
             profile_path.symlink_to('profile-target')
@@ -178,9 +178,9 @@ def check_state():
         path = Path(temp)
         lower = path / 'lower'
         data = path / 'data'
-        (lower / 'etc').mkdir(parents=True)
+        (lower / 'etc/albox-platform').mkdir(parents=True)
         data.mkdir()
-        (lower / 'etc/albox-overlay-lower-id').write_text(id_a + '\n')
+        (lower / 'etc/albox-platform/overlay-lower-id').write_text(id_a + '\n')
         prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
         first = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; ' +
                             'printf installed >"$OVERLAY_UPPER/opkg-marker"; printf "%s\\n" "$OVERLAY_UPPER"')
@@ -189,13 +189,13 @@ def check_state():
         second = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; '
                               'cat "$OVERLAY_UPPER/opkg-marker"')
         assert second.returncode == 0 and second.stdout.strip() == 'installed', second
-        (lower / 'etc/albox-overlay-lower-id').write_text(id_b + '\n')
+        (lower / 'etc/albox-platform/overlay-lower-id').write_text(id_b + '\n')
         changed = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; '
                                'test ! -e "$OVERLAY_UPPER/opkg-marker"; cat "$OVERLAY_DATA/overlay/root/single/active-id"')
         assert changed.returncode == 0 and changed.stdout.strip() == id_b, changed
         assert (data / f'overlay/root/single/retired/{id_a}').read_text().strip() == id_a
         assert (data / f'overlay/root/single/ids/{id_a}/upper/opkg-marker').read_text() == 'installed'
-        (lower / 'etc/albox-overlay-lower-id').write_text(id_a + '\n')
+        (lower / 'etc/albox-platform/overlay-lower-id').write_text(id_a + '\n')
         rollback = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; '
                                 'cat "$OVERLAY_UPPER/opkg-marker"')
         assert rollback.returncode == 0 and rollback.stdout.strip() == 'installed', rollback
@@ -205,9 +205,9 @@ def check_state():
         path = Path(temp)
         lower = path / 'lower'
         data = path / 'data'
-        (lower / 'etc').mkdir(parents=True)
+        (lower / 'etc/albox-platform').mkdir(parents=True)
         data.mkdir()
-        (lower / 'etc/albox-overlay-lower-id').write_text(id_a + '\n')
+        (lower / 'etc/albox-platform/overlay-lower-id').write_text(id_a + '\n')
         legacy = data / 'overlay/root/single'
         (legacy / 'upper').mkdir(parents=True)
         (legacy / 'work').mkdir()
@@ -229,7 +229,7 @@ def check_state():
         path = Path(temp)
         lower = path / 'lower'
         data = path / 'data'
-        (lower / 'etc').mkdir(parents=True)
+        (lower / 'etc/albox-platform').mkdir(parents=True)
         pair = data / 'overlay/root/single/ids' / id_a
         pair.parent.mkdir(parents=True)
         target = data / 'outside-pair'
@@ -237,7 +237,7 @@ def check_state():
         (target / 'work').mkdir()
         (target / 'upper/marker').write_text('untouched\n')
         pair.symlink_to(target, target_is_directory=True)
-        (lower / 'etc/albox-overlay-lower-id').write_text(id_a + '\n')
+        (lower / 'etc/albox-platform/overlay-lower-id').write_text(id_a + '\n')
         prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
         rejected = state_script(path, prefix + '. ./state; if overlay_select_upper; then exit 77; fi; '
                                 'test -z "${OVERLAY_UPPER:-}"')
@@ -253,11 +253,11 @@ def check_slot_symlink(mutation=None):
         lower = path / 'lower'
         data = path / 'data'
         outside = path / 'outside'
-        (lower / 'etc').mkdir(parents=True)
+        (lower / 'etc/albox-platform').mkdir(parents=True)
         (data / 'overlay/root').mkdir(parents=True)
         outside.mkdir()
         (data / 'overlay/root/single').symlink_to(outside, target_is_directory=True)
-        (lower / 'etc/albox-overlay-lower-id').write_text('single-' + 'a' * 64 + '\n')
+        (lower / 'etc/albox-platform/overlay-lower-id').write_text('single-' + 'a' * 64 + '\n')
         prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
         result = state_script(path, prefix + '. ./state; overlay_select_upper', mutation)
         assert result.returncode != 0, result
@@ -283,10 +283,10 @@ def check_lower_id_symlink(mutation=None):
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
         lower = path / 'lower'
-        (lower / 'etc').mkdir(parents=True)
+        (lower / 'etc/albox-platform').mkdir(parents=True)
         target = path / 'forged-id'
         target.write_text('single-' + 'a' * 64 + '\n')
-        (lower / 'etc/albox-overlay-lower-id').symlink_to(target)
+        (lower / 'etc/albox-platform/overlay-lower-id').symlink_to(target)
         result = state_script(path, f'OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n. ./state; overlay_read_lower_id', mutation)
         assert result.returncode != 0, result
         assert 'lower ID is missing or not a regular file' in (path / 'console').read_text()
@@ -342,9 +342,9 @@ def check_reset():
         path = Path(temp)
         lower = path / 'lower'
         data = path / 'data'
-        (lower / 'etc').mkdir(parents=True)
+        (lower / 'etc/albox-platform').mkdir(parents=True)
         data.mkdir()
-        (lower / 'etc/albox-overlay-lower-id').write_text('single-' + 'a' * 64 + '\n')
+        (lower / 'etc/albox-platform/overlay-lower-id').write_text('single-' + 'a' * 64 + '\n')
         prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
         setup = state_script(path, prefix + '. ./state; overlay_read_lower_id; overlay_select_upper; '
                              'printf installed >"$OVERLAY_UPPER/opkg-marker"; printf user >"$OVERLAY_DATA/user-marker"')
@@ -371,9 +371,9 @@ def check_reset():
         path = Path(temp)
         lower = path / 'lower'
         data = path / 'data'
-        (lower / 'etc').mkdir(parents=True)
+        (lower / 'etc/albox-platform').mkdir(parents=True)
         data.mkdir()
-        (lower / 'etc/albox-overlay-lower-id').write_text('single-' + 'a' * 64 + '\n')
+        (lower / 'etc/albox-platform/overlay-lower-id').write_text('single-' + 'a' * 64 + '\n')
         prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
         (data / 'user-marker').write_text('old')
         interrupted = state_script(
@@ -504,10 +504,10 @@ def check_soft_refused(state_mutation=None, init_mutation=None):
             path = Path(temp)
             lower = path / 'lower'
             data = path / 'data'
-            (lower / 'etc').mkdir(parents=True)
-            (lower / 'etc/albox-boot-profile').write_text('mp\n')
+            (lower / 'etc/albox-platform').mkdir(parents=True)
+            (lower / 'etc/albox-platform/boot-profile').write_text('mp\n')
             data.mkdir()
-            (lower / 'etc/albox-overlay-lower-id').write_text(id_a + '\n')
+            (lower / 'etc/albox-platform/overlay-lower-id').write_text(id_a + '\n')
             state_prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
 
             def state(body):
@@ -616,11 +616,11 @@ def check_dev_profile_boot():
         path = Path(temp)
         lower = path / 'lower'
         data = path / 'data'
-        for name in ('lower/etc', 'lower/home', 'lower/root', 'lower/proc', 'lower/sys', 'lower/dev', 'data/.overlay-control', 'bin'):
+        for name in ('lower/etc/albox-platform', 'lower/home', 'lower/root', 'lower/proc', 'lower/sys', 'lower/dev', 'data/.overlay-control', 'bin'):
             (path / name).mkdir(parents=True, exist_ok=True)
         for name in ('merged/mnt/albox-lower/home', 'merged/mnt/albox-lower/root', 'merged/opt/apps'):
             (path / name).mkdir(parents=True, exist_ok=True)
-        (lower / 'etc/albox-boot-profile').write_text('dev\n')
+        (lower / 'etc/albox-platform/boot-profile').write_text('dev\n')
         request = data / '.overlay-control/reset-request'
         request.write_text('op=factory\nnonce=queued\n')
         fakebin = path / 'bin'
@@ -676,12 +676,12 @@ def check_apps_bind_mount(mutation=None):
         lower = path / 'lower'
         data = path / 'data'
         merged = path / 'merged'
-        for name in ('lower/etc', 'lower/home', 'lower/root', 'lower/proc', 'lower/sys', 'lower/dev',
+        for name in ('lower/etc/albox-platform', 'lower/home', 'lower/root', 'lower/proc', 'lower/sys', 'lower/dev',
                      'data/.overlay-control', 'data/apps', 'bin', 'merged/mnt/albox-lower/home', 'merged/mnt/albox-lower/root',
                      'merged/opt/apps'):
             (path / name).mkdir(parents=True, exist_ok=True)
         (merged / 'opt/apps/seed').mkdir()
-        (lower / 'etc/albox-boot-profile').write_text('mp\n')
+        (lower / 'etc/albox-platform/boot-profile').write_text('mp\n')
         fakebin = path / 'bin'
         for name, body in {
             'mount': f'#!/bin/sh\necho "$*" >> {path}/mount-log\nexit 0\n',
@@ -729,9 +729,9 @@ def check_factory_apps_wipe(mutation=None):
         path = Path(temp)
         lower = path / 'lower'
         data = path / 'data'
-        (lower / 'etc').mkdir(parents=True)
+        (lower / 'etc/albox-platform').mkdir(parents=True)
         data.mkdir()
-        (lower / 'etc/albox-overlay-lower-id').write_text(id_a + '\n')
+        (lower / 'etc/albox-platform/overlay-lower-id').write_text(id_a + '\n')
         prefix = f'OVERLAY_DATA={data}; OVERLAY_LOWER={lower}; OVERLAY_SLOT=single\n'
         if mutation:
             before, after = mutation
@@ -769,9 +769,9 @@ def check_dropbear_overlay_guard(mutation=None):
         etc = path / 'etc'
         proc = path / 'proc/self'
         bin_dir = path / 'bin'
-        for directory in (etc / 'default', etc / 'dropbear', proc, bin_dir, path / 'var/run'):
+        for directory in (etc / 'default', etc / 'dropbear', etc / 'albox-platform', proc, bin_dir, path / 'var/run'):
             directory.mkdir(parents=True, exist_ok=True)
-        (etc / 'albox-boot-profile').write_text('dev\n')
+        (etc / 'albox-platform/boot-profile').write_text('dev\n')
         mounts = path / 'proc/mounts'
         mountinfo = proc / 'mountinfo'
         mounts.write_text('overlay / overlay rw,relatime 0 0\n/dev/fake /mnt/data ext4 rw,nodev,nosuid 0 0\n')
@@ -789,7 +789,7 @@ def check_dropbear_overlay_guard(mutation=None):
         source = source.replace('PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin',
                                 f'PATH={bin_dir}:/bin:/usr/bin')
         source = source.replace('/etc/default/dropbear', str(etc / 'default/dropbear'))
-        source = source.replace('/etc/albox-boot-profile', str(etc / 'albox-boot-profile'))
+        source = source.replace('/etc/albox-platform/boot-profile', str(etc / 'albox-platform/boot-profile'))
         source = source.replace('/proc/self/mountinfo', str(mountinfo)).replace('/proc/mounts', str(mounts))
         source = source.replace('/usr/sbin/dropbear', str(bin_dir / 'dropbear'))
         source = source.replace('/var/run/dropbear.pid', str(path / 'var/run/dropbear.pid'))
@@ -906,7 +906,7 @@ def check_overlay_mount_rewrite(source):
             assert entry in inittab
         assert inittab.count('::sysinit:/sbin/albox-root-mount-policy') == 1
         assert fstab.count('LABEL=boot /boot ext4 defaults 0 2') == 1
-        profile_file = root / 'etc/albox-boot-profile'
+        profile_file = root / 'etc/albox-platform/boot-profile'
         assert profile_file.exists() and profile_file.read_text() == 'dev\n'
         assert sum(line.startswith('LABEL=data ') for line in fstab.splitlines()) == 1
         assert '/rootfs-B' not in fstab
@@ -933,12 +933,12 @@ def check_profile_lower_id_separation():
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         etc = root / 'etc'
-        etc.mkdir()
+        (etc / 'albox-platform').mkdir(parents=True)
         (etc / 'config').write_text('same lower contents\n')
         helper = ROOT / 'meta-albox/recipes-core/images/files/albox-overlay-lower-id.py'
         values = []
         for profile in ('mp', 'dev'):
-            (etc / 'albox-boot-profile').write_text(profile + '\n')
+            (etc / 'albox-platform/boot-profile').write_text(profile + '\n')
             result = subprocess.run([sys.executable, str(helper), str(root), 'duo'],
                                     capture_output=True, text=True, check=True)
             values.append(result.stdout.strip())
@@ -1012,11 +1012,11 @@ def main():
         assert evidence in (init + adapter)
         check_fallback(case, evidence)
         print(f'PASS overlay fallback: {case}; no data mount; lower unchanged')
-    check_fallback('missing-profile', 'missing or invalid /etc/albox-boot-profile', profile=None)
-    check_fallback('invalid-profile', 'missing or invalid /etc/albox-boot-profile', profile='invalid')
-    check_fallback('symlink-profile', 'missing or invalid /etc/albox-boot-profile', profile='symlink')
+    check_fallback('missing-profile', 'missing or invalid /etc/albox-platform/boot-profile', profile=None)
+    check_fallback('invalid-profile', 'missing or invalid /etc/albox-platform/boot-profile', profile='invalid')
+    check_fallback('symlink-profile', 'missing or invalid /etc/albox-platform/boot-profile', profile='symlink')
     mutation_killed('profile validation', lambda: check_fallback(
-        'invalid-profile', 'missing or invalid /etc/albox-boot-profile',
+        'invalid-profile', 'missing or invalid /etc/albox-platform/boot-profile',
         ('case "$BOOT_PROFILE" in mp|dev) ;; *) return 1 ;; esac',
          'case "$BOOT_PROFILE" in mp|dev|invalid) ;; *) return 1 ;; esac'), profile='invalid',
         fallback_reason='missing LABEL=data'))
@@ -1045,7 +1045,7 @@ def main():
     mutation_killed('selector ro', lambda: assert_selector_ro(mutated_awk, SINGLE_CONF.read_text().replace(' ro ', ' rw ')))
 
     assert 'albox_overlay_write_lower_id' in common and 'albox-overlay-lower-id.py' in common
-    assert '/etc/albox-overlay-lower-id' in common
+    assert '/etc/albox-platform/overlay-lower-id' in common
     assert 'ROOTFS_POSTPROCESS_COMMAND:append = " ${@\'albox_overlay_write_lower_id;' in common
     assert 'do_rootfs[file-checksums] += "${ALBOX_OVERLAY_FILES_DIR}/albox-overlay-lower-id.py:True"' in common
     assert 'do_rootfs[vardeps] += "ALBOX_OVERLAY_ID_SLOT ALBOX_OVERLAY_ENABLED"' in common
@@ -1061,8 +1061,8 @@ def main():
     check_lower_id_symlink()
     check_legacy_lower_id_rejected()
     mutation_killed('removed legacy lower-ID fallback', lambda: check_legacy_lower_id_rejected((
-        'local file="$OVERLAY_LOWER/etc/albox-overlay-lower-id"\n\tOVERLAY_ID=',
-        'local file="$OVERLAY_LOWER/etc/albox-overlay-lower-id"\n\t[ -f "$file" ] || file="$OVERLAY_LOWER/etc/' + ('albox-' + 'mp-lower-id') + '"\n\tOVERLAY_ID=')))
+        'local file="$OVERLAY_LOWER/etc/albox-platform/overlay-lower-id"\n\tOVERLAY_ID=',
+        'local file="$OVERLAY_LOWER/etc/albox-platform/overlay-lower-id"\n\t[ -f "$file" ] || file="$OVERLAY_LOWER/etc/' + ('albox-' + 'mp-lower-id') + '"\n\tOVERLAY_ID=')))
     check_unconfirmed_factory()
     mutation_killed('symlinked slot directory', lambda: check_slot_symlink((
         '[ -d "$1" ] && [ ! -L "$1" ] || return 1',
@@ -1123,9 +1123,9 @@ def main():
 def _check_dd_conv_init(mutation=None):
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
-        for name in ('lower/proc', 'lower/sys', 'lower/dev', 'lower/etc', 'data', 'merged/opt/apps', 'bin'):
+        for name in ('lower/proc', 'lower/sys', 'lower/dev', 'lower/etc/albox-platform', 'data', 'merged/opt/apps', 'bin'):
             (path / name).mkdir(parents=True)
-        (path / 'lower/etc/albox-boot-profile').write_text('mp\n')
+        (path / 'lower/etc/albox-platform/boot-profile').write_text('mp\n')
         fakebin = path / 'bin'
         (fakebin / 'mount').write_text('#!/bin/sh\nexit 0\n')
         (fakebin / 'umount').write_text('#!/bin/sh\nexit 0\n')
@@ -1275,7 +1275,7 @@ def check_rootfs_tarball(tar_path):
         assert any(line.split()[:3] == ['tmpfs', '/run', 'tmpfs'] for line in fstab_text.splitlines() if line.strip() and not line.strip().startswith('#'))
         toverlay_lines = [l.split() for l in fstab_text.splitlines() if l.split()[1:2] == ['/tmp']]
         assert toverlay_lines == [['tmpfs', '/tmp', 'tmpfs', 'mode=1777,nodev,nosuid', '0', '0']], toverlay_lines
-        profile = members.get('etc/albox-boot-profile')
+        profile = members.get('etc/albox-platform/boot-profile')
         assert profile is not None and tf.extractfile(profile).read().decode().strip() in ('mp', 'dev')
         if tf.extractfile(profile).read().decode().strip() == 'dev':
             autostart = members.get('etc/rc5.d/S50dropbear')
