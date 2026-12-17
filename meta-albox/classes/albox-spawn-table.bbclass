@@ -20,7 +20,7 @@ python albox_generate_spawn_table() {
         table = generator.generate(apps_root) if os.path.isdir(apps_root) else ''
     except Exception as error:
         bb.fatal('albox-spawn-table: %s' % error)
-    target = os.path.join(image_root, 'etc/albox/spawn.table')
+    target = os.path.join(image_root, 'etc/albox-dispatch/spawn.table')
     os.makedirs(os.path.dirname(target), exist_ok=True)
     with open(target, 'w', encoding='utf-8') as stream:
         stream.write(table)

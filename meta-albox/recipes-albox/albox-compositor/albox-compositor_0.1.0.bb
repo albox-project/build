@@ -5,12 +5,12 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 SRC_URI = "git://github.com/lulkien/albox-compositor.git;protocol=https;branch=main \
            file://compositor.toml \
            file://compositor-managed.toml"
-SRCREV = "62c5cb28b4e72b4033f1c6841dccabc0441c10a3"
+SRCREV = "1952c56ee77e67584fe1717074abe6e416947962"
 SRCREV_albox-ipc = "b1ad625239705bd519aaaf1ee21141a031398961"
 SRCREV_FORMAT = "default_albox-ipc"
 S = "${WORKDIR}/git"
 
-export ALBOX_GIT_HASH = "62c5cb28b4e72b4033f1c6841dccabc0441c10a3"
+export ALBOX_GIT_HASH = "1952c56ee77e67584fe1717074abe6e416947962"
 
 inherit cargo pkgconfig cargo-update-recipe-crates
 
@@ -29,11 +29,11 @@ do_configure:append() {
 do_install:append() {
     install -d ${D}${bindir}
     install -m 0755 ${B}/target/${TARGET_SYS}/release/albox-compositor ${D}${bindir}/albox-compositor
-    install -d ${D}${sysconfdir}/albox
-    install -m 0644 ${WORKDIR}/compositor.toml ${D}${sysconfdir}/albox/compositor.toml
-    install -m 0644 ${WORKDIR}/compositor-managed.toml ${D}${sysconfdir}/albox/compositor-managed.toml
+    install -d ${D}${sysconfdir}/albox-compositor
+    install -m 0644 ${WORKDIR}/compositor.toml ${D}${sysconfdir}/albox-compositor/compositor.toml
+    install -m 0644 ${WORKDIR}/compositor-managed.toml ${D}${sysconfdir}/albox-compositor/compositor-managed.toml
 }
 
-FILES:${PN} += "${sysconfdir}/albox/compositor.toml ${sysconfdir}/albox/compositor-managed.toml"
+FILES:${PN} += "${sysconfdir}/albox-compositor/compositor.toml ${sysconfdir}/albox-compositor/compositor-managed.toml"
 
 BBCLASSEXTEND = "native"

@@ -24,7 +24,7 @@ SUPERVISE = ROOT / "meta-albox/recipes-core/albox-managed-init/files/albox-super
 RECIPE = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 BUSYBOX = shutil.which("busybox")
 needs_busybox = pytest.mark.skipif(BUSYBOX is None, reason="busybox not installed")
-PIN = "62c5cb28b4e72b4033f1c6841dccabc0441c10a3"
+PIN = "1952c56ee77e67584fe1717074abe6e416947962"
 SEAMS = {"as_root", "as_sys", "as_app", "user_uid", "proc_status", "sock_stat",
          "now_ms", "tty_evidence"}
 ROLES = ("seatd", "spawn", "registry", "compositor", "dispatcher")
@@ -573,19 +573,19 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
     work = tmp_path / "w"
     work.mkdir()
     run, etc, binp, fix, shims, state = (work / n for n in ("run", "etc", "bin", "fixture", "shims", "state"))
-    for d in (run, etc / "albox", etc / "albox-platform", etc / "init.d", binp, fix, shims, state):
+    for d in (run, etc / "albox-compositor", etc / "albox-dispatch", etc / "albox-platform", etc / "init.d", binp, fix, shims, state):
         d.mkdir(parents=True)
     stub = work / "stub.py"
     stub.write_text(STUB)
     py = os.path.realpath(sys.executable)
     (etc / "albox-platform/build").write_text("build-1\n")
     (etc / "inittab").write_text("::sysinit:/bin/true\n")
-    (etc / "albox/compositor-managed.toml").write_text("managed = true\n")
+    (etc / "albox-compositor/compositor-managed.toml").write_text("managed = true\n")
     # Distinct argv0 per test: the fixture is a symlink to the interpreter.
     fixture = fix / "launcher-fixture"
     fixture.symlink_to(py)
     (fix / "app.toml").write_text(f'id = "launcher-fixture"\ncommand = "{fix}/launcher-fixture"\n')
-    (etc / "albox/spawn.table").write_text(f"launcher-fixture\t{fixture}\n")
+    (etc / "albox-dispatch/spawn.table").write_text(f"launcher-fixture\t{fixture}\n")
     for role in ("seatd", "compositor", "dispatcher"):
         (binp / ("albox-" + role if role != "seatd" else "seatd")).write_text(
             WRAPPER.format(py=py, stub=stub, role=role))
@@ -709,7 +709,11 @@ def test_smoke_syntax_and_pins():
                     'FIXTURE_PATH=${FIXTURE_PATH:-/usr/apps/launcher-fixture/launcher-fixture}',
                     'PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}', "SEAM_EXEC=${SEAM_EXEC:-}"):
         assert default in script
-    assert "5138d25" in script
+    assert "a4ea1b7b1ba2b0472970d9c3d6a1a065c9cf79a9" in script
+    assert "$ETC_DIR/albox-dispatch/spawn.table" in script
+    assert "$ETC_DIR/albox-compositor/compositor-managed.toml" in script
+    assert "$ETC_DIR/" + "albox/spawn.table" not in script
+    assert "$ETC_DIR/" + "albox/compositor-managed.toml" not in script
     assert "GRAPHICS_SMOKE_PARTIAL" not in script and "GRAPHICS_SMOKE_OK" in script and "check_managed_contract" not in script
     seams = subprocess.run(["rg", "-n", r"su -s|/proc/|kill -0|kill -KILL", str(SCRIPT)],
                            text=True, capture_output=True).stdout.splitlines()
@@ -1056,7 +1060,7 @@ def supervisor(work):
 
 
 def no_table_line(work):
-    (work / "etc/albox/spawn.table").write_text("")
+    (work / "etc/albox-dispatch/spawn.table").write_text("")
 
 
 def no_dispatcher(work):
@@ -1064,7 +1068,7 @@ def no_dispatcher(work):
 
 
 def no_config(work):
-    (work / "etc/albox/compositor-managed.toml").unlink()
+    (work / "etc/albox-compositor/compositor-managed.toml").unlink()
 
 
 def not_executable(work):

@@ -27,14 +27,14 @@ def write_app(apps: Path, dirname: str, app_id: str, command: str) -> None:
 
 
 def test_pinned_dispatcher_revision() -> None:
-    assert 'SRCREV = "5138d254ffcea6ac76eb602536d813b8e3f298a5"' in RECIPE.read_text()
+    assert 'SRCREV = "a4ea1b7b1ba2b0472970d9c3d6a1a065c9cf79a9"' in RECIPE.read_text()
 
 
 def test_spawn_table_matches_spawn_core_format(tmp_path: Path) -> None:
     apps = tmp_path / "usr/apps"
     write_app(apps, "launcher-fixture", "launcher-fixture", "/usr/apps/launcher-fixture/run --demo")
     write_app(apps, "alpha-app", "alpha-app", "/usr/apps/alpha-app/start arg")
-    output = tmp_path / "etc/albox/spawn.table"
+    output = tmp_path / "etc/albox-dispatch/spawn.table"
     result = subprocess.run(
         [sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True
     )
@@ -91,7 +91,7 @@ def test_rootfs_class_generates_aggregate_table(tmp_path: Path) -> None:
     write_app(apps, "launcher-fixture", "launcher-fixture", "/usr/apps/launcher-fixture/run")
     write_app(apps, "alpha-app", "alpha-app", "/usr/apps/alpha-app/start")
     run_rootfs_task(tmp_path / "image")
-    table = tmp_path / "image/etc/albox/spawn.table"
+    table = tmp_path / "image/etc/albox-dispatch/spawn.table"
     assert table.read_text() == (
         "alpha-app\t/usr/apps/alpha-app/start\n"
         "launcher-fixture\t/usr/apps/launcher-fixture/run\n"
@@ -103,7 +103,7 @@ def test_rootfs_class_generates_aggregate_table(tmp_path: Path) -> None:
 def test_rootfs_class_writes_empty_table_without_apps_dir(tmp_path: Path) -> None:
     image = tmp_path / "image"
     run_rootfs_task(image)
-    table = image / "etc/albox/spawn.table"
+    table = image / "etc/albox-dispatch/spawn.table"
     assert table.read_text() == ""
     assert table.stat().st_mode & 0o777 == 0o644
     print("ROOTFS_SPAWN_TABLE_EMPTY PASS")
@@ -119,7 +119,9 @@ def test_rootfs_class_fails_on_mismatched_app_id(tmp_path: Path) -> None:
 def test_recipe_and_class_wiring_and_no_old_launcher() -> None:
     recipe = RECIPE.read_text()
     spawn_class = SPAWN_CLASS.read_text()
-    assert "/etc/albox/spawn.table" not in recipe
+    assert "/etc/albox-dispatch/spawn.table" not in recipe
+    assert "etc/albox-dispatch/spawn.table" in spawn_class
+    assert "etc/" + "albox/spawn.table" not in spawn_class
     assert "ROOTFS_POSTPROCESS_COMMAND:append" in spawn_class
     assert "do_rootfs[file-checksums]" in spawn_class
     all_files = [path for path in RECIPE_DIR.rglob("*") if path.is_file()]

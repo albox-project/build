@@ -5,7 +5,7 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;branch=main \
            file://app.toml \
            file://icon.svg"
-SRCREV = "5138d254ffcea6ac76eb602536d813b8e3f298a5"
+SRCREV = "a4ea1b7b1ba2b0472970d9c3d6a1a065c9cf79a9"
 SRCREV_albox-ipc = "b1ad625239705bd519aaaf1ee21141a031398961"
 SRCREV_FORMAT = "default_albox-ipc"
 S = "${WORKDIR}/git"

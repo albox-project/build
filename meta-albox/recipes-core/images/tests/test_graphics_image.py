@@ -12,7 +12,7 @@ SIMPLE = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics.bb"
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
-COMMIT = '62c5cb28b4e72b4033f1c6841dccabc0441c10a3'
+COMMIT = '1952c56ee77e67584fe1717074abe6e416947962'
 IPC_REV = 'b1ad625239705bd519aaaf1ee21141a031398961'
 
 def test_graphics_image_composition():
@@ -150,9 +150,10 @@ def test_compositor_ships_managed_config():
 
     assert 'file://compositor-managed.toml' in text
 
-    assert '${D}${sysconfdir}/albox/compositor-managed.toml' in text
+    assert '${D}${sysconfdir}/albox-compositor/compositor-managed.toml' in text
 
-    assert '${sysconfdir}/albox/compositor-managed.toml' in text.split('FILES:${PN} +=', 1)[1]
+    assert '${sysconfdir}/albox-compositor/compositor-managed.toml' in text.split('FILES:${PN} +=', 1)[1]
+    assert '${sysconfdir}/' + 'albox/' not in text
 
     config = tomllib.loads((COMPOSITOR.parent / 'files/compositor-managed.toml').read_text())
 
@@ -182,7 +183,8 @@ def test_compositor_ships_roleless_default_config():
 
     assert 'file://compositor.toml' in text
 
-    assert '${D}${sysconfdir}/albox/compositor.toml' in text
+    assert '${D}${sysconfdir}/albox-compositor/compositor.toml' in text
+    assert '${sysconfdir}/' + 'albox/' not in text
 
     cfg = tomllib.loads((COMPOSITOR.parent / 'files/compositor.toml').read_text())
 

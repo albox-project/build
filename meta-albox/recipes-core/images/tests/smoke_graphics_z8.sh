@@ -1,8 +1,8 @@
 #!/bin/sh
 # Board-only managed runtime proof. Stream over SSH; never install this file.
 set -u
-COMPOSITOR_PIN=62c5cb28b4e72b4033f1c6841dccabc0441c10a3
-DISPATCHER_PIN=5138d254ffcea6ac76eb602536d813b8e3f298a5
+COMPOSITOR_PIN=1952c56ee77e67584fe1717074abe6e416947962
+DISPATCHER_PIN=a4ea1b7b1ba2b0472970d9c3d6a1a065c9cf79a9
 FIXTURE_ERR_LOG=${FIXTURE_ERR_LOG:-/tmp/launcher-fixture.err}
 # Dispatcher backoff and crash-loop behavior remains unchanged from 4854d8a.
 FAST_FAILURE_S=${FAST_FAILURE_S:-10}
@@ -62,8 +62,8 @@ preflight(){
  [ -x "$BIN_DIR/albox-compositor" ] && [ -x "$BIN_DIR/albox-dispatcher" ] || fail 'missing compositor or dispatcher'
  check_version
  [ "$(user_uid albox)" = 1500 ] && [ "$(user_uid albox-sys)" = 1501 ] || fail 'managed user uid mismatch'
- grep -qxF "launcher-fixture$(printf '\t')$FIXTURE_PATH" "$ETC_DIR/albox/spawn.table" || fail 'spawn.table fixture entry missing'
- [ -r "$ETC_DIR/albox/compositor-managed.toml" ] || fail 'managed compositor config missing'
+ grep -qxF "launcher-fixture$(printf '\t')$FIXTURE_PATH" "$ETC_DIR/albox-dispatch/spawn.table" || fail 'spawn.table fixture entry missing'
+ [ -r "$ETC_DIR/albox-compositor/compositor-managed.toml" ] || fail 'managed compositor config missing'
  [ -x "${FAKE_REGISTRY:-}" ] || fail 'FAKE_REGISTRY must name an executable dev registry'
  case "$FAKE_REGISTRY" in /usr/*|/etc/*) fail 'FAKE_REGISTRY must be outside /usr and /etc' ;; esac
  case "$FAKE_REGISTRY" in "$RUN_ROOT"/*) ;; *) fail 'FAKE_REGISTRY must be under RUN_ROOT' ;; esac
@@ -121,10 +121,10 @@ start_stack(){
  deadline=$(( $(now_ms) + STOP_WAIT_S*1000 )); while [ ! -S "$RUN_ROOT/seatd.sock" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done
  [ -S "$RUN_ROOT/seatd.sock" ] || fail 'seatd socket missing'
  [ "$(sock_stat "$RUN_ROOT/seatd.sock")" = 'root:seatd 770' ] || fail 'seatd socket group mismatch'
- start_daemon spawn as_root "$BIN_DIR/albox-spawn" --socket "$SPAWN" --table "$ETC_DIR/albox/spawn.table" --client-uid 1501
+ start_daemon spawn as_root "$BIN_DIR/albox-spawn" --socket "$SPAWN" --table "$ETC_DIR/albox-dispatch/spawn.table" --client-uid 1501
  start_registry normal launcher-fixture
  CONTENT_START_OFFSET=$(log_offset "$RUN_DIR/compositor.log")
- start_daemon compositor as_sys "ALBOX_COMPOSITOR_CONFIG=$ETC_DIR/albox/compositor-managed.toml LIBSEAT_BACKEND=seatd XDG_RUNTIME_DIR=$XDG exec $BIN_DIR/albox-compositor"
+ start_daemon compositor as_sys "ALBOX_COMPOSITOR_CONFIG=$ETC_DIR/albox-compositor/compositor-managed.toml LIBSEAT_BACKEND=seatd XDG_RUNTIME_DIR=$XDG exec $BIN_DIR/albox-compositor"
  COMP_START=$(now_ms)
  start_dispatcher
  # A daemon binds its socket after it has dropped privileges, so waiting here makes the uid and socket checks race-free.
