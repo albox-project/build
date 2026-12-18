@@ -1,0 +1,5 @@
+[properties.launcher_id]
+type = "string"
+persistence = "persistent"
+default = "launcher-fixture"
+write_access = "root"

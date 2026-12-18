@@ -3,7 +3,7 @@ LICENSE = "Unlicense"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 
 SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;branch=main"
-SRCREV = "a4ea1b7b1ba2b0472970d9c3d6a1a065c9cf79a9"
+SRCREV = "027db5616c9d20500ee63bd36c9df4852ac70c90"
 SRCREV_albox-ipc = "b1ad625239705bd519aaaf1ee21141a031398961"
 SRCREV_FORMAT = "default_albox-ipc"
 S = "${WORKDIR}/git"

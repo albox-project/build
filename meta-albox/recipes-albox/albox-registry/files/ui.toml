@@ -1,0 +1,8 @@
+[properties.language]
+type = "enum"
+persistence = "persistent"
+default = "en"
+write_access = "app"
+
+[properties.language.allowed]
+values = ["en", "vi"]

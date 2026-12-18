@@ -27,7 +27,15 @@ def write_app(apps: Path, dirname: str, app_id: str, command: str) -> None:
 
 
 def test_pinned_dispatcher_revision() -> None:
-    assert 'SRCREV = "a4ea1b7b1ba2b0472970d9c3d6a1a065c9cf79a9"' in RECIPE.read_text()
+    text = RECIPE.read_text()
+    assert 'SRCREV = "027db5616c9d20500ee63bd36c9df4852ac70c90"' in text
+    assert "file://session.toml" in text
+    assert "${D}${sysconfdir}/albox-preference/session.toml" in text
+    declaration = tomllib.loads((RECIPE_DIR / "files/session.toml").read_text())
+    assert declaration["properties"]["launcher_id"] == {
+        "type": "string", "persistence": "persistent",
+        "default": "launcher-fixture", "write_access": "root",
+    }
 
 
 def test_spawn_table_matches_spawn_core_format(tmp_path: Path) -> None:

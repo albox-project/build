@@ -3,6 +3,8 @@
 # Test-only relocation for exercising this script without changing host /run.
 RUN_ROOT=${ALBOX_SUPERVISE_RUN_ROOT:-/run}
 BIN_DIR=${ALBOX_SUPERVISE_BIN_DIR:-/usr/bin}
+DATA_ROOT=${ALBOX_SUPERVISE_DATA_ROOT:-/mnt/data}
+PROC_MOUNTS=${ALBOX_SUPERVISE_PROC_MOUNTS:-/proc/mounts}
 STOP_FLAG="$RUN_ROOT/albox/stop"
 RESPAWN_LIMIT=${ALBOX_SUPERVISE_RESPAWN_LIMIT:-5}
 
@@ -17,6 +19,7 @@ run_daemon() {
     case $name in
         seatd) exec "$BIN_DIR/seatd" -g seatd ;;
         albox-compositor) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-compositor" ;;
+        albox-registry) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-registry serve --db $DATA_ROOT/albox/registry/registry.db --socket $RUN_ROOT/albox/registry.sock --dispatcher-socket $RUN_ROOT/albox/dispatcher.sock" ;;
         albox-dispatcher) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-dispatcher" ;;
         albox-spawn)
             echo -500 > /proc/self/oom_score_adj 2>/dev/null || :
@@ -48,12 +51,20 @@ supervise_one() {
 # albox-spawn's socket directory must remain root-owned per the S3 review.
 mkdir -p "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher" "$RUN_ROOT/albox-spawn"
 chown albox-sys:albox-sys "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
-chmod 0750 "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
+chmod 0751 "$RUN_ROOT/albox"
+chmod 0750 "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
+
+if awk -v m="$DATA_ROOT" '$2 == m { found=1 } END { exit !found }' "$PROC_MOUNTS"; then
+    mkdir -p "$DATA_ROOT/albox/registry"
+    chown albox-sys:albox-sys "$DATA_ROOT/albox/registry"
+    chmod 0700 "$DATA_ROOT/albox/registry"
+fi
 chown root:root "$RUN_ROOT/albox-spawn"
 chmod 0755 "$RUN_ROOT/albox-spawn"
 
 supervise_one seatd &
 supervise_one albox-compositor &
+supervise_one albox-registry &
 supervise_one albox-dispatcher &
 supervise_one albox-spawn &
 wait

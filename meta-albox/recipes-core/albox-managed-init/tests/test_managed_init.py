@@ -18,34 +18,47 @@ def _fake_bin(directory: pathlib.Path, name: str, body: str) -> None:
     path.chmod(0o755)
 
 
-def _run_wrapper(tmp_path: pathlib.Path, *, stop: bool = False, limit: int = 3):
+def _run_wrapper(tmp_path: pathlib.Path, *, stop: bool = False, limit: int = 3, mounted: bool = True):
     run_root = tmp_path / "run"
     bin_dir = tmp_path / "bin"
     (run_root / "albox").mkdir(parents=True)
     bin_dir.mkdir()
     if stop:
         (run_root / "albox/stop").touch()
-    for name in ("seatd", "albox-compositor", "albox-dispatcher", "albox-spawn"):
+    for name in ("seatd", "albox-compositor", "albox-registry", "albox-dispatcher", "albox-spawn"):
         _fake_bin(bin_dir, name, f'echo start >> "{tmp_path}/{name}.log"\nexit 1\n')
+    _fake_bin(bin_dir, "chown", "exit 0\n")
+    data_root = tmp_path / "data"
+    data_root.mkdir()
+    proc_mounts = tmp_path / "mounts"
+    proc_mounts.write_text(f"/dev/test {data_root} ext4 rw 0 0\n" if mounted else "")
     # The fake su executes only the shell command supplied by this fixed wrapper.
     _fake_bin(bin_dir, "su", 'while [ "$1" != "-c" ]; do shift; done; shift; exec /bin/sh -c "$1"\n')
     env = {
         "PATH": f"{bin_dir}:/usr/bin:/bin",
         "ALBOX_SUPERVISE_RUN_ROOT": str(run_root),
         "ALBOX_SUPERVISE_BIN_DIR": str(bin_dir),
+        "ALBOX_SUPERVISE_DATA_ROOT": str(data_root),
+        "ALBOX_SUPERVISE_PROC_MOUNTS": str(proc_mounts),
         "ALBOX_SUPERVISE_RESPAWN_LIMIT": str(limit),
     }
-    return subprocess.run(
+    result = subprocess.run(
         [BUSYBOX, "sh", str(RECIPE / "files/albox-supervise")],
         env=env, capture_output=True, text=True, timeout=15,
-    ), tmp_path
+    )
+    result.data_root = data_root
+    result.run_root = run_root
+    return result, tmp_path
 
 
 def test_supervise_storm_limit(tmp_path: pathlib.Path) -> None:
     result, root = _run_wrapper(tmp_path, limit=3)
     assert result.returncode == 0, result.stderr
-    for name in ("seatd", "albox-compositor", "albox-dispatcher", "albox-spawn"):
+    for name in ("seatd", "albox-compositor", "albox-registry", "albox-dispatcher", "albox-spawn"):
         assert len((root / f"{name}.log").read_text().splitlines()) == 3
+    assert (result.run_root / "albox").stat().st_mode & 0o777 == 0o751
+    registry_dir = result.data_root / "albox/registry"
+    assert registry_dir.is_dir() and registry_dir.stat().st_mode & 0o777 == 0o700
     print("SUPERVISE_STORM_LIMIT PASS")
 
 
@@ -54,6 +67,13 @@ def test_supervise_stop_flag(tmp_path: pathlib.Path) -> None:
     assert result.returncode == 0, result.stderr
     assert not list(root.glob("*.log"))
     print("SUPERVISE_STOP_FLAG PASS")
+
+
+def test_registry_data_directory_requires_mounted_data(tmp_path: pathlib.Path) -> None:
+    result, _ = _run_wrapper(tmp_path, limit=1, mounted=False)
+    assert result.returncode == 0, result.stderr
+    assert not (result.data_root / "albox/registry").exists()
+    print("REGISTRY_DATA_MOUNT_GATE PASS")
 
 
 def test_getty_tty1_fragment() -> None:
