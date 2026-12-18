@@ -1,11 +1,11 @@
 # Graphics Z8 smoke test
 
 This script is streamed to the Solovox Z8Pro and is not installed in the image.
-Before running it, copy a development build of `fake-registry` to
-`/run/fake-registry`. The invocation is:
+The smoke uses the target-installed `albox-registry` and `fcntl-lock`; it does
+not stage host binaries. The invocation is:
 
 ```sh
-ssh root@<z8> 'EXPECTED_BUILD=<stamp> EXPECTED_COMPOSITOR_HASH=1952c56ee77e67584fe1717074abe6e416947962 FAKE_REGISTRY=/run/fake-registry sh -s' < smoke_graphics_z8.sh
+ssh root@<z8> 'EXPECTED_BUILD=<stamp> EXPECTED_COMPOSITOR_HASH=1952c56ee77e67584fe1717074abe6e416947962 sh -s' < smoke_graphics_z8.sh
 ```
 
 Connect a USB keyboard and watch HDMI throughout the run. When prompted, press
@@ -33,7 +33,9 @@ Board markers: `BUILD_OK`, `PACKAGES_OK`, `PREFLIGHT_OK`, `MANAGED_UIDS_OK`,
 `FIXTURE_FIRST_BUFFER PASS`, `MANAGED_LABEL_DENY PASS`,
 `SPAWN_KILL_ON_DISCONNECT PASS`, `APP_REAP PASS`, `LAUNCHER_BACKOFF_TIMING`,
 `LAUNCHER_BACKOFF PASS`, `LAUNCHER_CRASH_LOOP_ERROR PASS`,
-`NO_FALLBACK_ERROR PASS`, `MANIFEST_ONLY PASS`, `RECOVERY_STOP_FLAG PASS`,
+`REGISTRY_PERSISTENCE PASS`, `NO_START_CYCLE PASS`, `NO_FALLBACK_ERROR PASS` (corrupt, locked, bad/conflicting declaration, type
+mismatch, unknown key and unknown launcher id), `MANIFEST_ONLY PASS`,
+`RECOVERY_STOP_FLAG PASS`,
 `RECOVERY_TTY PASS`, `CLEAN_STOP PASS`, ending with
 `GRAPHICS_SMOKE_OK build=<stamp>`.
 
@@ -68,6 +70,11 @@ driver replaces only the board seams (`as_root`, `as_sys`, `as_app`, `user_uid`,
 rest run unchanged. Each failure row flips one stub behaviour and expects exactly
 one `SMOKE_FAIL`; every run must leave no stub or fixture process behind. It is
 not board proof.
+
+Preflight verifies the grouped `/etc/albox-platform`, `/etc/albox-compositor`
+and `/etc/albox-dispatch` configuration, preference declarations and absence of
+legacy `/etc/albox`. Registry data stays below the smoke `$RUN_DIR`; it never
+touches `/mnt/data/albox/registry/registry.db`.
 
 The managed-init supervisor is not a prerequisite: this test starts each daemon
 itself and refuses to race an enabled supervisor.

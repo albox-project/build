@@ -56,17 +56,16 @@ check_version(){
 }
 preflight(){
  [ "$(user_id)" = 0 ] || fail 'run as root'
- for p in albox-compositor albox-dispatcher albox-launcher-fixture albox-managed-init seatd; do
+ for p in albox-compositor albox-dispatcher albox-launcher-fixture albox-managed-init albox-registry seatd; do
   opkg status "$p" 2>/dev/null | grep -q '^Status: install ok installed$' || fail "package not installed: $p"
  done
- [ -x "$BIN_DIR/albox-compositor" ] && [ -x "$BIN_DIR/albox-dispatcher" ] || fail 'missing compositor or dispatcher'
+ [ -x "$BIN_DIR/albox-compositor" ] && [ -x "$BIN_DIR/albox-dispatcher" ] && [ -x "$BIN_DIR/albox-registry" ] && [ -x "$BIN_DIR/fcntl-lock" ] || fail 'missing compositor, dispatcher, registry, or lock helper'
+ [ -r "$ETC_DIR/albox-preference/ui.toml" ] && [ -r "$ETC_DIR/albox-preference/session.toml" ] || fail 'preference declarations missing'
+ [ ! -e "$ETC_DIR/albox" ] || fail 'legacy /etc/albox exists'
  check_version
  [ "$(user_uid albox)" = 1500 ] && [ "$(user_uid albox-sys)" = 1501 ] || fail 'managed user uid mismatch'
  grep -qxF "launcher-fixture$(printf '\t')$FIXTURE_PATH" "$ETC_DIR/albox-dispatch/spawn.table" || fail 'spawn.table fixture entry missing'
  [ -r "$ETC_DIR/albox-compositor/compositor-managed.toml" ] || fail 'managed compositor config missing'
- [ -x "${FAKE_REGISTRY:-}" ] || fail 'FAKE_REGISTRY must name an executable dev registry'
- case "$FAKE_REGISTRY" in /usr/*|/etc/*) fail 'FAKE_REGISTRY must be outside /usr and /etc' ;; esac
- case "$FAKE_REGISTRY" in "$RUN_ROOT"/*) ;; *) fail 'FAKE_REGISTRY must be under RUN_ROOT' ;; esac
  grep -q albox-supervise "$ETC_DIR/inittab" 2>/dev/null && fail 'managed supervisor is enabled; refuse to race init'
  [ -z "$(fixture_pids)" ] || fail 'fixture already running'
  for p in albox-supervise albox-compositor albox-dispatcher albox-spawn simple-graphics-controller; do pidof "$p" >/dev/null 2>&1 && fail "already running: $p"; done
@@ -83,7 +82,7 @@ setup_runtime(){
  RUNTIME_CREATED=1
  mkdir -p "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher" "$RUN_ROOT/albox-spawn"
  chown albox-sys:albox-sys "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
- chmod 0750 "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
+ chmod 0751 "$RUN_ROOT/albox"; chmod 0750 "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
  chown root:root "$RUN_ROOT/albox-spawn"; chmod 0755 "$RUN_ROOT/albox-spawn"
  XDG=$RUN_DIR/xdg; mkdir "$XDG"; chown albox-sys:albox-sys "$XDG"; chmod 0700 "$XDG"
 }
@@ -122,7 +121,8 @@ start_stack(){
  [ -S "$RUN_ROOT/seatd.sock" ] || fail 'seatd socket missing'
  [ "$(sock_stat "$RUN_ROOT/seatd.sock")" = 'root:seatd 770' ] || fail 'seatd socket group mismatch'
  start_daemon spawn as_root "$BIN_DIR/albox-spawn" --socket "$SPAWN" --table "$ETC_DIR/albox-dispatch/spawn.table" --client-uid 1501
- start_registry normal launcher-fixture
+ make_db_dir "$RUN_DIR/reg-state/db"
+ start_registry "$ETC_DIR/albox-preference" "$RUN_DIR/reg-state/db/registry.db"
  CONTENT_START_OFFSET=$(log_offset "$RUN_DIR/compositor.log")
  start_daemon compositor as_sys "ALBOX_COMPOSITOR_CONFIG=$ETC_DIR/albox-compositor/compositor-managed.toml LIBSEAT_BACKEND=seatd XDG_RUNTIME_DIR=$XDG exec $BIN_DIR/albox-compositor"
  COMP_START=$(now_ms)
@@ -133,8 +133,14 @@ start_stack(){
   [ -S "$s" ] || fail "socket missing: $s"
  done
 }
-# start_registry MODE ID: the registry never unlinks its socket, so a killed one leaves a stale path to remove.
-start_registry(){ rm -f "$REGISTRY"; start_daemon registry as_sys "exec $FAKE_REGISTRY --socket $REGISTRY --mode $1 --launcher-id $2"; }
+# make_db_dir DIR: private writable registry state owned by albox-sys.
+make_db_dir(){
+ parent=${1%/*}
+ if [ ! -d "$parent" ]; then mkdir -p "$parent"; chmod 0711 "$parent"; fi
+ mkdir -p "$1"; chown albox-sys:albox-sys "$1"; chmod 0700 "$1"
+}
+# start_registry DECL_DIR DB_PATH: use the image's real registry service.
+start_registry(){ decl=${1:-$ETC_DIR/albox-preference}; db=${2:-$RUN_DIR/reg-state/db/registry.db}; rm -f "$REGISTRY"; start_daemon registry as_sys "exec $BIN_DIR/albox-registry serve --decl-dir $decl --db $db --socket $REGISTRY --dispatcher-socket $DISPATCHER"; }
 restart_dispatcher(){ rm -f "$DISPATCHER"; start_dispatcher; }
 start_dispatcher(){ start_daemon dispatcher as_sys "ALBOX_COMPOSITOR_CONTROL=$CONTROL ALBOX_REGISTRY_SOCKET=$REGISTRY ALBOX_SPAWN_SOCKET=$SPAWN ALBOX_DISPATCHER_SOCKET=$DISPATCHER exec $BIN_DIR/albox-dispatcher"; }
 check_uids(){
@@ -180,7 +186,7 @@ plant_pids(){ scan_argv0 plant; }
 wait_fixture(){ deadline=$(( $(now_ms) + ${1:-$FIXTURE_UP_S}*1000 )); while [ "$(now_ms)" -lt "$deadline" ]; do p=$(fixture_pids); [ -n "$p" ] && { printf '%s\n' "$p"; return 0; }; sleep .1; done; return 1; }
 wait_no_fixture(){ deadline=$(( $(now_ms) + REAP_WAIT_S*1000 )); while [ -n "$(fixture_pids)" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; [ -z "$(fixture_pids)" ]; }
 expect_one_fixture(){
- p=$(wait_fixture) || fail 'fixture did not start'; [ "$(printf '%s\n' "$p" | wc -l)" -eq 1 ] || fail 'fixture count is not one'
+ p=$(wait_fixture) || { dump_startup_diagnostics; fail 'fixture did not start'; }; [ "$(printf '%s\n' "$p" | wc -l)" -eq 1 ] || fail 'fixture count is not one'
  FIXTURE_PID=$p
 }
 # wait_content_flip OFFSET: sets frame_time; non-zero when no CLIENT_CONTENT flip follows OFFSET.
@@ -221,7 +227,8 @@ teardown_launcher(){
 # The compositor keeps an error screen until clear_error, so every case first proves a cleared screen.
 restore_launcher(){
  teardown_launcher; c_off=$(log_offset "$RUN_DIR/compositor.log")
- start_registry normal launcher-fixture; restart_dispatcher; expect_one_fixture
+ make_db_dir "$RUN_DIR/reg-state/db"
+ start_registry "$ETC_DIR/albox-preference" "$RUN_DIR/reg-state/db/registry.db"; restart_dispatcher; expect_one_fixture
  wait_content_flip "$c_off" || fail "error screen not cleared before case=$1"
 }
 settled_offset(){ sleep .5; log_offset "$RUN_DIR/compositor.log"; }
@@ -243,8 +250,17 @@ expect_launcher_failure(){
 }
 # no_fallback_case CASE MODE ID REASON: prove a cleared screen, then fail the launcher lookup.
 no_fallback_case(){
- restore_launcher "$1"; teardown_launcher; off=$(settled_offset)
- start_registry "$2" "$3"; restart_dispatcher; expect_launcher_failure "$1" "$4" "$off"
+ kind=$1; mode=$2; launcher=$3; reason=$4
+ restore_launcher "$kind"; teardown_launcher; off=$(settled_offset)
+ decl=$ETC_DIR/albox-preference; db=$RUN_DIR/$kind-state/db/$kind.db; make_db_dir "${db%/*}"
+ case "$mode" in
+  corrupt) printf 'invalid sqlite fixture\n' > "$db"; chown albox-sys:albox-sys "$db"; chmod 0600 "$db" ;;
+  unknown) decl=$RUN_DIR/decl-unknown-$kind; mkdir "$decl"; chmod 0755 "$decl"; cp "$ETC_DIR/albox-preference/ui.toml" "$decl/ui.toml"; chmod 0644 "$decl/ui.toml" ;;
+  locked) : > "$db"; chown albox-sys:albox-sys "$db"; chmod 0600 "$db"; "$BIN_DIR/fcntl-lock" -x "$db" sh -c 'exec sleep 60' & LOCK_PID=$!; sleep .2 ;;
+  normal) decl=$RUN_DIR/decl-$kind; write_decl "$decl" session "[properties.launcher_id]\ntype = \"string\"\npersistence = \"persistent\"\ndefault = \"$launcher\"\nwrite_access = \"root\"" ;;
+ esac
+ start_registry "$decl" "$db"; restart_dispatcher; expect_launcher_failure "$kind" "$reason" "$off"
+ if [ "$mode" = locked ]; then kill_daemon "$LOCK_PID"; fi
 }
 check_backoff(){
  d1=0 d2=0 d3=0 d4=0 d5=0
@@ -263,11 +279,87 @@ wait_chord(){ note 'CHORD_PROMPT press ctrl+alt+shift+backspace on the board key
 tty_evidence(){ detail "TTY_ACTIVE=$(cat /sys/class/tty/tty0/active 2>/dev/null || :)"; detail "GETTY_PIDS=$(pidof getty 2>/dev/null || :)"; }
 confirm_tty(){ note "TTY_PROMPT confirm the tty1 login prompt is visible on HDMI: write y or n to $CONFIRM_FILE"; deadline=$(( $(now_ms)+CONFIRM_WAIT_S*1000 )); while [ ! -s "$CONFIRM_FILE" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .5; done; [ -s "$CONFIRM_FILE" ] || { sleep .1; [ -s "$CONFIRM_FILE" ]; } || fail 'tty confirm timeout'; IFS= read -r answer < "$CONFIRM_FILE" || :; [ "$answer" = y ] || fail "tty not confirmed answer=$answer"; }
 check_recovery(){ wait_chord; [ -e "$RUN_ROOT/albox/stop" ] || fail 'recovery stop flag missing'; deadline=$(( $(now_ms)+STOP_WAIT_S*1000 )); while is_alive "$compositor_PID" && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; is_alive "$compositor_PID" && fail 'compositor did not exit after chord'; rc=0; wait "$compositor_PID" 2>/dev/null || rc=$?; compositor_PID=; [ "$rc" = 0 ] || fail "compositor exited nonzero rc=$rc"; [ "$(grep -Fc "RECOVERY_STOP_FLAG_WRITTEN path=$RUN_ROOT/albox/stop" "$RUN_DIR/compositor.log")" = 1 ] || fail 'recovery stop flag missing or duplicated'; [ "$(grep -Fc "BOARD_SHUTDOWN" "$RUN_DIR/compositor.log")" = 1 ] || fail 'compositor shutdown log missing or duplicated'; [ "$(grep -Fc BOARD_DRM_TEARDOWN "$RUN_DIR/compositor.log")" = 1 ] || fail 'compositor drm teardown missing or duplicated'; report 'RECOVERY_STOP_FLAG PASS'; confirm_tty; tty_evidence; report 'RECOVERY_TTY PASS'; }
+write_decl(){ dir=$1 name=$2 text=$3; mkdir -p "$dir"; chmod 0755 "$dir"; printf '%b\n' "$text" > "$dir/$name.toml"; chmod 0644 "$dir/$name.toml"; }
+check_registry_persistence(){
+ kill_daemon registry
+ dir=$RUN_DIR/persist-state; make_db_dir "$dir"; make_db_dir "$dir/db"
+ rm -f "$REGISTRY"; start_registry "$ETC_DIR/albox-preference" "$dir/db/registry.db"
+ deadline=$(( $(now_ms)+FIXTURE_UP_S*1000 )); while [ ! -S "$REGISTRY" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done
+ [ -S "$REGISTRY" ] || fail "socket missing: $REGISTRY"
+ [ "$(sock_stat "$dir")" = 'albox-sys:albox-sys 700' ] || fail 'registry persistence directory owner or mode mismatch'
+ [ "$(sock_stat "$dir/db/registry.db")" = 'albox-sys:albox-sys 600' ] || fail 'registry persistence database owner or mode mismatch'
+ [ "$(sock_stat "$dir/db")" = 'albox-sys:albox-sys 700' ] || fail 'registry database directory owner or mode mismatch'
+ "$BIN_DIR/albox-registry" set --socket "$REGISTRY" ui.language vi >/dev/null || fail 'registry persistence set failed'
+ kill_daemon registry; rm -f "$REGISTRY"; start_registry "$ETC_DIR/albox-preference" "$dir/db/registry.db"
+ deadline=$(( $(now_ms)+FIXTURE_UP_S*1000 )); while [ ! -S "$REGISTRY" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done
+ value=$("$BIN_DIR/albox-registry" get --socket "$REGISTRY" ui.language) || fail 'registry persistence get failed'
+ printf '%s' "$value" | grep -q '"value":"vi"' || fail 'registry persistence value missing'
+ [ "$(sock_stat "$dir")" = 'albox-sys:albox-sys 700' ] && [ "$(sock_stat "$dir/db/registry.db")" = 'albox-sys:albox-sys 600' ] || fail 'registry persistence ownership changed'
+ kill_daemon registry; note 'REGISTRY_PERSISTENCE PASS'
+}
+check_no_start_cycle(){
+ kill_daemon dispatcher; kill_daemon registry; rm -f "$REGISTRY" "$DISPATCHER"
+ "$BIN_DIR/albox-registry" get --socket "$REGISTRY" session.launcher_id >/dev/null 2>&1 && fail 'registry get succeeded without service'
+ start_registry "$ETC_DIR/albox-preference" "$RUN_DIR/reg-state/db/registry.db"
+ deadline=$(( $(now_ms)+FIXTURE_UP_S*1000 )); while [ ! -S "$REGISTRY" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done
+ value=$("$BIN_DIR/albox-registry" get --socket "$REGISTRY" session.launcher_id 2>/dev/null) || fail 'registry persistence value missing'
+ printf '%s' "$value" | grep -q '"value":"launcher-fixture"' || fail 'registry persistence value missing'
+ kill_daemon registry; rm -f "$REGISTRY"
+ c_off=$(log_offset "$RUN_DIR/compositor.log")
+ start_dispatcher; start_registry "$ETC_DIR/albox-preference" "$RUN_DIR/reg-state/db/registry.db"
+ expect_one_fixture; wait_content_flip "$c_off" || fail 'CLIENT_CONTENT flip missing'
+ note 'NO_START_CYCLE PASS'
+}
+run_bad_case(){
+ kind=$1 dir=$2 db=$3 reason=$4 off=$5
+ make_db_dir "${db%/*}"
+ start_registry "$dir" "$db"; restart_dispatcher; expect_launcher_failure "$kind" "$reason" "$off"
+}
 check_no_fallback(){
- no_fallback_case corrupt corrupt launcher-fixture registry_corrupt
- no_fallback_case unknown unknown launcher-fixture unknown_key
- no_fallback_case locked locked launcher-fixture registry_locked
- no_fallback_case not_in_catalog normal not-in-catalog unknown_launcher_id
+ # Corrupt bytes remain untouched by the registry's degraded service.
+ restore_launcher corrupt; teardown_launcher; off=$(settled_offset); make_db_dir "$RUN_DIR/corrupt-state/db"
+ printf 'not sqlite: preserve these bytes\n' > "$RUN_DIR/corrupt-state/db/corrupt.db"; chown albox-sys:albox-sys "$RUN_DIR/corrupt-state/db/corrupt.db"; chmod 0600 "$RUN_DIR/corrupt-state/db/corrupt.db"
+ cp "$RUN_DIR/corrupt-state/db/corrupt.db" "$RUN_DIR/corrupt.db.orig"
+ run_bad_case corrupt "$ETC_DIR/albox-preference" "$RUN_DIR/corrupt-state/db/corrupt.db" registry_corrupt "$off"
+ cmp -s "$RUN_DIR/corrupt-state/db/corrupt.db" "$RUN_DIR/corrupt.db.orig" || fail 'corrupt registry bytes changed'
+ # Hold the real DB's POSIX lock while the registry opens it.
+ restore_launcher locked; teardown_launcher; off=$(settled_offset); make_db_dir "$RUN_DIR/locked-state/db"
+ : > "$RUN_DIR/locked-state/db/locked.db"; chown albox-sys:albox-sys "$RUN_DIR/locked-state/db/locked.db"; chmod 0600 "$RUN_DIR/locked-state/db/locked.db"
+ "$BIN_DIR/fcntl-lock" -x "$RUN_DIR/locked-state/db/locked.db" sh -c 'exec sleep 60' & LOCK_PID=$!
+ sleep .2
+ run_bad_case locked "$ETC_DIR/albox-preference" "$RUN_DIR/locked-state/db/locked.db" registry_locked "$off"
+ kill_daemon "$LOCK_PID"
+ # Conflicting owner in a declaration is rejected by the live registry.
+ restore_launcher bad_decl; teardown_launcher; off=$(settled_offset)
+ mkdir "$RUN_DIR/decl-bad"; chmod 0755 "$RUN_DIR/decl-bad"; cp "$ETC_DIR/albox-preference/session.toml" "$RUN_DIR/decl-bad/session.toml"; chmod 0644 "$RUN_DIR/decl-bad/session.toml"
+ write_decl "$RUN_DIR/decl-bad" conflict 'owner = "session"
+[properties.launcher_id]
+type = "string"
+default = "launcher-fixture"'
+ run_bad_case bad_decl "$RUN_DIR/decl-bad" "$RUN_DIR/bad-decl-state/db/bad-decl.db" registry_bad_declaration "$off"
+ # Create a persistent int value, then reopen it as a string declaration.
+ restore_launcher type_mismatch; teardown_launcher; off=$(settled_offset)
+ write_decl "$RUN_DIR/decl-mismatch" session '[properties.launcher_id]
+type = "int"
+persistence = "persistent"
+default = 42
+write_access = "root"'
+ make_db_dir "$RUN_DIR/mismatch-state/db"; start_registry "$RUN_DIR/decl-mismatch" "$RUN_DIR/mismatch-state/db/mismatch.db"
+ deadline=$(( $(now_ms)+FIXTURE_UP_S*1000 )); while [ ! -S "$REGISTRY" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done
+ kill_daemon registry; rm -f "$REGISTRY"
+ run_bad_case type_mismatch "$ETC_DIR/albox-preference" "$RUN_DIR/mismatch-state/db/mismatch.db" registry_type_mismatch "$off"
+ # Declaration omits session.launcher_id, making the read an unknown key.
+ restore_launcher unknown; teardown_launcher; off=$(settled_offset)
+ mkdir "$RUN_DIR/decl-unknown"; chmod 0755 "$RUN_DIR/decl-unknown"; cp "$ETC_DIR/albox-preference/ui.toml" "$RUN_DIR/decl-unknown/ui.toml"; chmod 0644 "$RUN_DIR/decl-unknown/ui.toml"
+ run_bad_case unknown "$RUN_DIR/decl-unknown" "$RUN_DIR/unknown-state/db/unknown.db" unknown_key "$off"
+ # Valid preference with a launcher id absent from the dispatcher catalog.
+ restore_launcher not_in_catalog; teardown_launcher; off=$(settled_offset)
+ write_decl "$RUN_DIR/decl-not-in-catalog" session '[properties.launcher_id]
+type = "string"
+persistence = "persistent"
+default = "not-in-catalog"
+write_access = "root"'
+ run_bad_case not_in_catalog "$RUN_DIR/decl-not-in-catalog" "$RUN_DIR/not-in-catalog-state/db/not-in-catalog.db" unknown_launcher_id "$off"
  report 'NO_FALLBACK_ERROR PASS'
 }
 check_label_deny(){
@@ -329,7 +421,8 @@ check_manifest_only(){
   plant_one "$r"
  done
  restore_launcher manifest; teardown_launcher; off=$(settled_offset)
- start_registry normal evil; restart_dispatcher; expect_launcher_failure manifest unknown_launcher_id "$off"
+ write_decl "$RUN_DIR/decl-evil" session '[properties.launcher_id]\ntype = "string"\npersistence = "persistent"\ndefault = "evil"\nwrite_access = "root"'
+ make_db_dir "$RUN_DIR/evil-state/db"; start_registry "$RUN_DIR/decl-evil" "$RUN_DIR/evil-state/db/evil.db"; restart_dispatcher; expect_launcher_failure manifest unknown_launcher_id "$off"
  remove_plants || fail "plant path left: $LEFT"
  report 'MANIFEST_ONLY PASS'
 }
@@ -341,6 +434,7 @@ check_clean_stop(){
 }
 cleanup(){
  status=$?; trap - EXIT INT TERM
+ if [ -n "${LOCK_PID:-}" ]; then kill_daemon "$LOCK_PID"; fi
  for n in probe_app probe_root dispatcher registry compositor spawn seatd; do kill_daemon "$n"; done
  if [ "$STACK_STARTED" = 1 ]; then for p in $(fixture_pids) $(plant_pids); do kill_daemon "$p"; done; fi
  remove_plants || :
@@ -353,7 +447,7 @@ cleanup(){
 run_phases(){
  check_build; rm -f "$FIXTURE_ERR_LOG"; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; : > "$DETAILS"
  preflight; setup_runtime; start_stack; check_uids; check_sockets; check_public_socket_off; check_fixture_up "$CONTENT_START_OFFSET"
- check_label_deny; check_spawn_kill_on_disconnect; check_backoff; check_no_fallback; check_manifest_only; restore_normal; check_recovery; check_clean_stop
+ check_label_deny; check_spawn_kill_on_disconnect; check_backoff; check_registry_persistence; check_no_start_cycle; check_no_fallback; check_manifest_only; restore_normal; check_recovery; check_clean_stop
  note "GRAPHICS_SMOKE_OK build=$EXPECTED_BUILD"; exit 0
 }
 if [ "${SMOKE_SOURCE_ONLY:-}" = 1 ]; then return 0; fi

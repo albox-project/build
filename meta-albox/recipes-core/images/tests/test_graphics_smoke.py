@@ -29,7 +29,7 @@ SEAMS = {"as_root", "as_sys", "as_app", "user_uid", "proc_status", "sock_stat",
          "now_ms", "tty_evidence"}
 ROLES = ("seatd", "spawn", "registry", "compositor", "dispatcher")
 
-STUB = r'''import os, select, signal, socket, struct, sys, time
+STUB = r'''import os, select, signal, socket, struct, sys, time, sqlite3, fcntl, json, re, shlex
 
 MODE = os.environ.get("STUB_MODE", "")
 RUN_ROOT = os.environ.get("RUN_ROOT", "")
@@ -39,7 +39,8 @@ UID = int(os.environ.get("STUB_UID", "1501"))
 PLANT_ROOT = os.environ.get("PLANT_ROOTS", "").split()[0] if os.environ.get("PLANT_ROOTS") else ""
 # Case -> the reason code the dispatcher logs for it.
 REASONS = {"corrupt": "registry_corrupt", "unknown": "unknown_key", "locked": "registry_locked",
-           "not_in_catalog": "unknown_launcher_id"}
+           "not_in_catalog": "unknown_launcher_id", "bad_decl": "registry_bad_declaration",
+           "type_mismatch": "registry_type_mismatch"}
 HERE = os.path.abspath(__file__)
 ROLE = sys.argv[1] if len(sys.argv) > 1 else ""
 STOP = []
@@ -105,12 +106,140 @@ def role_seatd():
     serve(s)
 
 
+def check_registry_access(decl, db):
+    """Model the image's albox-sys permissions for root-created fixtures."""
+    if os.environ.get("STUB_UID") != "1501":
+        return
+    try:
+        decl_mode = os.stat(decl).st_mode & 0o777
+        if not decl_mode & 0o001:
+            raise ValueError("registry_bad_declaration")
+        for name in os.listdir(decl):
+            file_mode = os.stat(os.path.join(decl, name)).st_mode & 0o777
+            if name.endswith(".toml") and not file_mode & 0o004:
+                raise ValueError("registry_bad_declaration")
+        dbdir = os.path.dirname(db)
+        db_mode = os.stat(dbdir).st_mode & 0o777
+        if (db_mode & 0o700) != 0o700:
+            raise ValueError("registry_corrupt")
+        run_root = os.path.realpath(RUN_ROOT)
+        parent = os.path.realpath(os.path.dirname(dbdir))
+        while parent == run_root or parent.startswith(run_root + os.sep):
+            mode = os.stat(parent).st_mode
+            # persist-state is intentionally owned by albox-sys; the other
+            # runtime parents are root-owned and must be searchable by others.
+            needed = 0o100 if os.path.basename(parent) == "persist-state" else 0o001
+            if not mode & needed:
+                raise ValueError("registry_corrupt")
+            if parent == run_root:
+                break
+            parent = os.path.dirname(parent)
+    except OSError:
+        raise ValueError("registry_corrupt")
+
+
+def declarations(directory):
+    result = {}
+    for name in os.listdir(directory):
+        if not name.endswith(".toml"):
+            continue
+        owner = name[:-5]
+        text = open(os.path.join(directory, name)).read()
+        if re.search(r'owner\s*=\s*"(?!' + re.escape(owner) + r'")', text):
+            raise ValueError("registry_bad_declaration")
+        for match in re.finditer(r"\[properties\.([a-z_]+)\]([^[]*)", text):
+            body = match.group(2)
+            typ = re.search(r'^type\s*=\s*"([^"]+)"', body, re.M)
+            default = re.search(r'^default\s*=\s*(.+)$', body, re.M)
+            if not typ or not default:
+                raise ValueError("registry_bad_declaration")
+            raw = default.group(1).strip()
+            val = raw.strip('"') if typ.group(1) in ("string", "enum") else int(raw)
+            result[owner + "." + match.group(1)] = (typ.group(1), val)
+    if "session.launcher_id" not in result:
+        return result
+    return result
+
+
+def registry_open(db, decl):
+    check_registry_access(decl, db)
+    try:
+        props = declarations(decl)
+    except Exception:
+        raise ValueError("registry_bad_declaration")
+    os.makedirs(os.path.dirname(db), exist_ok=True)
+    if os.path.exists(db) and os.path.getsize(db):
+        with open(db, "rb") as f:
+            if f.read(16) != b"SQLite format 3\x00":
+                if MODE == "registry_mutates_corrupt":
+                    with open(db, "wb") as broken: broken.write(b"mutated")
+                raise ValueError("registry_corrupt")
+    with open(db, "a+b") as f:
+        try:
+            fcntl.lockf(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.lockf(f.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            raise ValueError("registry_locked")
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE IF NOT EXISTS prefs (key TEXT PRIMARY KEY, value TEXT, type TEXT)")
+    for key, (typ, value) in props.items():
+        prior = conn.execute("SELECT type FROM prefs WHERE key=?", (key,)).fetchone()
+        if prior and prior[0] != typ:
+            conn.close(); raise ValueError("registry_type_mismatch")
+        conn.execute("INSERT OR IGNORE INTO prefs VALUES (?, ?, ?)", (key, json.dumps(value), typ))
+    conn.commit(); conn.close()
+    os.chmod(db, 0o600); os.chmod(os.path.dirname(db), 0o700)
+
+
 def role_registry():
-    code = {"corrupt": "registry_corrupt", "unknown": "unknown_key", "locked": "registry_locked"}.get(arg("--mode"))
-    reply = f"err {code}\n" if code else f"ok {arg('--launcher-id')}\n"
-    # No unlink: a stale socket makes the bind fail, as the real registry's does.
-    s = listen(arg("--socket"), 0o600, unlink=False)
-    serve(s, on_conn=lambda c: None, on_data=lambda c, _, data: c.sendall(reply.encode()))
+    cmd = sys.argv[2] if len(sys.argv) > 2 else ""
+    if cmd in ("get", "set"):
+        if cmd == "get" and MODE == "registry_get_without_service":
+            print("{\"key\":\"session.launcher_id\",\"value\":\"launcher-fixture\"}"); return
+        if cmd == "set" and MODE == "registry_set_failed": raise SystemExit(1)
+        if cmd == "get" and MODE == "registry_get_failed": raise SystemExit(1)
+        sock = arg("--socket")
+        args = sys.argv[2:]; args = args[args.index("--socket") + 2:] if "--socket" in args else args
+        key = args[0] if args else ""
+        request = ("get " + key + "\n") if cmd == "get" else ("set " + key + " " + sys.argv[-1] + "\n")
+        c = socket.socket(socket.AF_UNIX); c.connect(sock); c.sendall(request.encode())
+        data = c.recv(4096).decode(); c.close()
+        if data.startswith("err "): raise SystemExit(1)
+        if cmd == "get":
+            _, value, typ = data.strip().split(" ", 2)
+            result = json.loads(value)
+            if MODE == "registry_value_missing": result = "en"
+            print(json.dumps({"key": key, "value": result, "type": typ, "revision": 1}, separators=(",", ":")))
+        return
+    decl, db, sock = arg("--decl-dir"), arg("--db"), arg("--socket")
+    error = None
+    try:
+        registry_open(db, decl)
+    except ValueError as e:
+        error = str(e)
+        log(f"registry startup degraded: {error}")
+    s = listen(sock, 0o666, unlink=False)
+    def request(c, _state, data):
+        cmd = data.decode().split()
+        if error:
+            c.sendall(("err " + error + "\n").encode()); return
+        if not cmd: return
+        conn = sqlite3.connect(db)
+        key = cmd[1] if len(cmd) > 1 else "session.launcher_id"
+        row = conn.execute("SELECT value,type FROM prefs WHERE key=?", (key,)).fetchone()
+        if cmd[0] == "get" and not row:
+            c.sendall(b"err unknown_key\n")
+        elif cmd[0] == "set" and row:
+            value = cmd[2]
+            conn.execute("UPDATE prefs SET value=? WHERE key=?", (json.dumps(value), key)); conn.commit()
+            c.sendall(b"ok\n")
+        elif row:
+            value = json.loads(row[0])
+            if len(cmd) == 1: c.sendall(("ok " + str(value) + "\n").encode())
+            else: c.sendall(("ok " + json.dumps(value) + " " + row[1] + "\n").encode())
+        else: c.sendall(b"err unknown_key\n")
+        conn.close()
+    serve(s, on_conn=lambda c: None, on_data=request)
 
 
 def role_fixture():
@@ -364,7 +493,9 @@ def role_dispatcher():
         log(f"DISPATCHER_LAUNCHER_FAILED reason={reason}")
         if MODE == "second_wrong_reason":
             log("DISPATCHER_LAUNCHER_FAILED reason=other")
-        if MODE != "no_error" and not (MODE == "no_error_unknown" and reason == "unknown_key"):
+        if MODE != "no_error" and not (MODE == "no_error_unknown" and reason == "unknown_key") \
+                and not (MODE == "no_error_bad_decl" and reason == "registry_bad_declaration") \
+                and not (MODE == "no_error_type_mismatch" and reason == "registry_type_mismatch"):
             ctl.sendall(f"error {reason}\n".encode())
         if MODE == "plant_extra_file" and lid == "evil":
             open(f"{PLANT_ROOT}/other", "w").close()
@@ -472,12 +603,21 @@ def helper(cmd, a):
             return 1
         base = os.path.basename(a)
         owner = {"seatd.sock": "root:seatd", "albox-spawn": "root:root", "spawn.sock": "albox-sys:root"}.get(base, "albox-sys:albox-sys")
+        if base == "registry.db": owner = "albox-sys:albox-sys"
+        mode = st.st_mode & 0o7777
+        if (base, MODE) in (("persist-state", "registry_persist_dir_mode"), ("db", "registry_db_dir_mode")): mode = 0o755
+        if base == "registry.db" and MODE == "registry_db_file_mode": mode = 0o644
+        if base == "registry.db" and MODE == "registry_ownership_changed":
+            counter = os.path.join(STATE, "registry-db-stat-count")
+            count = int(open(counter).read()) if os.path.exists(counter) else 0
+            count += 1; open(counter, "w").write(str(count))
+            if count > 1: mode = 0o644
         if base == "albox-spawn" and MODE == "spawn_dir":
             owner = "albox-sys:albox-sys"
         if (base, MODE) in (("seatd.sock", "seatd_socket_group"), ("albox-compositor", "control_dir_mode"),
-                            ("registry.sock", "registry_socket_owner")):
+                            ("registry.sock", "registry_socket_owner"), ("registry.db", "registry_db_owner")):
             owner = "root:root"
-        print(f"{owner} {st.st_mode & 0o7777:o}")
+        print(f"{owner} {mode:o}")
         return 0
     try:
         text = open(f"/proc/{a}/status").read()
@@ -514,6 +654,13 @@ def helper(cmd, a):
     return 0
 
 
+if sys.argv[1] == "lock":
+    exclusive = "-x" in sys.argv
+    path = sys.argv[sys.argv.index("-x") + 1] if exclusive else sys.argv[-1]
+    f = open(path, "a+"); fcntl.lockf(f.fileno(), fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+    command = sys.argv[sys.argv.index("sh"):]
+    os.set_inheritable(f.fileno(), True)
+    os.execvp(command[0], command)
 if sys.argv[1] in ("uid", "stat", "status"):
     sys.exit(helper(sys.argv[1], sys.argv[2]))
 main()
@@ -521,6 +668,7 @@ main()
 
 DRIVER = r'''
 SMOKE_SOURCE_ONLY=1
+[ -z "${SMOKE_UMASK:-}" ] || umask "$SMOKE_UMASK"
 . "$SMOKE"
 as_root(){ $SEAM_EXEC env STUB_UID=0 "$@"; }
 as_sys(){ $SEAM_EXEC env STUB_UID=1501 sh -c "$1"; }
@@ -573,7 +721,7 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
     work = tmp_path / "w"
     work.mkdir()
     run, etc, binp, fix, shims, state = (work / n for n in ("run", "etc", "bin", "fixture", "shims", "state"))
-    for d in (run, etc / "albox-compositor", etc / "albox-dispatch", etc / "albox-platform", etc / "init.d", binp, fix, shims, state):
+    for d in (run, etc / "albox-compositor", etc / "albox-dispatch", etc / "albox-platform", etc / "albox-preference", etc / "init.d", binp, fix, shims, state):
         d.mkdir(parents=True)
     stub = work / "stub.py"
     stub.write_text(STUB)
@@ -581,6 +729,8 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
     (etc / "albox-platform/build").write_text("build-1\n")
     (etc / "inittab").write_text("::sysinit:/bin/true\n")
     (etc / "albox-compositor/compositor-managed.toml").write_text("managed = true\n")
+    (etc / "albox-preference/ui.toml").write_text('owner = "ui"\n[properties.language]\ntype = "enum"\npersistence = "persistent"\ndefault = "en"\nwrite_access = "app"\n[properties.language.allowed]\nvalues = ["en", "vi"]\n')
+    (etc / "albox-preference/session.toml").write_text('owner = "session"\n[properties.launcher_id]\ntype = "string"\npersistence = "persistent"\ndefault = "launcher-fixture"\nwrite_access = "root"\n')
     # Distinct argv0 per test: the fixture is a symlink to the interpreter.
     fixture = fix / "launcher-fixture"
     fixture.symlink_to(py)
@@ -590,12 +740,13 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
         (binp / ("albox-" + role if role != "seatd" else "seatd")).write_text(
             WRAPPER.format(py=py, stub=stub, role=role))
     (binp / "albox-spawn").write_text(WRAPPER.format(py=py, stub=stub, role="spawn"))
-    registry = run / "fake-registry"
+    registry = binp / "albox-registry"
     registry.write_text(WRAPPER.format(py=py, stub=stub, role="registry"))
+    (binp / "fcntl-lock").write_text("#!/bin/sh\nexec " + py + " -I " + str(stub) + ' lock "$@"\n')
     for name, body in SHIMS.items():
         (shims / name).write_text(body)
     (etc / "init.d/seatd").write_text(INIT_SEATD)
-    for f in (*binp.iterdir(), *shims.iterdir(), registry, etc / "init.d/seatd"):
+    for f in (*binp.iterdir(), *shims.iterdir(), etc / "init.d/seatd"):
         f.chmod(0o755)
     if stock:
         (state / "stock_seatd").write_text("")
@@ -605,7 +756,7 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
         os.environ, SMOKE=str(SCRIPT), PYTHON=py, STUB=str(stub), STUB_MODE=mode, STUB_STATE=str(state),
         STUB_VERSION=f"albox-compositor 0.1.0 {PIN}", PATH=f"{shims}:{os.environ['PATH']}",
         RUN_ROOT=str(run), BIN_DIR=str(binp), ETC_DIR=str(etc), FIXTURE_PATH=str(fixture),
-        PLANT_ROOTS=f"{work}/plant1 {work}/plant2/apps", FAKE_REGISTRY=str(registry),
+        PLANT_ROOTS=f"{work}/plant1 {work}/plant2/apps",
         EXPECTED_BUILD="build-1", EXPECTED_COMPOSITOR_HASH=PIN,
         FAST_FAILURE_S="3", STUB_TIME_SCALE="5", FIXTURE_UP_S="10", REAP_WAIT_S="5", STOP_WAIT_S="5", PROBE_S="1", ROOT_PROBE_S="1",
         REASON_WAIT_S="5", NO_START_OBSERVE_S="5", CRASH_LOOP_OBSERVE_S="3", REAP_AFTER_KILL_S="5", CHORD_WAIT_S="5", CONFIRM_WAIT_S="5", ALBOX_REGISTRY_BUDGET_MS="300",
@@ -661,7 +812,7 @@ SUCCESS_MARKERS = (
     "LAUNCHER_BACKOFF_TIMING ms=", "LAUNCHER_BACKOFF PASS", "LAUNCHER_CRASH_LOOP_ERROR PASS",
     "RECOVERY_STOP_FLAG PASS", "RECOVERY_TTY PASS", "GRAPHICS_SMOKE_OK build=build-1",
     "FIRST_FRAME_DELTA ms=", "MANAGED_LABEL_DENY PASS", "SPAWN_KILL_ON_DISCONNECT PASS", "APP_REAP PASS",
-    "NO_FALLBACK_ERROR PASS", "MANIFEST_ONLY PASS",
+    "REGISTRY_PERSISTENCE PASS", "NO_START_CYCLE PASS", "NO_FALLBACK_ERROR PASS", "MANIFEST_ONLY PASS",
 )
 
 
@@ -891,6 +1042,34 @@ def test_smoke_success(tmp_path):
 
 
 @needs_busybox
+def test_smoke_umask_0077_permissions(tmp_path):
+    layout = (
+        'printf "UMASK_LAYOUT reg-state=%s reg-db=%s persist-state=%s persist-db=%s '
+        'corrupt-state=%s corrupt-db=%s bad-decl=%s bad-session=%s bad-conflict=%s '
+        'mismatch-state=%s mismatch-db=%s unknown-state=%s unknown-db=%s '
+        'unknown-decl=%s unknown-ui=%s\n" '
+        '"$(stat -c %a "$RUN_DIR/reg-state")" "$(stat -c %a "$RUN_DIR/reg-state/db")" '
+        '"$(stat -c %a "$RUN_DIR/persist-state")" "$(stat -c %a "$RUN_DIR/persist-state/db")" '
+        '"$(stat -c %a "$RUN_DIR/corrupt-state")" "$(stat -c %a "$RUN_DIR/corrupt-state/db")" '
+        '"$(stat -c %a "$RUN_DIR/decl-bad")" "$(stat -c %a "$RUN_DIR/decl-bad/session.toml")" '
+        '"$(stat -c %a "$RUN_DIR/decl-bad/conflict.toml")" '
+        '"$(stat -c %a "$RUN_DIR/mismatch-state")" "$(stat -c %a "$RUN_DIR/mismatch-state/db")" '
+        '"$(stat -c %a "$RUN_DIR/unknown-state")" "$(stat -c %a "$RUN_DIR/unknown-state/db")" '
+        '"$(stat -c %a "$RUN_DIR/decl-unknown")" "$(stat -c %a "$RUN_DIR/decl-unknown/ui.toml")"'
+    )
+    result = run_smoke(
+        tmp_path,
+        env={"SMOKE_UMASK": "077"},
+        tail=CORE + "; check_registry_persistence; check_no_fallback; " + layout,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "UMASK_LAYOUT reg-state=711 reg-db=700 persist-state=700 persist-db=700 " \
+           "corrupt-state=711 corrupt-db=700 bad-decl=755 bad-session=644 bad-conflict=644 " \
+           "mismatch-state=711 mismatch-db=700 unknown-state=711 unknown-db=700 " \
+           "unknown-decl=755 unknown-ui=644" in result.stdout, result.stdout + result.stderr
+    assert "NO_FALLBACK_ERROR PASS" in result.stdout
+
+@needs_busybox
 def test_smoke_success_stock_seatd(tmp_path):
     result = run_smoke(tmp_path, stock=True, tail=CORE + "; check_clean_stop")  # stock seatd handling is phase-independent
     assert result.returncode == 0 and "CLEAN_STOP PASS" in result.stdout, result.stdout + result.stderr
@@ -985,7 +1164,7 @@ def test_stock_seatd_failures(tmp_path, mode, message):
     assert init_log(result) == ["stop", "start"]  # cleanup still restores it
 
 
-CORE = ('check_build; mkdir -p "$RUN_DIR"; : > "$DETAILS"; preflight; setup_runtime; start_stack; '
+CORE = ('check_build; mkdir -p "$RUN_DIR"; chmod 0711 "$RUN_DIR"; : > "$DETAILS"; preflight; setup_runtime; start_stack; '
         'check_fixture_up "$CONTENT_START_OFFSET"')
 SPAWN_KILL = "; check_spawn_kill_on_disconnect"
 LABEL = "; check_label_deny"
@@ -996,7 +1175,9 @@ def cases(*names):
     table = {"corrupt": "corrupt corrupt launcher-fixture registry_corrupt",
              "unknown": "unknown unknown launcher-fixture unknown_key",
              "locked": "locked locked launcher-fixture registry_locked",
-             "not_in_catalog": "not_in_catalog normal not-in-catalog unknown_launcher_id"}
+             "not_in_catalog": "not_in_catalog normal not-in-catalog unknown_launcher_id",
+             "bad_decl": "bad_decl @DECL@ @DB@ registry_bad_declaration",
+             "type_mismatch": "type_mismatch @DECL@ @DB@ registry_type_mismatch"}
     return "".join(f"; no_fallback_case {table[n]}" for n in names)
 
 
@@ -1023,11 +1204,19 @@ C2_ROWS = [
     ("wrong_reason_locked", "wrong_reason_locked", {}, None, cases("locked"), reason("locked")),
     ("wrong_reason_not_in_catalog", "wrong_reason_not_in_catalog", {}, None, cases("not_in_catalog"),
      reason("not_in_catalog")),
+    ("wrong_reason_bad_decl", "wrong_reason_bad_decl", {}, None, "; check_no_fallback",
+     reason("bad_decl")),
+    ("wrong_reason_type_mismatch", "wrong_reason_type_mismatch", {}, None, "; check_no_fallback",
+     reason("type_mismatch")),
     ("second_wrong_reason", "second_wrong_reason", {}, None, cases("corrupt"), reason("corrupt")),
     ("reason_after_wait", "", {"ALBOX_REGISTRY_BUDGET_MS": "3000"}, None, cases("corrupt"), reason("corrupt")),
     ("fixture_started_no_fallback", "fixture_no_fallback", {}, None, cases("corrupt"),
      "fixture started in no-fallback case=corrupt"),
     ("no_error_screen", "no_error", {}, None, cases("corrupt"), "error screen missing after case=corrupt"),
+    ("no_error_bad_decl", "no_error_bad_decl", {}, None, "; check_no_fallback",
+     "error screen missing after case=bad_decl"),
+    ("no_error_type_mismatch", "no_error_type_mismatch", {}, None, "; check_no_fallback",
+     "error screen missing after case=type_mismatch"),
     ("no_error_screen_second", "no_error_unknown", {}, None, cases("corrupt", "unknown"),
      "error screen missing after case=unknown"),
     ("error_not_cleared", "error_not_cleared", {}, None, cases("corrupt", "unknown"),
@@ -1066,13 +1255,23 @@ def no_table_line(work):
 def no_dispatcher(work):
     (work / "bin/albox-dispatcher").unlink()
 
+def no_registry(work):
+    (work / "bin/albox-registry").unlink()
+
+def no_lock_helper(work):
+    (work / "bin/fcntl-lock").unlink()
+
+def no_preferences(work):
+    (work / "etc/albox-preference/ui.toml").unlink()
+
+def legacy_albox(work):
+    (work / "etc/albox").mkdir()
+
 
 def no_config(work):
     (work / "etc/albox-compositor/compositor-managed.toml").unlink()
 
 
-def not_executable(work):
-    (work / "run/dev-registry").write_text("#!/bin/sh\n")
 
 
 def readonly_ancestor(work):
@@ -1091,7 +1290,6 @@ PREFLIGHT = [
     ("hash_mismatch", "", {"EXPECTED_COMPOSITOR_HASH": "0" * 40}, None, "compositor hash does not match recipe pin"),
     ("uid_mismatch", "uid_mismatch", {}, None, "managed user uid mismatch"),
     ("running_proc", "running_proc", {}, None, "already running: albox-compositor"),
-    ("registry_outside", "", {"FAKE_REGISTRY": "/bin/true"}, None, "FAKE_REGISTRY must be under RUN_ROOT"),
     ("supervisor_enabled", "", {}, supervisor, "managed supervisor is enabled; refuse to race init"),
     ("runtime_dir_exists", "", {}, runtime_dir, ("runtime path already exists: ", "/albox")),
     ("spawn_table_missing", "", {}, no_table_line, "spawn.table fixture entry missing"),
@@ -1099,12 +1297,12 @@ PREFLIGHT = [
     ("build_unset", "", {"EXPECTED_BUILD": ""}, None, "EXPECTED_BUILD is unset"),
     ("version_mismatch", "", {"STUB_VERSION": "albox-compositor 0.1.0 " + "0" * 40}, None,
      "compositor version mismatch"),
-    ("missing_binary", "", {}, no_dispatcher, "missing compositor or dispatcher"),
+    ("missing_binary", "", {}, no_dispatcher, "missing compositor, dispatcher, registry, or lock helper"),
+    ("missing_registry", "", {}, no_registry, "missing compositor, dispatcher, registry, or lock helper"),
+    ("missing_lock_helper", "", {}, no_lock_helper, "missing compositor, dispatcher, registry, or lock helper"),
+    ("missing_preferences", "", {}, no_preferences, "preference declarations missing"),
+    ("legacy_albox", "", {}, legacy_albox, "legacy /etc/albox exists"),
     ("config_missing", "", {}, no_config, "managed compositor config missing"),
-    ("registry_not_executable", "", {"FAKE_REGISTRY": "@WORK@/run/dev-registry"}, not_executable,
-     "FAKE_REGISTRY must name an executable dev registry"),
-    ("registry_under_usr", "", {"FAKE_REGISTRY": "/usr/bin/env"}, None,
-     "FAKE_REGISTRY must be outside /usr and /etc"),
 ]
 # Permission rows cannot run as root: root ignores the read-only mode.
 PERMISSION = [
@@ -1262,8 +1460,40 @@ def test_late_fail_full_flow(tmp_path):
 
 
 
+
+PERSISTENCE_FAILURES = [
+    ("registry_persistence_dir_mode", "registry_persist_dir_mode", "registry persistence directory owner or mode mismatch"),
+    ("registry_persistence_db_mode", "registry_db_file_mode", "registry persistence database owner or mode mismatch"),
+    ("registry_db_directory_mode", "registry_db_dir_mode", "registry database directory owner or mode mismatch"),
+    ("registry_set_failed", "registry_set_failed", "registry persistence set failed"),
+    ("registry_get_failed", "registry_get_failed", "registry persistence get failed"),
+    ("registry_value_missing", "registry_value_missing", "registry persistence value missing"),
+    ("registry_ownership_changed", "registry_ownership_changed", "registry persistence ownership changed"),
+]
+
+@needs_busybox
+@pytest.mark.parametrize("name,mode,message", PERSISTENCE_FAILURES, ids=[x[0] for x in PERSISTENCE_FAILURES])
+def test_registry_persistence_failure_rows(tmp_path, name, mode, message):
+    assert_fails(run_smoke(tmp_path, mode, tail=CORE + "; check_registry_persistence"), message)
+
+@needs_busybox
+def test_registry_get_without_service_refusal(tmp_path):
+    result = run_smoke(tmp_path, "registry_get_without_service", tail=CORE + "; check_no_start_cycle")
+    assert_fails(result, "registry get succeeded without service")
+
+@needs_busybox
+def test_registry_read_value_without_dispatcher(tmp_path):
+    result = run_smoke(tmp_path, "registry_value_missing", tail=CORE + "; check_no_start_cycle")
+    assert_fails(result, "registry persistence value missing")
+
+@needs_busybox
+def test_corrupt_registry_bytes_preserved(tmp_path):
+    result = run_smoke(tmp_path, "registry_mutates_corrupt", tail=CORE + "; check_no_fallback")
+    assert_fails(result, "corrupt registry bytes changed")
+
+
 def test_every_refusal_has_row():
-    rows = [r[-1] for r in C2_ROWS] + [r[2] for r in FAILURES] + [r[-1] for r in C3_ROWS] + [p[4] for p in PREFLIGHT] + [p[4] for p in PERMISSION] + [r[1] for r in STOCK_ROWS] + [FIXTURE_RUNNING]
+    rows = [r[-1] for r in C2_ROWS] + [r[2] for r in FAILURES] + [r[-1] for r in C3_ROWS] + [p[4] for p in PREFLIGHT] + [p[4] for p in PERMISSION] + [r[1] for r in STOCK_ROWS] + [x[2] for x in PERSISTENCE_FAILURES] + [FIXTURE_RUNNING, "registry get succeeded without service", "corrupt registry bytes changed"]
     texts = ["\0".join((r,) if isinstance(r, str) else r) for r in rows]
     unmatched = [t for t, frags in refusal_fragments() if frags and not any(all(f in x for f in frags) for x in texts)]
     assert not unmatched, unmatched
