@@ -1,4 +1,4 @@
-id = "launcher-fixture"
+id = "com.albox.app.launcher-fixture"
 name = "Launcher Fixture"
 icon = "icon.svg"
-command = "/usr/apps/launcher-fixture/launcher-fixture"
+command = "/usr/apps/com.albox.app.launcher-fixture/launcher-fixture"

@@ -4,8 +4,7 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 
 SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;branch=main \
            file://app.toml \
-           file://icon.svg \
-           file://session.toml"
+           file://icon.svg"
 SRCREV = "056ae161e59839bb85fa515436b999964c51d8e2"
 SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"
 SRCREV_FORMAT = "default_albox-ipc"
@@ -19,15 +18,13 @@ CARGO_BUILD_FLAGS:append = " -p launcher-fixture"
 do_install:append() {
     rm -f ${D}${bindir}/launcher-fixture
     rmdir ${D}${bindir} 2>/dev/null || true
-    install -d ${D}/usr/apps/launcher-fixture
-    install -m 0755 ${B}/target/${TARGET_SYS}/release/launcher-fixture ${D}/usr/apps/launcher-fixture/launcher-fixture
+    install -d ${D}/usr/apps/com.albox.app.launcher-fixture
+    install -m 0755 ${B}/target/${TARGET_SYS}/release/launcher-fixture ${D}/usr/apps/com.albox.app.launcher-fixture/launcher-fixture
 }
 
 do_install:append() {
-    install -m 0644 ${WORKDIR}/app.toml ${D}/usr/apps/launcher-fixture/app.toml
-    install -m 0644 ${WORKDIR}/icon.svg ${D}/usr/apps/launcher-fixture/icon.svg
-    install -d ${D}${sysconfdir}/albox-preference
-    install -m 0644 ${WORKDIR}/session.toml ${D}${sysconfdir}/albox-preference/session.toml
+    install -m 0644 ${WORKDIR}/app.toml ${D}/usr/apps/com.albox.app.launcher-fixture/app.toml
+    install -m 0644 ${WORKDIR}/icon.svg ${D}/usr/apps/com.albox.app.launcher-fixture/icon.svg
 }
 
-FILES:${PN} += "/usr/apps/launcher-fixture ${sysconfdir}/albox-preference/session.toml"
+FILES:${PN} += "/usr/apps/com.albox.app.launcher-fixture"

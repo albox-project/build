@@ -4,7 +4,8 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 
 SRC_URI = "git://github.com/lulkien/albox-compositor.git;protocol=https;branch=main \
            file://compositor.toml \
-           file://compositor-managed.toml"
+           file://compositor-managed.toml \
+           file://compositor-preference.toml"
 SRCREV = "1952c56ee77e67584fe1717074abe6e416947962"
 SRCREV_albox-ipc = "b1ad625239705bd519aaaf1ee21141a031398961"
 SRCREV_FORMAT = "default_albox-ipc"
@@ -32,8 +33,10 @@ do_install:append() {
     install -d ${D}${sysconfdir}/albox-compositor
     install -m 0644 ${WORKDIR}/compositor.toml ${D}${sysconfdir}/albox-compositor/compositor.toml
     install -m 0644 ${WORKDIR}/compositor-managed.toml ${D}${sysconfdir}/albox-compositor/compositor-managed.toml
+    install -d ${D}${sysconfdir}/albox-preference
+    install -m 0644 ${WORKDIR}/compositor-preference.toml ${D}${sysconfdir}/albox-preference/compositor.toml
 }
 
-FILES:${PN} += "${sysconfdir}/albox-compositor/compositor.toml ${sysconfdir}/albox-compositor/compositor-managed.toml"
+FILES:${PN} += "${sysconfdir}/albox-compositor/compositor.toml ${sysconfdir}/albox-compositor/compositor-managed.toml ${sysconfdir}/albox-preference/compositor.toml"
 
 BBCLASSEXTEND = "native"

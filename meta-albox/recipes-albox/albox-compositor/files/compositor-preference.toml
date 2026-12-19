@@ -1,0 +1,6 @@
+["example.abc"]
+type = "string"
+default = "abc"
+persistence = "persistent"
+read = "public"
+write = []

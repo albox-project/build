@@ -5,6 +5,7 @@ import stat
 import subprocess
 import tempfile
 import tomllib
+import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
 IMAGE = ROOT / "meta-albox/recipes-core/images/albox-image-graphics.bb"
@@ -218,54 +219,135 @@ def test_simple_graphics_image_keeps_sgc():
 
 def test_registry_only_in_graphics_and_build_time_check():
     text = IMAGE.read_text()
-    assert "albox-registry" in text.split("IMAGE_INSTALL:append", 1)[1].splitlines()[0]
-    assert "fake-registry" not in text and "albox-launcher-sgc" not in text
     assert 'do_rootfs[depends] += "albox-registry-native:do_populate_sysroot"' in text
-    assert 'ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_check_preferences; "' in text
-    assert 'albox-registry check --allow-nonroot-owner "${IMAGE_ROOTFS}${sysconfdir}/albox-preference"' in text
+    assert 'do_rootfs[vardeps] += "ALBOX_BOOT_LAUNCHER_APP_ID"' in text
+    assert 'ALBOX_BOOT_LAUNCHER_APP_ID ?= "com.albox.app.launcher-fixture"' in text
+    assert 'ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_generate_system_preference; albox_graphics_check_preferences; albox_graphics_check_identities; "' in text
+    assert 'albox-registry check --allow-nonroot-owner --apps-root "${IMAGE_ROOTFS}/usr/apps" "${IMAGE_ROOTFS}${sysconfdir}/albox-preference"' in text
     for other in (ESSENTIAL, SIMPLE):
         assert "albox-registry" not in other.read_text()
-    pref = ROOT / "meta-albox/recipes-albox/albox-registry/files/ui.toml"
-    fixture = ROOT / "meta-albox/recipes-albox/albox-launcher-fixture/files/session.toml"
-    assert tomllib.loads(pref.read_text())["properties"]["language"]["allowed"]["values"] == ["en", "vi"]
-    assert tomllib.loads(fixture.read_text())["properties"]["launcher_id"]["default"] == "launcher-fixture"
+    registry = ROOT / "meta-albox/recipes-albox/albox-registry"
+    fixture = ROOT / "meta-albox/recipes-albox/albox-launcher-fixture"
+    assert not (registry / "files/ui.toml").exists()
+    assert not (fixture / "files/session.toml").exists()
+    assert "ui.toml" not in next(registry.glob("*.bb")).read_text()
+    assert "session.toml" not in next(fixture.glob("*.bb")).read_text()
+    compositor = COMPOSITOR.read_text()
+    assert "file://compositor-preference.toml" in compositor
+    assert "${D}${sysconfdir}/albox-preference/compositor.toml" in compositor
+    assert "${sysconfdir}/albox-preference/compositor.toml" in compositor
+    declaration = tomllib.loads((COMPOSITOR.parent / "files/compositor-preference.toml").read_text())
+    assert declaration == {"example.abc": {"type": "string", "default": "abc", "persistence": "persistent", "read": "public", "write": []}}
     print("NO_OLD_LAUNCHER_IN_GRAPHICS PASS")
 
 
+def _python_hook(name):
+    import textwrap
+    match = re.search(r"^python " + name + r"\(\) \{\n(.*?)^\}", IMAGE.read_text(), re.M | re.S)
+    assert match, name
+    namespace = {}
+    exec("def task(d):\n" + textwrap.indent(textwrap.dedent(match.group(1)), "    "), namespace)
+    return namespace["task"]
+
+
+class HookFatal(Exception):
+    pass
+
+
+def run_python_hook(name, root, app_id="com.albox.app.launcher-fixture"):
+    from types import SimpleNamespace
+    task = _python_hook(name)
+    task.__globals__["bb"] = SimpleNamespace(fatal=lambda msg: (_ for _ in ()).throw(HookFatal(msg)))
+    class Data:
+        def getVar(self, key):
+            return {"IMAGE_ROOTFS": str(root), "sysconfdir": "/etc", "ALBOX_BOOT_LAUNCHER_APP_ID": app_id}[key]
+    task(Data())
+
+
+def install_manifest(root, app_id, manifest_id=None):
+    app = root / "usr/apps" / app_id
+    app.mkdir(parents=True)
+    (app / "app.toml").write_text(f'id = "{manifest_id or app_id}"\ncommand = "/usr/apps/{app_id}/run"\n')
+    return app
+
+
+def test_system_preference_generation_and_invalid_launchers(tmp_path):
+    default = "com.albox.app.launcher-fixture"
+    alternate = "com.albox.app.alternate"
+    install_manifest(tmp_path, default)
+    install_manifest(tmp_path, alternate)
+    run_python_hook("albox_graphics_generate_system_preference", tmp_path)
+    system = tmp_path / "etc/albox-preference/system.toml"
+    expected = {"type": "string", "default": default, "persistence": "persistent", "read": "private", "read_access": ["com.albox.system.dispatcher"], "write": []}
+    assert tomllib.loads(system.read_text()) == {"boot.launcher_app_id": expected}
+    run_python_hook("albox_graphics_generate_system_preference", tmp_path, alternate)
+    expected["default"] = alternate
+    assert tomllib.loads(system.read_text()) == {"boot.launcher_app_id": expected}
+    assert system.read_text().count('default = ') == 1
+    for invalid in ("launcher-fixture", "com.albox.app.", "com.albox.app.bad_name", "com.albox.app.UPPER", "com.albox.app." + "a" * 51):
+        with pytest.raises(HookFatal, match="invalid ALBOX_BOOT_LAUNCHER_APP_ID"):
+            run_python_hook("albox_graphics_generate_system_preference", tmp_path, invalid)
+    with pytest.raises(HookFatal, match="missing"):
+        run_python_hook("albox_graphics_generate_system_preference", tmp_path, "com.albox.app.uninstalled")
+    (tmp_path / "usr/apps" / alternate / "app.toml").write_text('id = "com.albox.app.wrong"\n')
+    with pytest.raises(HookFatal, match="does not match"):
+        run_python_hook("albox_graphics_generate_system_preference", tmp_path, alternate)
+    (tmp_path / "usr/apps" / alternate / "app.toml").write_text('id = [\n')
+    with pytest.raises(HookFatal, match="invalid launcher"):
+        run_python_hook("albox_graphics_generate_system_preference", tmp_path, alternate)
+    (tmp_path / "usr/apps" / alternate / "app.toml").unlink()
+    (tmp_path / "usr/apps" / alternate / "app.toml").symlink_to(tmp_path / "usr/apps" / default / "app.toml")
+    with pytest.raises(HookFatal, match="symlink"):
+        run_python_hook("albox_graphics_generate_system_preference", tmp_path, alternate)
+
+
+def test_identity_exe_validation(tmp_path):
+    identity = tmp_path / "etc/albox-ipc-broker/identity.d/test.toml"
+    identity.parent.mkdir(parents=True)
+    exe = tmp_path / "usr/bin/daemon"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    identity.write_text('exe = "/usr/bin/daemon"\n')
+    run_python_hook("albox_graphics_check_identities", tmp_path)
+    exe.unlink()
+    with pytest.raises(HookFatal, match="missing"):
+        run_python_hook("albox_graphics_check_identities", tmp_path)
+    for path in ("/usr/bin/../bin/daemon", "/../../etc/passwd"):
+        identity.write_text(f'exe = "{path}"\n')
+        with pytest.raises(HookFatal, match="invalid"):
+            run_python_hook("albox_graphics_check_identities", tmp_path)
+    identity.write_text('exe = "/usr/bin/daemon"\n')
+    exe.symlink_to("/bin/sh")
+    with pytest.raises(HookFatal, match="missing"):
+        run_python_hook("albox_graphics_check_identities", tmp_path)
+
+
 def _check_preferences_function() -> str:
-    text = IMAGE.read_text()
-    match = re.search(r"^albox_graphics_check_preferences\(\) \{\n(.*?)^\}", text, re.M | re.S)
-    assert match, "graphics image must run registry declaration validation"
-    return "bbfatal() { echo \"$*\" >&2; exit 1; }\nalbox_graphics_check_preferences() {\n" + match.group(1) + "\n}\nalbox_graphics_check_preferences\n"
+    match = re.search(r"^albox_graphics_check_preferences\(\) \{\n(.*?)^\}", IMAGE.read_text(), re.M | re.S)
+    assert match
+    return 'bbfatal() { echo "$*" >&2; exit 1; }\nalbox_graphics_check_preferences() {\n' + match.group(1) + '\n}\nalbox_graphics_check_preferences\n'
+
 
 def test_preference_conflict_rejected_by_rootfs_hook(tmp_path):
-    candidates = list((ROOT / "tmp/sysroots-components").glob("**/usr/bin/albox-registry"))
-    assert candidates, "build albox-registry-native before testing the real declaration checker"
-    checker = candidates[0]
-
-    path_dir = tmp_path / "check-bin"
-    path_dir.mkdir()
-    (path_dir / "albox-registry").symlink_to(checker)
+    stubdir = tmp_path / "bin"
+    stubdir.mkdir()
+    argv = tmp_path / "argv"
+    stub = stubdir / "albox-registry"
+    stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGV_LOG\"\n[ \"$1\" = check ] && [ \"$2\" = --allow-nonroot-owner ] && [ \"$3\" = --apps-root ] || exit 2\n[ -f \"$5/system.toml\" ] && [ -f \"$5/compositor.toml\" ] || exit 3\n[ ! -f \"$5/conflict.toml\" ] || exit 4\n")
+    stub.chmod(0o755)
     script = tmp_path / "check.sh"
     script.write_text(_check_preferences_function())
-    clean = tmp_path / "clean/etc/albox-preference"
-    clean.mkdir(parents=True)
-    (clean / "ui.toml").write_text((ROOT / "meta-albox/recipes-albox/albox-registry/files/ui.toml").read_text())
-    (clean / "session.toml").write_text((ROOT / "meta-albox/recipes-albox/albox-launcher-fixture/files/session.toml").read_text())
-    conflict = tmp_path / "conflict/etc/albox-preference"
-    conflict.mkdir(parents=True)
-    (conflict / "ui.toml").write_text((clean / "ui.toml").read_text())
-    (conflict / "other.toml").write_text(
-        'owner = "ui"\n\n[properties.language]\ntype = "string"\ndefault = "en"\n'
-    )
-
-    def run(root):
-        env = dict(os.environ, IMAGE_ROOTFS=str(root.parents[1]), sysconfdir="/etc")
-        env["PATH"] = str(path_dir) + ":" + env.get("PATH", "")
-        return subprocess.run(["/bin/sh", str(script)], env=env, capture_output=True, text=True)
-
-    clean_result = run(clean)
-    assert clean_result.returncode == 0, clean_result.stderr
-    conflict_result = run(conflict)
-    assert conflict_result.returncode != 0 and "preference declaration check failed" in conflict_result.stderr
+    root = tmp_path / "image"
+    install_manifest(root, "com.albox.app.launcher-fixture")
+    run_python_hook("albox_graphics_generate_system_preference", root)
+    pref = root / "etc/albox-preference"
+    (pref / "compositor.toml").write_text((COMPOSITOR.parent / "files/compositor-preference.toml").read_text())
+    env = dict(os.environ, IMAGE_ROOTFS=str(root), sysconfdir="/etc", ARGV_LOG=str(argv), PATH=str(stubdir) + ":" + os.environ["PATH"])
+    result = subprocess.run(["/bin/sh", str(script)], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert argv.read_text().splitlines() == ["check", "--allow-nonroot-owner", "--apps-root", str(root / "usr/apps"), str(pref)]
+    (pref / "conflict.toml").write_text('["example.abc"]\ntype = "string"\n')
+    result = subprocess.run(["/bin/sh", str(script)], env=env, capture_output=True, text=True)
+    assert result.returncode != 0 and "preference declaration check failed" in result.stderr
     print("PREF_DECL_CONFLICT_REJECTED PASS")

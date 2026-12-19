@@ -21,7 +21,7 @@ def generate(apps_root: str) -> str:
         app_id = app.get("id")
         command = app.get("command")
         argv = shlex.split(command) if isinstance(command, str) else command
-        if not isinstance(app_id, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", app_id) or app_id != dirname:
+        if not isinstance(app_id, str) or not re.fullmatch(r"com\.albox\.app\.[a-z0-9-]+", app_id) or app_id != dirname:
             raise ValueError(f"app id must match directory {dirname}")
         if not isinstance(argv, list) or not argv or any(
             not isinstance(arg, str) or any(ord(ch) < 32 or ord(ch) == 127 for ch in arg)

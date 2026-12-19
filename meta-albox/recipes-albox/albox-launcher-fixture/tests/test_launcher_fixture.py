@@ -29,39 +29,35 @@ def write_app(apps: Path, dirname: str, app_id: str, command: str) -> None:
 def test_pinned_dispatcher_revision() -> None:
     text = RECIPE.read_text()
     assert 'SRCREV = "056ae161e59839bb85fa515436b999964c51d8e2"' in text
-    assert "file://session.toml" in text
-    assert "${D}${sysconfdir}/albox-preference/session.toml" in text
-    declaration = tomllib.loads((RECIPE_DIR / "files/session.toml").read_text())
-    assert declaration["properties"]["launcher_id"] == {
-        "type": "string", "persistence": "persistent",
-        "default": "launcher-fixture", "write_access": "root",
-    }
+    assert "file://session.toml" not in text
+    assert not (RECIPE_DIR / "files/session.toml").exists()
+    assert "/usr/apps/com.albox.app.launcher-fixture" in text
 
 
 def test_spawn_table_matches_spawn_core_format(tmp_path: Path) -> None:
     apps = tmp_path / "usr/apps"
-    write_app(apps, "launcher-fixture", "launcher-fixture", "/usr/apps/launcher-fixture/run --demo")
-    write_app(apps, "alpha-app", "alpha-app", "/usr/apps/alpha-app/start arg")
+    write_app(apps, "com.albox.app.launcher-fixture", "com.albox.app.launcher-fixture", "/usr/apps/com.albox.app.launcher-fixture/run --demo")
+    write_app(apps, "com.albox.app.alpha-app", "com.albox.app.alpha-app", "/usr/apps/com.albox.app.alpha-app/start arg")
     output = tmp_path / "etc/albox-dispatch/spawn.table"
     result = subprocess.run(
         [sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
     assert output.read_text() == (
-        "alpha-app\t/usr/apps/alpha-app/start\targ\n"
-        "launcher-fixture\t/usr/apps/launcher-fixture/run\t--demo\n"
+        "com.albox.app.alpha-app\t/usr/apps/com.albox.app.alpha-app/start\targ\n"
+        "com.albox.app.launcher-fixture\t/usr/apps/com.albox.app.launcher-fixture/run\t--demo\n"
     )
     assert output.stat().st_mode & 0o777 == 0o644
 
-    (apps / "launcher-fixture/app.toml").write_text(
+    (apps / "com.albox.app.launcher-fixture/app.toml").write_text(
         'id = "different-id"\nname = "Mismatch"\n'
-        'command = "/usr/apps/launcher-fixture/run"\n'
+        'command = "/usr/apps/com.albox.app.launcher-fixture/run"\n'
     )
     failed = subprocess.run(
         [sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True
     )
     assert failed.returncode != 0
-    assert "must match directory launcher-fixture" in failed.stderr
+    assert "must match directory com.albox.app.launcher-fixture" in failed.stderr
     print("SPAWN_TABLE_MATCH PASS")
 
 
@@ -96,13 +92,13 @@ def run_rootfs_task(image_root: Path, *, fatal_on_error: bool = True) -> None:
 
 def test_rootfs_class_generates_aggregate_table(tmp_path: Path) -> None:
     apps = tmp_path / "image/usr/apps"
-    write_app(apps, "launcher-fixture", "launcher-fixture", "/usr/apps/launcher-fixture/run")
-    write_app(apps, "alpha-app", "alpha-app", "/usr/apps/alpha-app/start")
+    write_app(apps, "com.albox.app.launcher-fixture", "com.albox.app.launcher-fixture", "/usr/apps/com.albox.app.launcher-fixture/run")
+    write_app(apps, "com.albox.app.alpha-app", "com.albox.app.alpha-app", "/usr/apps/com.albox.app.alpha-app/start")
     run_rootfs_task(tmp_path / "image")
     table = tmp_path / "image/etc/albox-dispatch/spawn.table"
     assert table.read_text() == (
-        "alpha-app\t/usr/apps/alpha-app/start\n"
-        "launcher-fixture\t/usr/apps/launcher-fixture/run\n"
+        "com.albox.app.alpha-app\t/usr/apps/com.albox.app.alpha-app/start\n"
+        "com.albox.app.launcher-fixture\t/usr/apps/com.albox.app.launcher-fixture/run\n"
     )
     assert table.stat().st_mode & 0o777 == 0o644
     print("ROOTFS_SPAWN_TABLE_MULTI_APP PASS")
@@ -119,8 +115,8 @@ def test_rootfs_class_writes_empty_table_without_apps_dir(tmp_path: Path) -> Non
 
 def test_rootfs_class_fails_on_mismatched_app_id(tmp_path: Path) -> None:
     apps = tmp_path / "image/usr/apps"
-    write_app(apps, "alpha-app", "wrong-id", "/usr/apps/alpha-app/start")
-    with pytest.raises(FatalError, match="must match directory alpha-app"):
+    write_app(apps, "com.albox.app.alpha-app", "wrong-id", "/usr/apps/com.albox.app.alpha-app/start")
+    with pytest.raises(FatalError, match="must match directory com.albox.app.alpha-app"):
         run_rootfs_task(tmp_path / "image")
 
 
@@ -166,7 +162,7 @@ def test_shipped_manifest_matches_dispatcher_schema() -> None:
     # Match AppManifest's serde(deny_unknown_fields) schema; TOML accepts the
     # same primitive/container values represented by this manifest.
     assert isinstance(manifest["id"], str)
-    assert manifest["id"] == "launcher-fixture"
+    assert manifest["id"] == "com.albox.app.launcher-fixture"
     assert isinstance(manifest["name"], str)
     assert isinstance(manifest["icon"], str)
     assert isinstance(manifest["command"], str)
@@ -179,3 +175,15 @@ def test_shipped_manifest_matches_dispatcher_schema() -> None:
     with pytest.raises(ValueError, match="unknown field `version`"):
         parse_dispatcher_manifest(rejected)
     print("FIXTURE_MANIFEST_SCHEMA PASS")
+
+
+def test_spawn_generator_rejects_legacy_and_malformed_ids(tmp_path: Path) -> None:
+    apps = tmp_path / "apps"
+    for invalid in ("launcher-fixture", "com.albox.app.bad_name", "com.albox.app.", "com.albox.app.UPPER"):
+        app = apps / invalid
+        app.mkdir(parents=True)
+        (app / "app.toml").write_text(f'id = "{invalid}"\ncommand = "/usr/apps/{invalid}/run"\n')
+        result = subprocess.run([sys.executable, str(GENERATOR), str(apps), str(tmp_path / "table")], capture_output=True, text=True)
+        assert result.returncode != 0
+        (app / "app.toml").unlink()
+        app.rmdir()

@@ -29,7 +29,68 @@ ROOTFS_POSTPROCESS_COMMAND:prepend = "albox_graphics_strip_privilege_bits; "
 do_rootfs[depends] += "albox-registry-native:do_populate_sysroot"
 
 albox_graphics_check_preferences() {
-    albox-registry check --allow-nonroot-owner "${IMAGE_ROOTFS}${sysconfdir}/albox-preference" || \
+    albox-registry check --allow-nonroot-owner --apps-root "${IMAGE_ROOTFS}/usr/apps" "${IMAGE_ROOTFS}${sysconfdir}/albox-preference" || \
         bbfatal "preference declaration check failed"
 }
-ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_check_preferences; "
+ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_generate_system_preference; albox_graphics_check_preferences; albox_graphics_check_identities; "
+
+ALBOX_BOOT_LAUNCHER_APP_ID ?= "com.albox.app.launcher-fixture"
+do_rootfs[vardeps] += "ALBOX_BOOT_LAUNCHER_APP_ID"
+
+python albox_graphics_generate_system_preference() {
+    import os
+    import re
+    import tomllib
+
+    root = d.getVar("IMAGE_ROOTFS")
+    app_id = d.getVar("ALBOX_BOOT_LAUNCHER_APP_ID")
+    if (not isinstance(app_id, str) or len(app_id.encode("utf-8")) > 64
+            or not re.fullmatch(r"com\.albox\.app\.[a-z0-9-]+", app_id)):
+        bb.fatal("invalid ALBOX_BOOT_LAUNCHER_APP_ID")
+    manifest = os.path.join(root, "usr/apps", app_id, "app.toml")
+    if (os.path.islink(os.path.dirname(manifest)) or not os.path.isfile(manifest)
+            or os.path.islink(manifest)):
+        bb.fatal("launcher app.toml is missing or a symlink: " + manifest)
+    try:
+        with open(manifest, "rb") as stream:
+            declared_id = tomllib.load(stream).get("id")
+    except (OSError, ValueError, UnicodeError) as error:
+        bb.fatal("invalid launcher app.toml: " + str(error))
+    if declared_id != app_id:
+        bb.fatal("launcher app.toml id does not match ALBOX_BOOT_LAUNCHER_APP_ID")
+    # Escape the value as a TOML basic string, including control characters.
+    import json
+    value = json.dumps(app_id, ensure_ascii=True)
+    directory = os.path.join(root, d.getVar("sysconfdir").lstrip("/"), "albox-preference")
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, "system.toml"), "w", encoding="utf-8") as stream:
+        stream.write('["boot.launcher_app_id"]\n'
+                     'type = "string"\n'
+                     'default = ' + value + '\n'
+                     'persistence = "persistent"\n'
+                     'read = "private"\n'
+                     'read_access = ["com.albox.system.dispatcher"]\n'
+                     'write = []\n')
+}
+
+python albox_graphics_check_identities() {
+    import glob
+    import os
+    import tomllib
+
+    root = os.path.realpath(d.getVar("IMAGE_ROOTFS"))
+    identity_dir = os.path.join(root, d.getVar("sysconfdir").lstrip("/"),
+                                "albox-ipc-broker", "identity.d")
+    for identity in glob.glob(os.path.join(identity_dir, "*.toml")):
+        try:
+            with open(identity, "rb") as stream:
+                exe = tomllib.load(stream).get("exe")
+        except (OSError, ValueError, UnicodeError) as error:
+            bb.fatal("invalid broker identity: " + str(error))
+        if (not isinstance(exe, str) or not exe.startswith("/")
+                or any(part in ("", ".", "..") for part in exe[1:].split("/"))):
+            bb.fatal("invalid broker identity exe: " + str(exe))
+        target = os.path.realpath(os.path.join(root, exe.lstrip("/")))
+        if os.path.commonpath((root, target)) != root or not os.path.isfile(target) or not os.access(target, os.X_OK):
+            bb.fatal("broker identity exe missing or non-executable: " + exe)
+}
