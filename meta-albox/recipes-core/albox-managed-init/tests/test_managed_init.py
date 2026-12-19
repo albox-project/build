@@ -5,6 +5,8 @@ import os
 import pathlib
 import platform
 import subprocess
+
+import pytest
 import tarfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
@@ -25,7 +27,7 @@ def _run_wrapper(tmp_path: pathlib.Path, *, stop: bool = False, limit: int = 3, 
     bin_dir.mkdir()
     if stop:
         (run_root / "albox/stop").touch()
-    for name in ("seatd", "albox-compositor", "albox-registry", "albox-dispatcher", "albox-spawn"):
+    for name in ("albox-ipc-broker", "seatd", "albox-compositor", "albox-registry", "albox-dispatcher", "albox-spawn"):
         _fake_bin(bin_dir, name, f'echo start >> "{tmp_path}/{name}.log"\nexit 1\n')
     _fake_bin(bin_dir, "chown", "exit 0\n")
     data_root = tmp_path / "data"
@@ -33,7 +35,7 @@ def _run_wrapper(tmp_path: pathlib.Path, *, stop: bool = False, limit: int = 3, 
     proc_mounts = tmp_path / "mounts"
     proc_mounts.write_text(f"/dev/test {data_root} ext4 rw 0 0\n" if mounted else "")
     # The fake su executes only the shell command supplied by this fixed wrapper.
-    _fake_bin(bin_dir, "su", 'while [ "$1" != "-c" ]; do shift; done; shift; exec /bin/sh -c "$1"\n')
+    _fake_bin(bin_dir, "su", f'echo "$*" >> "{tmp_path}/su.log"\nwhile [ "$1" != "-c" ]; do shift; done; shift; exec /bin/sh -c "$1"\n')
     env = {
         "PATH": f"{bin_dir}:/usr/bin:/bin",
         "ALBOX_SUPERVISE_RUN_ROOT": str(run_root),
@@ -51,15 +53,85 @@ def _run_wrapper(tmp_path: pathlib.Path, *, stop: bool = False, limit: int = 3, 
     return result, tmp_path
 
 
-def test_supervise_storm_limit(tmp_path: pathlib.Path) -> None:
+def test_broker_first_and_client_commands(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    script = (RECIPE / "files/albox-supervise").read_text()
+    forks = script.split("# Runtime directories:", 1)[1]
+    broker_fork = forks.index("supervise_one albox-ipc-broker &")
+    for name in ("seatd", "albox-compositor", "albox-registry", "albox-dispatcher", "albox-spawn"):
+        assert broker_fork < forks.index(f"supervise_one {name} &")
+    result, root = _run_wrapper(tmp_path, limit=1)
+    assert result.returncode == 0, result.stderr
+    commands = (root / "su.log").read_text().splitlines()
+    assert sorted(commands) == sorted([
+        f"-s /bin/sh albox-sys -c {root}/bin/albox-compositor",
+        f"-s /bin/sh albox-sys -c {root}/bin/albox-ipc-broker --socket {result.run_root}/albox/ipc-broker.sock --identity-dir /etc/albox-ipc-broker/identity.d",
+        f"-s /bin/sh albox-sys -c {root}/bin/albox-registry serve --db {result.data_root}/albox/registry/registry.db --bus {result.run_root}/albox/ipc-broker.sock",
+        f"-s /bin/sh albox-sys -c {root}/bin/albox-dispatcher --bus {result.run_root}/albox/ipc-broker.sock",
+    ])
+    assert "--dispatcher-socket" not in "\n".join(commands)
+    recipe = (RECIPE / "albox-managed-init_0.1.0.bb").read_text()
+    assert 'RDEPENDS:${PN} = "busybox busybox-mdev seatd base-passwd albox-ipc-broker"' in recipe
+    with capsys.disabled():
+        print("SUPERVISE_BROKER_FIRST PASS", flush=True)
+
+
+def _timed_supervise(tmp_path: pathlib.Path, name: str, duration: int | list[int], *, stop_after: int | None = None) -> int:
+    """Run the real supervise_one function with a deterministic clock under BusyBox."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    run_root = tmp_path / "run"
+    (run_root / "albox").mkdir(parents=True)
+    source = (RECIPE / "files/albox-supervise").read_text().split("# Runtime directories:", 1)[0]
+    script = tmp_path / "supervise-one"
+    script.write_text(source + f"\nsupervise_one {name}\n")
+    durations = duration if isinstance(duration, list) else [duration]
+    clock_cases = "\n".join(f"{i}) echo {seconds} ;;" for i, seconds in enumerate(durations))
+    _fake_bin(bin_dir, "date", f'n=$(cat "{tmp_path}/ticks" 2>/dev/null || echo 0)\necho $((n + 1)) > "{tmp_path}/ticks"\nif [ $((n % 2)) -eq 0 ]; then echo 0; else case $((n / 2)) in\n{clock_cases}\n*) echo {durations[-1]} ;;\nesac; fi\n')
+    _fake_bin(bin_dir, "sleep", ":\n")
+    body = f'echo start >> "{tmp_path}/starts"\n'
+    if stop_after is not None:
+        body += f'[ "$(wc -l < "{tmp_path}/starts")" -lt {stop_after} ] || touch "{run_root}/albox/stop"\n'
+    _fake_bin(bin_dir, name, body + "exit 1\n")
+    _fake_bin(bin_dir, "su", 'while [ "$1" != "-c" ]; do shift; done; shift; exec /bin/sh -c "$1"\n')
+    env = dict(os.environ, PATH=f"{bin_dir}:/usr/bin:/bin", ALBOX_SUPERVISE_RUN_ROOT=str(run_root),
+               ALBOX_SUPERVISE_BIN_DIR=str(bin_dir), ALBOX_SUPERVISE_RESPAWN_LIMIT="5")
+    result = subprocess.run([BUSYBOX, "sh", str(script)], env=env, capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    return len((tmp_path / "starts").read_text().splitlines())
+
+
+def test_wait_or_die_counts_as_fast(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for name in ("albox-registry", "albox-dispatcher"):
+        assert _timed_supervise(tmp_path / name, name, 10) == 5
+        assert _timed_supervise(tmp_path / (name + "-20"), name, 20) == 5
+        assert _timed_supervise(tmp_path / (name + "-30"), name, 30, stop_after=7) == 7
+    assert _timed_supervise(tmp_path / "broker", "albox-ipc-broker", 0) == 5
+    assert _timed_supervise(tmp_path / "broker-stable", "albox-ipc-broker", 10, stop_after=7) == 7
+    with capsys.disabled():
+        print("SUPERVISE_WAIT_OR_DIE_COUNTS PASS", flush=True)
+
+
+def test_compositor_20s_resets_count(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # Two fast failures, a 20s stable run, then four more fast failures:
+    # without the reset the fifth run gives up before the stop flag on run 7.
+    assert _timed_supervise(tmp_path, "albox-compositor", [0, 0, 20, 0, 0, 0, 0], stop_after=7) == 7
+    with capsys.disabled():
+        print("SUPERVISE_COMPOSITOR_20S_STABLE PASS", flush=True)
+
+
+def test_supervise_storm_limit(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
     result, root = _run_wrapper(tmp_path, limit=3)
     assert result.returncode == 0, result.stderr
-    for name in ("seatd", "albox-compositor", "albox-registry", "albox-dispatcher", "albox-spawn"):
+    for name in ("albox-ipc-broker", "seatd", "albox-compositor", "albox-registry", "albox-dispatcher", "albox-spawn"):
         assert len((root / f"{name}.log").read_text().splitlines()) == 3
     assert (result.run_root / "albox").stat().st_mode & 0o777 == 0o751
     registry_dir = result.data_root / "albox/registry"
     assert registry_dir.is_dir() and registry_dir.stat().st_mode & 0o777 == 0o700
     print("SUPERVISE_STORM_LIMIT PASS")
+    assert len((root / "albox-ipc-broker.log").read_text().splitlines()) == 3
+    with capsys.disabled():
+        print("SUPERVISE_GIVE_UP PASS", flush=True)
 
 
 def test_supervise_stop_flag(tmp_path: pathlib.Path) -> None:

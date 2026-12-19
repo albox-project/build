@@ -19,8 +19,9 @@ run_daemon() {
     case $name in
         seatd) exec "$BIN_DIR/seatd" -g seatd ;;
         albox-compositor) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-compositor" ;;
-        albox-registry) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-registry serve --db $DATA_ROOT/albox/registry/registry.db --socket $RUN_ROOT/albox/registry.sock --dispatcher-socket $RUN_ROOT/albox/dispatcher.sock" ;;
-        albox-dispatcher) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-dispatcher" ;;
+        albox-ipc-broker) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-ipc-broker --socket $RUN_ROOT/albox/ipc-broker.sock --identity-dir /etc/albox-ipc-broker/identity.d" ;;
+        albox-registry) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-registry serve --db $DATA_ROOT/albox/registry/registry.db --bus $RUN_ROOT/albox/ipc-broker.sock" ;;
+        albox-dispatcher) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-dispatcher --bus $RUN_ROOT/albox/ipc-broker.sock" ;;
         albox-spawn)
             echo -500 > /proc/self/oom_score_adj 2>/dev/null || :
             exec "$BIN_DIR/albox-spawn"
@@ -32,12 +33,16 @@ run_daemon() {
 supervise_one() {
     name=$1
     failures=0
+    stable_seconds=10
+    case $name in
+        albox-registry|albox-dispatcher) stable_seconds=30 ;;
+    esac
     while [ ! -e "$STOP_FLAG" ]; do
         started=$(date +%s)
         ( run_daemon "$name" ) >/dev/null 2>&1
         ended=$(date +%s)
         elapsed=$((ended - started))
-        if [ "$elapsed" -ge 10 ]; then
+        if [ "$elapsed" -ge "$stable_seconds" ]; then
             failures=0
         else
             failures=$((failures + 1))
@@ -62,6 +67,7 @@ fi
 chown root:root "$RUN_ROOT/albox-spawn"
 chmod 0755 "$RUN_ROOT/albox-spawn"
 
+supervise_one albox-ipc-broker &
 supervise_one seatd &
 supervise_one albox-compositor &
 supervise_one albox-registry &
