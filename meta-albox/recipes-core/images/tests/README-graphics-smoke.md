@@ -1,80 +1,65 @@
-# Graphics Z8 smoke test
+# Z8 managed graphics smoke (M3b)
 
-This script is streamed to the Solovox Z8Pro and is not installed in the image.
-The smoke uses the target-installed `albox-registry` and `fcntl-lock`; it does
-not stage host binaries. The invocation is:
-
-```sh
-ssh root@<z8> 'EXPECTED_BUILD=<stamp> EXPECTED_COMPOSITOR_HASH=1952c56ee77e67584fe1717074abe6e416947962 sh -s' < smoke_graphics_z8.sh
-```
-
-Connect a USB keyboard and watch HDMI throughout the run. When prompted, press
-`ctrl+alt+shift+backspace` to exercise recovery. In a second shell, confirm the
-tty1 login prompt visible on HDMI:
+Stream `smoke_graphics_z8.sh` to the **OTA-upgraded Z8**, with the managed stack
+stopped. The image must already contain the M3b broker, registry v2, dispatcher,
+`alboxregctl`, launcher fixture and supervisor. Do not start this on a live managed
+runtime: preflight rejects an enabled supervisor, active daemons, or occupied `/run`
+paths. No image build or installation is performed by this script. The manager
+performs the board run; a host pytest pass is not board proof.
 
 ```sh
-ssh root@<z8> 'echo y > /run/graphics-smoke-<pid>/tty-confirm'
+ssh root@<z8> 'EXPECTED_BUILD=<installed-stamp> EXPECTED_COMPOSITOR_HASH=1952c56ee77e67584fe1717074abe6e416947962 SKIP_HUMAN_RECOVERY=1 sh -s' \
+  < meta-albox/recipes-core/images/tests/smoke_graphics_z8.sh
 ```
 
-Replace `<pid>` with the run directory suffix printed in `TTY_PROMPT`. The test
-refuses active managed services and existing runtime paths, so do not run it on
-a live system. It starts and stops its own seatd and daemons, then restores stock
-seatd if it was running beforehand. It does not install the script or change
-boot config.
+`EXPECTED_BUILD` must match `/etc/albox-platform/build`. The default
+`SKIP_HUMAN_RECOVERY=1` performs automatic process, DRM-fd, getty and tty0
+checks after compositor exit, **not** a visual HDMI check. It emits exactly
+`RECOVERY_SKIPPED chord+HDMI-tty1 (not tested)` and must not emit either
+human-recovery PASS marker. Only after explicitly agreeing with the human to
+repeat the chord/HDMI test, use `SKIP_HUMAN_RECOVERY=0`: connect a USB keyboard,
+press `ctrl+alt+shift+backspace` on `CHORD_PROMPT`, verify the tty1 login on HDMI,
+then from another terminal run
+`ssh root@<z8> 'echo y > /run/graphics-smoke-<pid>/tty-confirm'` (the actual path
+appears on `TTY_PROMPT`). This mode emits `RECOVERY_STOP_FLAG PASS` and
+`RECOVERY_TTY PASS` and no skipped marker. Never claim visual proof from the
+automatic compositor-exit check alone.
 
-The manifest phase temporarily plants under `/mnt/data/apps/evil` and
-`/opt/apps/evil`; roots that resolve to the same directory (including the developer graphics
-image's `/opt/apps` bind mount of `/mnt/data/apps`) are deduplicated by device
-and inode, and cleanup removes only paths created by this run. Both configured
-manifest locations remain covered by the dispatcher scan and refusal checks.
+The run starts its own broker (`/run/albox/ipc-broker.sock`, uid albox-sys,
+mode 0666), seatd, spawn, registry with a DB under its private `/run` directory,
+compositor and dispatcher. Only compositor control and spawn use direct sockets;
+there are no registry or dispatcher sockets. It verifies the v2
+`system.boot.launcher_app_id` private preference and a root/albox-sys ACL split,
+`alboxregctl` text, JSON and list, persistent set/get across a registry restart,
+and unreachable-bus exit status 3. No production registry DB, stop flag, `/dev`
+node or boot config is written. The isolated supervisor trial uses only its own
+temporary run root, daemon stubs and stop flag; that flag does not terminate live
+daemons, so the script terminates the owned stubs before waiting for the real
+supervisor. Cleanup kills only owned processes and restores stock seatd if it
+had been running.
 
-Board markers: `BUILD_OK`, `PACKAGES_OK`, `PREFLIGHT_OK`, `MANAGED_UIDS_OK`,
-`SOCKETS_OK`, `PUBLIC_SOCKET_OFF PASS`, `SPAWN_DROP_PRIVS PASS`,
-`FIXTURE_FIRST_BUFFER PASS`, `MANAGED_LABEL_DENY PASS`,
-`SPAWN_KILL_ON_DISCONNECT PASS`, `APP_REAP PASS`, `LAUNCHER_BACKOFF_TIMING`,
-`LAUNCHER_BACKOFF PASS`, `LAUNCHER_CRASH_LOOP_ERROR PASS`,
-`REGISTRY_PERSISTENCE PASS`, `NO_START_CYCLE PASS`, `NO_FALLBACK_ERROR PASS` (corrupt, locked, bad/conflicting declaration, type
-mismatch, unknown key and unknown launcher id), `MANIFEST_ONLY PASS`,
-`RECOVERY_STOP_FLAG PASS`,
-`RECOVERY_TTY PASS`, `CLEAN_STOP PASS`, ending with
-`GRAPHICS_SMOKE_OK build=<stamp>`.
+Expected default proof includes `BROKER_UP PASS`, `LAUNCHER_FIXTURE_START PASS`,
+`ALBOXREGCTL PASS`, `BROKER_DOWN_RECOVERY PASS`, `REGISTRY_DOWN_ERROR PASS`,
+`SUPERVISOR_GIVE_UP PASS`, `COMPOSITOR_EXIT_TTY PASS`, the skipped line above,
+`CLEAN_STOP PASS` and final `GRAPHICS_SMOKE_OK build=<installed-stamp>`. Earlier
+checks remain: UID/socket/public-socket, first buffer, label-denial, spawn
+reaping/backoff, scratch registry corrupt/locked/bad declaration/type mismatch/
+unknown key/noncatalog, and manifest-only refusal. Any missing evidence ends in
+one `SMOKE_FAIL` rather than a success marker.
 
-C2 notes:
+The manifest trial creates `/mnt/data/apps/evil` and `/opt/apps/evil` only when
+absent; aliases are deduplicated by device/inode, and cleanup removes only its
+own files and directories. The script never installs itself.
 
-- Each no-fallback case first restores the launcher and proves a cleared
-  screen (a `CLIENT_CONTENT` flip), because the compositor keeps an error
-  screen until `clear_error`. The host stub's repaint at session end models the
-  worst case.
-- The one `DISPATCHER_LAUNCHER_FAILED reason=` line is the manifest case's
-  discriminator: the dispatcher looks the id up in `/usr/apps` only and execs
-  only what `spawn.table` names. The witness (`$RUN_DIR/witness`, mode 1733) and
-  the plant-argv checks are belt and braces; the uid-1500 witness write is
-  board-only proof.
-- The run creates and removes plant directories (and any parents it had to
-  create) under `/mnt/data` and `/opt`; it never uses `rm -rf` on them.
-- Cleanup removes and kills only what this run created or started: it keeps
-  pre-existing plant files, a pre-existing run directory, apps under the plant
-  roots, and kills nothing before the stack starts.
-
-Host checks:
+Host checks (BusyBox required):
 
 ```sh
-python3 -m pytest -q --durations=10 meta-albox/recipes-core/images/tests/test_graphics_smoke.py
+python3 -m pytest -q meta-albox/recipes-core/images/tests/test_graphics_smoke.py
+busybox sh -n meta-albox/recipes-core/images/tests/smoke_graphics_z8.sh
+git diff --check
 ```
 
-The host test sources the script into BusyBox and runs it against real STUB
-processes (seatd, spawn, registry, compositor, dispatcher and the fixture are one
-Python program; each role honours signals and writes real log lines). The
-driver replaces only the board seams (`as_root`, `as_sys`, `as_app`, `user_uid`,
-`proc_status`, `sock_stat`); `start_daemon`, `stop_daemon`, `kill_daemon` and the
-rest run unchanged. Each failure row flips one stub behaviour and expects exactly
-one `SMOKE_FAIL`; every run must leave no stub or fixture process behind. It is
-not board proof.
-
-Preflight verifies the grouped `/etc/albox-platform`, `/etc/albox-compositor`
-and `/etc/albox-dispatch` configuration, preference declarations and absence of
-legacy `/etc/albox`. Registry data stays below the smoke `$RUN_DIR`; it never
-touches `/mnt/data/albox/registry/registry.db`.
-
-The managed-init supervisor is not a prerequisite: this test starts each daemon
-itself and refuses to race an enabled supervisor.
+Pytest runs the actual script under BusyBox against processes emulating broker,
+registry v2, CLI, dispatcher, compositor, seatd, spawn and fixture; it checks
+one failure marker and absence of leaked processes for each fault. This is not a
+substitute for the manager's board log or a full-card reflash and visual check.
