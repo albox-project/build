@@ -88,11 +88,11 @@ def check_pair(scratch, name, image, expected_size):
 
 def check_config():
     append = IMAGE_APPEND.read_text()
-    common = (ROOT / "meta-solovox/recipes-core/images/solovox-image-common.inc").read_text()
+    common = (ROOT / "meta-solovox/recipes-core/images/solovox-z8pro-image-common.inc").read_text()
     recipe = FLASH_RECIPE.read_text()
     wks = SINGLE_WKS.read_text()
     assert "'albox-flash util-linux-findmnt' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'single'" in common, common
-    assert 'ALBOX_DUO_UPGRADE_PACKAGES = ""' in common, common
+    assert "ALBOX_DUO_UPGRADE_PACKAGES = \"${@'albox-upgrade' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}\"" in common, common
     assert "ALBOX_ROOTFS_LAYOUT" in common and "solovox-z8pro" in common, common
     assert "util-linux-blockdev" in recipe, recipe
     assert "--align 8" in wks and "--fixed-size ${ALBOX_SLOT_SIZE_MIB}M" in wks, wks

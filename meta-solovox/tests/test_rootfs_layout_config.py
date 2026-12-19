@@ -24,7 +24,7 @@ FLASH_MODE_RECIPE = ROOT / "meta-solovox/recipes-core/flash-mode/flash-mode_1.0.
 HELPER = ROOT / "meta-solovox/recipes-core/images/files/albox-duo-finalize.sh"
 DUO_SELECTOR = ROOT / "meta-solovox/recipes-core/images/files/extlinux-duo.conf"
 IMAGE_APPEND = ROOT / "meta-solovox/recipes-core/images/albox-image-%.bbappend"
-IMAGE_COMMON = ROOT / "meta-solovox/recipes-core/images/solovox-image-common.inc"
+IMAGE_COMMON = ROOT / "meta-solovox/recipes-core/images/solovox-z8pro-image-common.inc"
 UPGRADE_RECIPE = ROOT / "meta-solovox/recipes-core/albox-upgrade/albox-upgrade_1.0.bb"
 GROW_DATA = ROOT / "meta-solovox/recipes-core/grow-data/files/grow-data"
 
@@ -191,7 +191,7 @@ def main():
     assert "expected_partno=4" in grow and "expected_partno=2" in grow
     assert "ALBOX_OVERLAY_PAYLOAD_PROFILE" in layout_class and "ALBOX_BOOT_PROFILE" in layout_class
     assert 'case "$boot_profile" in mp|dev)' in HELPER.read_text()
-    assert "duo payload has no valid duo-<digest> lower ID" in HELPER.read_text()
+    assert "duo payload has no valid duo-<digest> overlay lower ID" in HELPER.read_text()
     assert "sed -i '1s|^[^ ]* |/dev/root |'" in image_common
     print("duo selector, shared-writer updater, grow-data preflight and MP field-1 rule present")
     return 0
