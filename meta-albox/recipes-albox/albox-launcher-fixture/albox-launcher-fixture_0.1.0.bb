@@ -6,8 +6,8 @@ SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;br
            file://app.toml \
            file://icon.svg \
            file://session.toml"
-SRCREV = "027db5616c9d20500ee63bd36c9df4852ac70c90"
-SRCREV_albox-ipc = "b1ad625239705bd519aaaf1ee21141a031398961"
+SRCREV = "056ae161e59839bb85fa515436b999964c51d8e2"
+SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"
 SRCREV_FORMAT = "default_albox-ipc"
 S = "${WORKDIR}/git"
 

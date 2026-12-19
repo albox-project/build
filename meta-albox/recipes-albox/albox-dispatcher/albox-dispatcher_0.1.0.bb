@@ -2,9 +2,10 @@ SUMMARY = "Albox process dispatcher and spawn helper"
 LICENSE = "Unlicense"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 
-SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;branch=main"
-SRCREV = "027db5616c9d20500ee63bd36c9df4852ac70c90"
-SRCREV_albox-ipc = "b1ad625239705bd519aaaf1ee21141a031398961"
+SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;branch=main \
+           file://com.albox.system.dispatcher.toml"
+SRCREV = "056ae161e59839bb85fa515436b999964c51d8e2"
+SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"
 SRCREV_FORMAT = "default_albox-ipc"
 S = "${WORKDIR}/git"
 
@@ -17,4 +18,8 @@ do_install:append() {
     install -d ${D}${bindir}
     install -m 0755 ${B}/target/${TARGET_SYS}/release/albox-dispatcher ${D}${bindir}/albox-dispatcher
     install -m 0755 ${B}/target/${TARGET_SYS}/release/albox-spawn ${D}${bindir}/albox-spawn
+    install -d -m 0755 ${D}${sysconfdir}/albox-ipc-broker/identity.d
+    install -m 0644 ${WORKDIR}/com.albox.system.dispatcher.toml ${D}${sysconfdir}/albox-ipc-broker/identity.d/
 }
+
+FILES:${PN} += "${sysconfdir}/albox-ipc-broker/identity.d/com.albox.system.dispatcher.toml"

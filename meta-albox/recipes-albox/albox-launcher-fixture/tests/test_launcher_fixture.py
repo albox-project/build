@@ -28,7 +28,7 @@ def write_app(apps: Path, dirname: str, app_id: str, command: str) -> None:
 
 def test_pinned_dispatcher_revision() -> None:
     text = RECIPE.read_text()
-    assert 'SRCREV = "027db5616c9d20500ee63bd36c9df4852ac70c90"' in text
+    assert 'SRCREV = "056ae161e59839bb85fa515436b999964c51d8e2"' in text
     assert "file://session.toml" in text
     assert "${D}${sysconfdir}/albox-preference/session.toml" in text
     declaration = tomllib.loads((RECIPE_DIR / "files/session.toml").read_text())
