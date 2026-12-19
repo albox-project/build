@@ -54,9 +54,6 @@ without editing configuration, prefix a command with `MACHINE=raspberrypi5` or
 ```sh
 bitbake albox-image-essential
 bitbake albox-image-simple-graphics
-# Compatibility aliases remain available for the Solovox BSP:
-bitbake solovox-image-essential
-bitbake solovox-image-simple-graphics
 # Raspberry Pi 5:
 MACHINE=raspberrypi5 bitbake albox-image-essential
 ```

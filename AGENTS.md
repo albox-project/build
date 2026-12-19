@@ -14,7 +14,8 @@ and image overview is in [`README.md`](README.md).
 - `meta-solovox/` is the Solovox Z8Pro BSP (priority 8; depends on `core`,
   `openembedded-layer`, and `albox`). It contains the Ophub 6.18.53 kernel,
   X98H U-Boot, Panfrost/KMSRO Mesa settings, WIC layout and disk ID class,
-  hostname/fstab settings, and the `solovox-image-*` compatibility aliases.
+  hostname/fstab settings, and Solovox image layout and early-boot wiring
+  applied to the albox-image-* images.
 - `scripts/` contains `setup-layers.sh`, `yocto-docker.sh`, and
   `bitbake-mcp-init.sh`. `docker/Dockerfile` defines the Debian Bookworm host
   image `solovox-yocto-host:scarthgap`.
