@@ -20,14 +20,15 @@ IPC_REV = 'b1ad625239705bd519aaaf1ee21141a031398961'
 def test_graphics_image_composition():
 	text = IMAGE.read_text()
 	assert "require recipes-core/images/albox-image-essential.bb" in text
-	for package in ("albox-dispatcher", "albox-compositor", "albox-launcher-fixture", "albox-managed-init"):
+	for package in ("albox-dispatcher", "albox-compositor", "albox-launcher-fixture", "albox-session-init"):
 		assert package in text
+	assert "albox-" + "man" + "aged-init" not in text
 	assert "inherit albox-spawn-table" in text
 	assert "albox-launcher-sgc" not in text
 	assert "fake-registry" not in text
 	print("NO_OLD_LAUNCHER_IN_GRAPHICS PASS")
 
-def managed_script():
+def graphics_script():
 	text = IMAGE.read_text()
 	match = re.search(r"^ALBOX_GRAPHICS_SUID_STRIP = \"([^\"]+)\"$", text, re.M)
 	body = re.search(r"albox_graphics_strip_privilege_bits\(\) \{\n(.*?)\n\}", text, re.S)
@@ -57,7 +58,7 @@ def run_strip(root, listed, script, path=None):
 	return subprocess.run(["/bin/sh", "-c", script], env=env, capture_output=True, text=True)
 
 def test_graphics_image_strips_privilege_bits():
-	listed, script = managed_script()
+	listed, script = graphics_script()
 	with tempfile.TemporaryDirectory() as temp:
 		root = Path(temp)
 		make_tree(root)
@@ -144,20 +145,21 @@ def test_compositor_build_and_crate_checksums():
 
     assert crates.count('crate://crates.io/') == crates.count('.sha256sum] =')
 
-def test_compositor_ships_managed_config():
+def test_compositor_ships_session_config():
 
     import tomllib
 
     text = COMPOSITOR.read_text()
 
-    assert 'file://compositor-managed.toml' in text
+    assert 'file://compositor-session.toml' in text
 
-    assert '${D}${sysconfdir}/albox-compositor/compositor-managed.toml' in text
+    assert '${D}${sysconfdir}/albox-compositor/compositor-session.toml' in text
 
-    assert '${sysconfdir}/albox-compositor/compositor-managed.toml' in text.split('FILES:${PN} +=', 1)[1]
+    assert '${sysconfdir}/albox-compositor/compositor-session.toml' in text.split('FILES:${PN} +=', 1)[1]
+    assert 'compositor-' + 'man' + 'aged.toml' not in text
     assert '${sysconfdir}/' + 'albox/' not in text
 
-    config = tomllib.loads((COMPOSITOR.parent / 'files/compositor-managed.toml').read_text())
+    config = tomllib.loads((COMPOSITOR.parent / 'files/compositor-session.toml').read_text())
 
     assert config == {
 
@@ -169,7 +171,7 @@ def test_compositor_ships_managed_config():
 
     }
 
-    passwd = ROOT / 'meta-albox/recipes-core/albox-managed-init/files/passwd'
+    passwd = ROOT / 'meta-albox/recipes-core/albox-session-init/files/passwd'
 
     albox_sys = next(line for line in passwd.read_text().splitlines()
 

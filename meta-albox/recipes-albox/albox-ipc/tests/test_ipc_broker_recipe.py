@@ -33,7 +33,7 @@ def test_identity_files_match_albox_sys_and_recipes() -> None:
         'com.albox.system.dispatcher.toml',
     }
     assert {path.name for path in files} == expected
-    passwd = (ROOT / 'meta-albox/recipes-core/albox-managed-init/files/passwd').read_text()
+    passwd = (ROOT / 'meta-albox/recipes-core/albox-session-init/files/passwd').read_text()
     sys_user = next(line for line in passwd.splitlines() if line.startswith('albox-sys:'))
     uid = int(sys_user.split(':')[2])
     for path in files:

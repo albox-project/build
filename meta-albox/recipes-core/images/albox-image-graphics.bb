@@ -1,11 +1,11 @@
-SUMMARY = "Albox managed Wayland development image"
+SUMMARY = "Albox session Wayland development image"
 LICENSE = "MIT"
 require recipes-core/images/albox-image-essential.bb
 
 ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"
 IMAGE_FEATURES:remove:solovox-z8pro = "read-only-rootfs"
 
-IMAGE_INSTALL:append = " seatd wayland wayland-utils libinput libdrm libgbm mesa-megadriver libegl-mesa libgles2-mesa libxkbcommon xkeyboard-config ir-keytable solovox-ir-keymap ttf-dejavu-sans albox-dispatcher albox-compositor albox-launcher-fixture albox-managed-init albox-registry"
+IMAGE_INSTALL:append = " seatd wayland wayland-utils libinput libdrm libgbm mesa-megadriver libegl-mesa libgles2-mesa libxkbcommon xkeyboard-config ir-keytable solovox-ir-keymap ttf-dejavu-sans albox-dispatcher albox-compositor albox-launcher-fixture albox-session-init albox-registry"
 inherit albox-spawn-table
 
 # The milestone forbids privilege bits; recovery is root-only, so base account tools become root-only.
@@ -20,7 +20,7 @@ albox_graphics_strip_privilege_bits() {
     done
     left=$(find "${IMAGE_ROOTFS}" -xdev ! -type l -perm /6000 -print) || bbfatal "privilege scan failed"
     if [ -n "$left" ]; then
-        bbfatal "setuid/setgid entries in managed image: $left"
+        bbfatal "setuid/setgid entries in session image: $left"
     fi
 }
 ROOTFS_POSTPROCESS_COMMAND:prepend = "albox_graphics_strip_privilege_bits; "

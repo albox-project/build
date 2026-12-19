@@ -1,5 +1,5 @@
 #!/bin/sh
-# Board-only managed runtime proof. Stream over SSH; never install this file.
+# Board-only session runtime proof. Stream over SSH; never install this file.
 set -u
 COMPOSITOR_PIN=1952c56ee77e67584fe1717074abe6e416947962
 DISPATCHER_PIN=a4ea1b7b1ba2b0472970d9c3d6a1a065c9cf79a9
@@ -56,7 +56,7 @@ check_version(){
 }
 preflight(){
  [ "$(user_id)" = 0 ] || fail 'run as root'
- for p in albox-compositor albox-dispatcher albox-launcher-fixture albox-managed-init albox-registry albox-ipc-broker seatd; do
+ for p in albox-compositor albox-dispatcher albox-launcher-fixture albox-session-init albox-registry albox-ipc-broker seatd; do
   opkg status "$p" 2>/dev/null | grep -q '^Status: install ok installed$' || fail "package not installed: $p"
  done
  [ -x "$BIN_DIR/albox-compositor" ] && [ -x "$BIN_DIR/albox-dispatcher" ] && [ -x "$BIN_DIR/albox-registry" ] && [ -x "$BIN_DIR/albox-ipc-broker" ] && [ -x "$BIN_DIR/alboxregctl" ] && [ -x "$BIN_DIR/fcntl-lock" ] || fail 'missing compositor, dispatcher, registry, broker, cli, or lock helper'
@@ -67,10 +67,10 @@ preflight(){
  for identity in com.albox.system.dispatcher com.albox.system.registry com.albox.system.alboxregctl; do [ -r "$ETC_DIR/albox-ipc-broker/identity.d/$identity.toml" ] || fail "identity missing: $identity"; done
  [ ! -e "$ETC_DIR/albox" ] || fail 'legacy /etc/albox exists'
  check_version
- [ "$(user_uid albox)" = 1500 ] && [ "$(user_uid albox-sys)" = 1501 ] || fail 'managed user uid mismatch'
+ [ "$(user_uid albox)" = 1500 ] && [ "$(user_uid albox-sys)" = 1501 ] || fail 'session user uid mismatch'
  grep -qxF "com.albox.app.launcher-fixture$(printf '\t')$FIXTURE_PATH" "$ETC_DIR/albox-dispatch/spawn.table" || fail 'spawn.table fixture entry missing'
- [ -r "$ETC_DIR/albox-compositor/compositor-managed.toml" ] || fail 'managed compositor config missing'
- grep -q albox-supervise "$ETC_DIR/inittab" 2>/dev/null && fail 'managed supervisor is enabled; refuse to race init'
+ [ -r "$ETC_DIR/albox-compositor/compositor-session.toml" ] || fail 'session compositor config missing'
+ grep -q albox-supervise "$ETC_DIR/inittab" 2>/dev/null && fail 'session supervisor is enabled; refuse to race init'
  [ ! -e "$FIXTURE_ERR_LOG" ] || fail "fixture diagnostics path already exists"
  [ -z "$(fixture_pids)" ] || fail 'fixture already running'
  for p in albox-supervise albox-compositor albox-dispatcher albox-ipc-broker albox-registry albox-spawn simple-graphics-controller; do pidof "$p" >/dev/null 2>&1 && fail "already running: $p"; done
@@ -130,7 +130,7 @@ start_stack(){
  make_db_dir "$RUN_DIR/reg-state/db"
  start_registry "$ETC_DIR/albox-preference" "$RUN_DIR/reg-state/db/registry.db"; wait_registry
  CONTENT_START_OFFSET=$(log_offset "$RUN_DIR/compositor.log")
- start_daemon compositor as_sys "ALBOX_COMPOSITOR_CONFIG=$ETC_DIR/albox-compositor/compositor-managed.toml LIBSEAT_BACKEND=seatd XDG_RUNTIME_DIR=$XDG exec $BIN_DIR/albox-compositor"
+ start_daemon compositor as_sys "ALBOX_COMPOSITOR_CONFIG=$ETC_DIR/albox-compositor/compositor-session.toml LIBSEAT_BACKEND=seatd XDG_RUNTIME_DIR=$XDG exec $BIN_DIR/albox-compositor"
  COMP_START=$(now_ms)
  start_dispatcher
  # A daemon binds its socket after it has dropped privileges, so waiting here makes the uid and socket checks race-free.
@@ -168,7 +168,7 @@ check_sockets(){
  report 'BROKER_UP PASS'; note SOCKETS_OK
 }
 check_public_socket_off(){
- [ "$(count_in 'MANAGED_MODE public_socket=off epoch=' "$RUN_DIR/compositor.log")" = 1 ] || fail 'managed mode marker missing or duplicated'
+ [ "$(count_in 'MANAGED_MODE public_socket=off epoch=' "$RUN_DIR/compositor.log")" = 1 ] || fail 'session mode marker missing or duplicated'
  [ -z "$(find "$XDG" -type s -print 2>/dev/null)" ] || fail 'socket present in compositor XDG directory'
  [ -z "$(find "$RUN_ROOT" -type s \( -name 'albox-compositor-*' -o -name 'wayland-*' \) -print 2>/dev/null)" ] || fail 'public compositor socket present'
  note 'PUBLIC_SOCKET_OFF PASS'
@@ -544,7 +544,7 @@ check_compositor_exit(){
  is_alive "$broker_PID" && is_alive "$registry_PID" && is_alive "$spawn_PID" || fail 'other services died after compositor exit'
  report 'COMPOSITOR_EXIT_TTY PASS'
  kill_daemon dispatcher; CONTENT_START_OFFSET=0
- start_daemon compositor as_sys "ALBOX_COMPOSITOR_CONFIG=$ETC_DIR/albox-compositor/compositor-managed.toml LIBSEAT_BACKEND=seatd XDG_RUNTIME_DIR=$XDG exec $BIN_DIR/albox-compositor"
+ start_daemon compositor as_sys "ALBOX_COMPOSITOR_CONFIG=$ETC_DIR/albox-compositor/compositor-session.toml LIBSEAT_BACKEND=seatd XDG_RUNTIME_DIR=$XDG exec $BIN_DIR/albox-compositor"
  wait_socket "$CONTROL"; restart_dispatcher; expect_one_fixture
  wait_content_flip "$CONTENT_START_OFFSET" || fail 'compositor restart content missing'
 }

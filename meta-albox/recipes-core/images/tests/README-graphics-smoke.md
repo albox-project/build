@@ -1,8 +1,8 @@
-# Z8 managed graphics smoke (M3b)
+# Z8 session graphics smoke (M3b)
 
-Stream `smoke_graphics_z8.sh` to the **OTA-upgraded Z8**, with the managed stack
+Stream `smoke_graphics_z8.sh` to the **OTA-upgraded Z8**, with the session stack
 stopped. The image must already contain the M3b broker, registry v2, dispatcher,
-`alboxregctl`, launcher fixture and supervisor. Do not start this on a live managed
+`alboxregctl`, launcher fixture and supervisor. Do not start this on a live session
 runtime: preflight rejects an enabled supervisor, active daemons, or occupied `/run`
 paths. No image build or installation is performed by this script. The manager
 performs the board run; a host pytest pass is not board proof.

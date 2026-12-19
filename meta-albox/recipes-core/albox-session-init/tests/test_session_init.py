@@ -69,7 +69,7 @@ def test_broker_first_and_client_commands(tmp_path: pathlib.Path, capsys: pytest
         f"-s /bin/sh albox-sys -c {root}/bin/albox-dispatcher --bus {result.run_root}/albox/ipc-broker.sock",
     ])
     assert "--dispatcher-socket" not in "\n".join(commands)
-    recipe = (RECIPE / "albox-managed-init_0.1.0.bb").read_text()
+    recipe = (RECIPE / "albox-session-init_0.1.0.bb").read_text()
     assert 'RDEPENDS:${PN} = "busybox busybox-mdev seatd base-passwd albox-ipc-broker"' in recipe
     with capsys.disabled():
         print("SUPERVISE_BROKER_FIRST PASS", flush=True)
@@ -149,8 +149,13 @@ def test_registry_data_directory_requires_mounted_data(tmp_path: pathlib.Path) -
 
 
 def test_getty_tty1_fragment() -> None:
-    fragment = (RECIPE / "files/managed-inittab").read_text()
+    fragment = (RECIPE / "files/session-inittab").read_text()
     assert fragment.count("::respawn:/sbin/albox-supervise") == 1
+    recipe_text = (RECIPE / "albox-session-init_0.1.0.bb").read_text()
+    assert "${sysconfdir}/inittab.d/albox-session" in recipe_text
+    assert "${sysconfdir}/inittab.d/albox-" + "man" + "aged" not in recipe_text
+    assert "${D}${sysconfdir}/inittab " not in recipe_text
+    assert not (RECIPE / ("files/" + "man" + "aged" + "-inittab")).exists()
     assert "tty1" not in fragment
     source = (ROOT / "poky/meta/recipes-core/busybox/files/inittab").read_text()
     recipe = (ROOT / "poky/meta/recipes-core/busybox/busybox-inittab_1.36.1.bb").read_text()
@@ -172,8 +177,8 @@ def test_static_ids_in_built_ipk(tmp_path: pathlib.Path) -> None:
 
 
 def _check_static_ids(tmp_path: pathlib.Path, seed_group: str) -> None:
-    ipks = sorted((ROOT / "tmp/deploy/ipk").glob("**/albox-managed-init_*.ipk"))
-    assert ipks, "build albox-managed-init before checking its package accounts"
+    ipks = sorted((ROOT / "tmp/deploy/ipk").glob("**/albox-session-init_*.ipk"))
+    assert ipks, "build albox-session-init before checking its package accounts"
     control_archive = subprocess.run(
         ["ar", "p", str(ipks[-1]), "control.tar.gz"],
         check=True, capture_output=True,
@@ -196,12 +201,12 @@ def _check_static_ids(tmp_path: pathlib.Path, seed_group: str) -> None:
     pseudo_native = components / "pseudo-native"
     shadow_native = components / "shadow-native"
     pseudo = pseudo_native / "usr/bin/pseudo"
-    assert pseudo.is_file(), "build albox-managed-init first: pseudo-native tool is missing"
+    assert pseudo.is_file(), "build albox-session-init first: pseudo-native tool is missing"
     assert (shadow_native / "usr/sbin/useradd").is_file(), (
-        "build albox-managed-init first: shadow-native useradd is missing"
+        "build albox-session-init first: shadow-native useradd is missing"
     )
     assert (shadow_native / "usr/sbin/groupadd").is_file(), (
-        "build albox-managed-init first: shadow-native groupadd is missing"
+        "build albox-session-init first: shadow-native groupadd is missing"
     )
 
     env = os.environ.copy()
@@ -261,8 +266,8 @@ def _check_static_ids(tmp_path: pathlib.Path, seed_group: str) -> None:
 
 
 def _control_script(tmp_path: pathlib.Path, name: str) -> pathlib.Path:
-    ipks = sorted((ROOT / "tmp/deploy/ipk").glob("**/albox-managed-init_*.ipk"))
-    assert ipks, "build albox-managed-init before checking its package scripts"
+    ipks = sorted((ROOT / "tmp/deploy/ipk").glob("**/albox-session-init_*.ipk"))
+    assert ipks, "build albox-session-init before checking its package scripts"
     archive = subprocess.run(
         ["ar", "p", str(ipks[-1]), "control.tar.gz"], check=True, capture_output=True
     ).stdout
@@ -278,7 +283,7 @@ def test_mdev_dri_rule_in_built_ipk(tmp_path: pathlib.Path) -> None:
     root = tmp_path / "root"
     (root / "etc").mkdir(parents=True)
     conf = root / "etc/mdev.conf"
-    # Generate the managed config the way busybox_%.bbappend does: insert the
+    # Generate the session config the way busybox_%.bbappend does: insert the
     # udev-db line before the find-touchscreen anchor.
     anchor = "input/event.* 0:0 0660 @/etc/mdev/find-touchscreen.sh"
     bbappend = "-input/event.* 0:0 0660 */etc/mdev/mdev-input-udev-db.sh"
@@ -310,6 +315,6 @@ def test_video_group_membership_in_group_file() -> None:
         for line in (RECIPE / "files/group").read_text().splitlines()
     }
     assert groups["video"][2] == "44"
-    recipe = (RECIPE / "albox-managed-init_0.1.0.bb").read_text()
+    recipe = (RECIPE / "albox-session-init_0.1.0.bb").read_text()
     assert "--groups seatd,video --shell /bin/false albox-sys" in recipe
     assert "--gid albox --shell /bin/false albox;" in recipe

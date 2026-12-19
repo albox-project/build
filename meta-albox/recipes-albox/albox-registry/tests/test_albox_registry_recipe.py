@@ -23,10 +23,10 @@ def test_registry_albox_sys_group_is_available_during_packaging() -> None:
     text = RECIPE.read_text()
     assert "inherit cargo pkgconfig cargo-update-recipe-crates useradd" in text
     assert 'USERADDEXTENSION = "useradd-staticids"' in text
-    assert 'USERADD_GID_TABLES = "${THISDIR}/../../recipes-core/albox-managed-init/files/group"' in text
+    assert 'USERADD_GID_TABLES = "${THISDIR}/../../recipes-core/albox-session-init/files/group"' in text
     assert 'USERADD_PACKAGES = "${PN}"' in text
     assert 'GROUPADD_PARAM:${PN} = "--system albox-sys"' in text
-    group_file = (RECIPE.parent / "../../recipes-core/albox-managed-init/files/group").resolve()
+    group_file = (RECIPE.parent / "../../recipes-core/albox-session-init/files/group").resolve()
     albox_sys = next(line for line in group_file.read_text().splitlines() if line.startswith("albox-sys:"))
     assert int(albox_sys.split(":")[2]) == 1501
 

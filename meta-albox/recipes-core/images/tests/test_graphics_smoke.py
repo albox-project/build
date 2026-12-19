@@ -1,4 +1,4 @@
-"""Executable BusyBox tests for the managed-board smoke script.
+"""Executable BusyBox tests for the session-board smoke script.
 
 smoke_graphics_z8.sh is sourced into BusyBox and run unchanged against real STUB
 processes (one Python program, one role per daemon). The driver replaces only
@@ -20,7 +20,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = Path(__file__).with_name("smoke_graphics_z8.sh")
-SUPERVISE = ROOT / "meta-albox/recipes-core/albox-managed-init/files/albox-supervise"
+SUPERVISE = ROOT / "meta-albox/recipes-core/albox-session-init/files/albox-supervise"
 RECIPE = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 BUSYBOX = shutil.which("busybox")
 needs_busybox = pytest.mark.skipif(BUSYBOX is None, reason="busybox not installed")
@@ -857,7 +857,7 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
     py = os.path.realpath(sys.executable)
     (etc / "albox-platform/build").write_text("build-1\n")
     (etc / "inittab").write_text("::sysinit:/bin/true\n")
-    (etc / "albox-compositor/compositor-managed.toml").write_text("managed = true\n")
+    (etc / "albox-compositor/compositor-session.toml").write_text("session = true\n")
     (etc / "albox-preference/compositor.toml").write_text('["example.abc"]\ntype = "string"\npersistence = "persistent"\ndefault = "abc"\nread = "public"\nwrite = []\n')
     (etc / "albox-preference/system.toml").write_text('["boot.launcher_app_id"]\ntype = "string"\npersistence = "persistent"\ndefault = "com.albox.app.launcher-fixture"\nread = "private"\nread_access = ["com.albox.system.dispatcher"]\nwrite = []\n')
     # Distinct argv0 per test: the fixture is a symlink to the interpreter.
@@ -1001,10 +1001,10 @@ def test_smoke_syntax_and_pins():
         assert default in script
     assert "a4ea1b7b1ba2b0472970d9c3d6a1a065c9cf79a9" in script
     assert "$ETC_DIR/albox-dispatch/spawn.table" in script
-    assert "$ETC_DIR/albox-compositor/compositor-managed.toml" in script
+    assert "$ETC_DIR/albox-compositor/compositor-session.toml" in script
     assert "$ETC_DIR/" + "albox/spawn.table" not in script
-    assert "$ETC_DIR/" + "albox/compositor-managed.toml" not in script
-    assert "GRAPHICS_SMOKE_PARTIAL" not in script and "GRAPHICS_SMOKE_OK" in script and "check_managed_contract" not in script
+    assert "$ETC_DIR/" + "albox/compositor-session.toml" not in script
+    assert "GRAPHICS_SMOKE_PARTIAL" not in script and "GRAPHICS_SMOKE_OK" in script
     seams = subprocess.run(["rg", "-n", r"su -s|/proc/|kill -0|kill -KILL", str(SCRIPT)],
                            text=True, capture_output=True).stdout.splitlines()
     allowed = ("as_sys()", "as_app()", "proc_status()", "now_ms()", "for d in /proc/", "for fd in /proc/", "getty_pids()", '/proc/$pid/cmdline', "awk", "compositor_drm_fds()")
@@ -1247,8 +1247,8 @@ FAILURES = [
     ("control_mode", "control_mode", "control socket owner or mode mismatch"),
     ("spawn_dir", "spawn_dir", "spawn directory owner or mode mismatch"),
     ("public_socket", "public_socket", "public compositor socket present"),
-    ("dup_mode", "dup_mode", "managed mode marker missing or duplicated"),
-    ("no_mode", "no_mode_line", "managed mode marker missing or duplicated"),
+    ("dup_mode", "dup_mode", "session mode marker missing or duplicated"),
+    ("no_mode", "no_mode_line", "session mode marker missing or duplicated"),
     ("no_fixture", "no_fixture", "fixture did not start"),
     ("two_fixtures", "two_fixtures", "fixture count is not one"),
     ("fixture_uid", "fixture_uid", "fixture uid mismatch"),
@@ -1440,7 +1440,7 @@ def legacy_albox(work):
 
 
 def no_config(work):
-    (work / "etc/albox-compositor/compositor-managed.toml").unlink()
+    (work / "etc/albox-compositor/compositor-session.toml").unlink()
 
 
 
@@ -1459,9 +1459,9 @@ PREFLIGHT = [
     ("missing_pkg", "missing_pkg", {}, None, "package not installed: albox-dispatcher"),
     ("build_mismatch", "", {"EXPECTED_BUILD": "other"}, None, "build stamp mismatch observed="),
     ("hash_mismatch", "", {"EXPECTED_COMPOSITOR_HASH": "0" * 40}, None, "compositor hash does not match recipe pin"),
-    ("uid_mismatch", "uid_mismatch", {}, None, "managed user uid mismatch"),
+    ("uid_mismatch", "uid_mismatch", {}, None, "session user uid mismatch"),
     ("running_proc", "running_proc", {}, None, "already running: albox-compositor"),
-    ("supervisor_enabled", "", {}, supervisor, "managed supervisor is enabled; refuse to race init"),
+    ("supervisor_enabled", "", {}, supervisor, "session supervisor is enabled; refuse to race init"),
     ("runtime_dir_exists", "", {}, runtime_dir, ("runtime path already exists: ", "/albox")),
     ("spawn_table_missing", "", {}, no_table_line, "spawn.table fixture entry missing"),
     ("plant_exists", "", {}, plant, ("plant path already exists: ", "/plant1/evil")),
@@ -1478,7 +1478,7 @@ PREFLIGHT = [
     ("manifest_missing", "", {}, missing_manifest, "fixture manifest missing"),
     ("manifest_bad_id", "", {}, wrong_manifest_id, "fixture manifest id mismatch"),
     ("broker_identity_missing", "", {}, missing_identity, "identity missing: com.albox.system.registry"),
-    ("config_missing", "", {}, no_config, "managed compositor config missing"),
+    ("config_missing", "", {}, no_config, "session compositor config missing"),
 ]
 # Permission rows cannot run as root: root ignores the read-only mode.
 PERMISSION = [

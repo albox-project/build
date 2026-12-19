@@ -15,7 +15,7 @@ require albox-registry-crates.inc
 
 DEPENDS += "sqlite3"
 USERADDEXTENSION = "useradd-staticids"
-USERADD_GID_TABLES = "${THISDIR}/../../recipes-core/albox-managed-init/files/group"
+USERADD_GID_TABLES = "${THISDIR}/../../recipes-core/albox-session-init/files/group"
 USERADD_PACKAGES = "${PN}"
 GROUPADD_PARAM:${PN} = "--system albox-sys"
 CARGO_BUILD_FLAGS:append:class-target = " -p registry-daemon -p alboxregctl"
