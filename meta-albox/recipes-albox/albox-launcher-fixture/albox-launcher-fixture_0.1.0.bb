@@ -4,7 +4,12 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 
 SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;branch=main \
            file://app.toml \
-           file://icon.svg"
+           file://alpha-test.toml \
+           file://second-test.toml \
+           file://icon.svg \
+           file://launcher-smoke-wrapper.c \
+           file://launcher-smoke-probe.c \
+           file://launcher-smoke-input.c"
 SRCREV = "806346e4b883b7cc84e56116e6f5fa10d79030b3"
 SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"
 SRCREV_FORMAT = "default_albox-ipc"
@@ -14,6 +19,12 @@ inherit cargo
 require ../albox-dispatcher/albox-dispatcher-crates.inc
 
 CARGO_BUILD_FLAGS:append = " -p launcher-fixture"
+
+do_compile:append() {
+    ${CC} ${CFLAGS} -O2 -Wall -Wextra -o ${B}/launcher-smoke-wrapper ${WORKDIR}/launcher-smoke-wrapper.c
+    ${CC} ${CFLAGS} -O2 -Wall -Wextra -o ${B}/launcher-smoke-probe ${WORKDIR}/launcher-smoke-probe.c
+    ${CC} ${CFLAGS} -O2 -Wall -Wextra -o ${B}/launcher-smoke-input ${WORKDIR}/launcher-smoke-input.c
+}
 
 do_install:append() {
     rm -f ${D}${bindir}/launcher-fixture
@@ -25,6 +36,20 @@ do_install:append() {
 do_install:append() {
     install -m 0644 ${WORKDIR}/app.toml ${D}/usr/apps/com.albox.app.launcher-fixture/app.toml
     install -m 0644 ${WORKDIR}/icon.svg ${D}/usr/apps/com.albox.app.launcher-fixture/icon.svg
+
+    for id in alpha-test second-test; do
+        install -d ${D}/usr/apps/com.albox.app.$id
+        install -m 0755 ${B}/target/${TARGET_SYS}/release/launcher-fixture ${D}/usr/apps/com.albox.app.$id/$id
+        install -m 0644 ${WORKDIR}/$id.toml ${D}/usr/apps/com.albox.app.$id/app.toml
+        install -m 0644 ${WORKDIR}/icon.svg ${D}/usr/apps/com.albox.app.$id/icon.svg
+    done
+    install -d ${D}/usr/apps/com.albox.app.launcher
+    install -m 0755 ${B}/launcher-smoke-wrapper ${D}/usr/apps/com.albox.app.launcher/launcher-smoke-wrapper
+    install -m 0755 ${B}/launcher-smoke-probe ${D}/usr/apps/com.albox.app.launcher/launcher-smoke-probe
+    install -m 0755 ${B}/launcher-smoke-input ${D}/usr/apps/com.albox.app.launcher/launcher-smoke-input
 }
 
+PACKAGES =+ "albox-launcher-smoke-apps albox-launcher-smoke-tools"
 FILES:${PN} += "/usr/apps/com.albox.app.launcher-fixture"
+FILES:albox-launcher-smoke-apps = "/usr/apps/com.albox.app.alpha-test /usr/apps/com.albox.app.second-test"
+FILES:albox-launcher-smoke-tools = "/usr/apps/com.albox.app.launcher/launcher-smoke-wrapper /usr/apps/com.albox.app.launcher/launcher-smoke-probe /usr/apps/com.albox.app.launcher/launcher-smoke-input"

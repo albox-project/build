@@ -1,8 +1,8 @@
 #!/bin/sh
 # Board-only session runtime proof. Stream over SSH; never install this file.
 set -u
-COMPOSITOR_PIN=1952c56ee77e67584fe1717074abe6e416947962
-DISPATCHER_PIN=a4ea1b7b1ba2b0472970d9c3d6a1a065c9cf79a9
+COMPOSITOR_PIN=2448b2fe9d7384ad74eb31036b135d3dfa9dda9b
+DISPATCHER_PIN=806346e4b883b7cc84e56116e6f5fa10d79030b3
 # Dispatcher backoff and crash-loop behavior remains unchanged from 4854d8a.
 FAST_FAILURE_S=${FAST_FAILURE_S:-10}
 PROBE_S=${PROBE_S:-12} ROOT_PROBE_S=${ROOT_PROBE_S:-12}
@@ -10,13 +10,22 @@ CRASH_LOOP_OBSERVE_S=${CRASH_LOOP_OBSERVE_S:-8} NO_START_OBSERVE_S=${NO_START_OB
 FIXTURE_UP_S=${FIXTURE_UP_S:-35} REASON_WAIT_S=${REASON_WAIT_S:-10}
 REAP_WAIT_S=${REAP_WAIT_S:-3} REAP_AFTER_KILL_S=${REAP_AFTER_KILL_S:-1}
 CHORD_WAIT_S=${CHORD_WAIT_S:-120} CONFIRM_WAIT_S=${CONFIRM_WAIT_S:-120}
-STOP_WAIT_S=${STOP_WAIT_S:-5}
+STOP_WAIT_S=${STOP_WAIT_S:-5} INPUT_WAIT_S=${INPUT_WAIT_S:-20}
 RUN_ROOT=${RUN_ROOT:-/run} BIN_DIR=${BIN_DIR:-/usr/bin} ETC_DIR=${ETC_DIR:-/etc}
-FIXTURE_PATH=${FIXTURE_PATH:-/usr/apps/com.albox.app.launcher-fixture/launcher-fixture}
-FIXTURE_DIR=${FIXTURE_PATH%/*}
+LAUNCHER_ID=com.albox.app.launcher ALPHA_ID=com.albox.app.alpha-test SECOND_ID=com.albox.app.second-test
+LAUNCHER_PATH=${LAUNCHER_PATH:-/usr/bin/albox-launcher}
+FIXTURE_PATH=${FIXTURE_PATH:-$LAUNCHER_PATH}
+ALPHA_PATH=${ALPHA_PATH:-/usr/apps/$ALPHA_ID/alpha-test}
+SECOND_PATH=${SECOND_PATH:-/usr/apps/$SECOND_ID/second-test}
+APPS_ROOT=${APPS_ROOT:-/usr/apps}
+FIXTURE_DIR=${FIXTURE_DIR:-$APPS_ROOT/$ALPHA_ID}
+WRAPPER_PATH=${WRAPPER_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-wrapper}
+PROBE_PATH=${PROBE_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-probe}
+INPUT_PATH=${INPUT_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-input}
 PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}
-RUN_TAG=graphics-smoke-$$ RUN_DIR=$RUN_ROOT/graphics-smoke-$$ DETAILS=$RUN_ROOT/graphics-smoke-$$/details
-FIXTURE_ERR_LOG=${FIXTURE_ERR_LOG:-$RUN_DIR/launcher-fixture.err} FIXTURE_ERR_CREATED=0
+RUN_TAG=${RUN_TAG:-graphics-smoke-$$} RUN_DIR=${RUN_DIR:-$RUN_ROOT/$RUN_TAG} DETAILS=${DETAILS:-$RUN_DIR/details}
+LAUNCHER_LOG=${LAUNCHER_LOG:-$RUN_DIR/launcher.log} SCRATCH_TABLE=${SCRATCH_TABLE:-$RUN_DIR/spawn.table}
+INPUT_RIGHT_FILE=$RUN_DIR/input-right INPUT_ENTER_FILE=$RUN_DIR/input-enter
 CONFIRM_FILE=${CONFIRM_FILE:-$RUN_DIR/tty-confirm}
 CONTROL=$RUN_ROOT/albox-compositor/control.sock BROKER=$RUN_ROOT/albox/ipc-broker.sock
 SPAWN=$RUN_ROOT/albox-spawn/spawn.sock
@@ -33,6 +42,10 @@ as_app(){ $SEAM_EXEC su -s /bin/sh albox -c "$1"; }
 user_uid(){ awk -F: -v n="$1" '$1==n {print $3}' /etc/passwd; }
 proc_status(){ cat "/proc/$1/status" 2>/dev/null; }
 sock_stat(){ stat -c '%U:%G %a' "$1" 2>/dev/null; }
+regular_file(){ [ -f "$1" ] && [ ! -L "$1" ]; }
+file_mode(){ stat -c %a "$1"; }
+exe_of(){ readlink "/proc/$1/exe" 2>/dev/null || :; }
+fd3_target(){ readlink "/proc/$1/fd/3" 2>/dev/null || :; }
 now_ms(){ awk '{printf "%.0f\n",$1*1000}' /proc/uptime; }
 # Helpers built only on the seams and external commands.
 user_id(){ id -u; }
@@ -54,25 +67,39 @@ check_version(){
  [ "${EXPECTED_COMPOSITOR_HASH:-}" = "$COMPOSITOR_PIN" ] || fail 'compositor hash does not match recipe pin'
  [ "$("$BIN_DIR/albox-compositor" --version 2>&1)" = "albox-compositor 0.1.0 $COMPOSITOR_PIN" ] || fail 'compositor version mismatch'
 }
+check_app_bundle(){
+ id=$1 exe=$2 dir=$3
+ regular_file "$exe" && [ -x "$exe" ] || fail "$id executable missing or not a regular file"
+ [ "$(file_mode "$exe")" = 755 ] || fail "$id executable mode mismatch"
+ regular_file "$dir/app.toml" && [ -r "$dir/app.toml" ] || fail "$id manifest missing"
+ grep -qxF "id = \"$id\"" "$dir/app.toml" || fail "$id manifest id mismatch"
+ grep -qxF "command = \"$exe\"" "$dir/app.toml" || fail "$id manifest command mismatch"
+ [ -f "$dir/icon.svg" ] || fail "$id icon missing"
+}
 preflight(){
  [ "$(user_id)" = 0 ] || fail 'run as root'
- for p in albox-compositor albox-dispatcher albox-launcher-fixture albox-session-init albox-registry albox-ipc-broker seatd; do
+ for p in albox-compositor albox-dispatcher albox-launcher albox-launcher-smoke-apps albox-launcher-smoke-tools albox-session-init albox-registry albox-ipc-broker seatd; do
   opkg status "$p" 2>/dev/null | grep -q '^Status: install ok installed$' || fail "package not installed: $p"
  done
- [ -x "$BIN_DIR/albox-compositor" ] && [ -x "$BIN_DIR/albox-dispatcher" ] && [ -x "$BIN_DIR/albox-registry" ] && [ -x "$BIN_DIR/albox-ipc-broker" ] && [ -x "$BIN_DIR/alboxregctl" ] && [ -x "$BIN_DIR/fcntl-lock" ] || fail 'missing compositor, dispatcher, registry, broker, cli, or lock helper'
+ [ -x "$BIN_DIR/albox-compositor" ] && [ -x "$BIN_DIR/albox-dispatcher" ] && [ -x "$BIN_DIR/albox-launcher" ] && [ -x "$BIN_DIR/albox-registry" ] && [ -x "$BIN_DIR/albox-ipc-broker" ] && [ -x "$BIN_DIR/alboxregctl" ] && [ -x "$BIN_DIR/fcntl-lock" ] || fail 'missing compositor, dispatcher, launcher, registry, broker, cli, or lock helper'
+ [ -x "$WRAPPER_PATH" ] && [ -x "$PROBE_PATH" ] && [ -x "$INPUT_PATH" ] || fail 'smoke helper executable missing'
  [ -r "$ETC_DIR/albox-preference/system.toml" ] && [ -r "$ETC_DIR/albox-preference/compositor.toml" ] && [ ! -e "$ETC_DIR/albox-preference/ui.toml" ] && [ ! -e "$ETC_DIR/albox-preference/session.toml" ] || fail 'preference declarations missing'
- [ -x "$FIXTURE_PATH" ] || fail "fixture executable missing"
- [ -r "$FIXTURE_DIR/app.toml" ] || fail "fixture manifest missing"
- grep -qxF "id = \"com.albox.app.launcher-fixture\"" "$FIXTURE_DIR/app.toml" || fail "fixture manifest id mismatch"
+ grep -qxF 'default = "com.albox.app.launcher"' "$ETC_DIR/albox-preference/system.toml" || fail 'system launcher preference mismatch'
+ check_app_bundle "$ALPHA_ID" "$ALPHA_PATH" "$APPS_ROOT/$ALPHA_ID"
+ check_app_bundle "$SECOND_ID" "$SECOND_PATH" "$APPS_ROOT/$SECOND_ID"
  for identity in com.albox.system.dispatcher com.albox.system.registry com.albox.system.alboxregctl; do [ -r "$ETC_DIR/albox-ipc-broker/identity.d/$identity.toml" ] || fail "identity missing: $identity"; done
  [ ! -e "$ETC_DIR/albox" ] || fail 'legacy /etc/albox exists'
  check_version
  [ "$(user_uid albox)" = 1500 ] && [ "$(user_uid albox-sys)" = 1501 ] || fail 'session user uid mismatch'
- grep -qxF "com.albox.app.launcher-fixture$(printf '\t')$FIXTURE_PATH" "$ETC_DIR/albox-dispatch/spawn.table" || fail 'spawn.table fixture entry missing'
+ table=$ETC_DIR/albox-dispatch/spawn.table
+ [ "$(grep -cxF "$(printf '%s\t%s' "$LAUNCHER_ID" "$LAUNCHER_PATH")" "$table")" = 1 ] || fail 'spawn.table launcher entry missing'
+ [ "$(grep -cxF "$(printf '%s\t%s' "$ALPHA_ID" "$ALPHA_PATH")" "$table")" = 1 ] || fail 'spawn.table alpha entry missing'
+ [ "$(grep -cxF "$(printf '%s\t%s' "$SECOND_ID" "$SECOND_PATH")" "$table")" = 1 ] || fail 'spawn.table second entry missing'
+ ! grep -qF "$WRAPPER_PATH" "$table" || fail 'smoke observer in production spawn.table'
  [ -r "$ETC_DIR/albox-compositor/compositor-session.toml" ] || fail 'session compositor config missing'
  grep -q albox-supervise "$ETC_DIR/inittab" 2>/dev/null && fail 'session supervisor is enabled; refuse to race init'
- [ ! -e "$FIXTURE_ERR_LOG" ] || fail "fixture diagnostics path already exists"
- [ -z "$(fixture_pids)" ] || fail 'fixture already running'
+ [ -z "$(fixture_pids)" ] || fail 'launcher already running'
+ [ -z "$(app_pids "$SECOND_PATH")" ] || fail 'second test app already running'
  for p in albox-supervise albox-compositor albox-dispatcher albox-ipc-broker albox-registry albox-spawn simple-graphics-controller; do pidof "$p" >/dev/null 2>&1 && fail "already running: $p"; done
  for p in albox albox-compositor albox-dispatcher albox-spawn; do [ ! -e "$RUN_ROOT/$p" ] || fail "runtime path already exists: $RUN_ROOT/$p"; done
  for root in $PLANT_ROOTS; do
@@ -90,6 +117,12 @@ setup_runtime(){
  chmod 0751 "$RUN_ROOT/albox"; chmod 0750 "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
  chown root:root "$RUN_ROOT/albox-spawn"; chmod 0755 "$RUN_ROOT/albox-spawn"
  XDG=$RUN_DIR/xdg; mkdir "$XDG"; chown albox-sys:albox-sys "$XDG"; chmod 0700 "$XDG"
+ awk -F '\t' -v id="$LAUNCHER_ID" -v exe="$LAUNCHER_PATH" -v wrapper="$WRAPPER_PATH" -v owned_log="$LAUNCHER_LOG" '
+  $1 == id && NF == 2 && $2 == exe { print id "\t" wrapper "\t" owned_log; seen++; next }
+  { print }
+  END { if (seen != 1) exit 1 }' "$ETC_DIR/albox-dispatch/spawn.table" > "$SCRATCH_TABLE" || fail 'scratch spawn table rewrite failed'
+ chown root:root "$SCRATCH_TABLE"; chmod 0600 "$SCRATCH_TABLE"
+ : > "$LAUNCHER_LOG"; chown albox:albox "$LAUNCHER_LOG"; chmod 0600 "$LAUNCHER_LOG"
 }
 # start_daemon NAME RUNNER CMD...: the runner execs, so NAME_PID is the daemon's pid.
 start_daemon(){
@@ -126,7 +159,7 @@ start_stack(){
  [ -S "$RUN_ROOT/seatd.sock" ] || fail 'seatd socket missing'
  [ "$(sock_stat "$RUN_ROOT/seatd.sock")" = 'root:seatd 770' ] || fail 'seatd socket group mismatch'
  start_broker
- start_daemon spawn as_root "$BIN_DIR/albox-spawn" --socket "$SPAWN" --table "$ETC_DIR/albox-dispatch/spawn.table" --client-uid 1501
+  start_daemon spawn as_root "$BIN_DIR/albox-spawn" --socket "$SPAWN" --table "$SCRATCH_TABLE" --client-uid 1501
  make_db_dir "$RUN_DIR/reg-state/db"
  start_registry "$ETC_DIR/albox-preference" "$RUN_DIR/reg-state/db/registry.db"; wait_registry
  CONTENT_START_OFFSET=$(log_offset "$RUN_DIR/compositor.log")
@@ -190,12 +223,22 @@ scan_argv0(){
   p=${d##*/}; is_zombie "$p" || printf '%s\n' "$p"
  done
 }
-fixture_pids(){ scan_argv0 fixture; }
+launcher_pid_list(){ scan_argv0 fixture; }
+fixture_pids(){ launcher_pid_list "$FIXTURE_PATH"; }
+app_pid_list(){
+ for d in /proc/[0-9]*; do
+  a=; read -r a < "$d/cmdline" 2>/dev/null || :
+  case $a in "$1"*) ;; *) continue ;; esac
+  [ "$(tr '\000' '\n' < "$d/cmdline" 2>/dev/null | head -n 1)" = "$1" ] || continue
+  p=${d##*/}; is_zombie "$p" || printf '%s\n' "$p"
+ done
+}
+app_pids(){ app_pid_list "$1"; }
 plant_pids(){ scan_argv0 plant; }
 wait_fixture(){ deadline=$(( $(now_ms) + ${1:-$FIXTURE_UP_S}*1000 )); while [ "$(now_ms)" -lt "$deadline" ]; do p=$(fixture_pids); [ -n "$p" ] && { printf '%s\n' "$p"; return 0; }; sleep .1; done; return 1; }
 wait_no_fixture(){ deadline=$(( $(now_ms) + REAP_WAIT_S*1000 )); while [ -n "$(fixture_pids)" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; [ -z "$(fixture_pids)" ]; }
 expect_one_fixture(){
- p=$(wait_fixture) || { dump_startup_diagnostics; fail 'fixture did not start'; }; [ "$(printf '%s\n' "$p" | wc -l)" -eq 1 ] || fail 'fixture count is not one'
+ p=$(wait_fixture) || { dump_startup_diagnostics; fail 'launcher did not start'; }; [ "$(printf '%s\n' "$p" | wc -l)" -eq 1 ] || fail 'launcher count is not one'
  FIXTURE_PID=$p
 }
 # wait_content_flip OFFSET: sets frame_time; non-zero when no CLIENT_CONTENT flip follows OFFSET.
@@ -205,7 +248,7 @@ wait_content_flip(){
  return 1
 }
 dump_startup_diagnostics(){
- if [ -s "$FIXTURE_ERR_LOG" ]; then while IFS= read -r line || [ -n "$line" ]; do note "DIAG launcher-fixture.err: $line"; done < "$FIXTURE_ERR_LOG"; fi
+ if [ -s "$LAUNCHER_LOG" ]; then while IFS= read -r line || [ -n "$line" ]; do note "DIAG launcher.log: $line"; done < "$LAUNCHER_LOG"; fi
  for name in compositor dispatcher spawn registry broker; do
   log="$RUN_DIR/$name.log"
   [ -f "$log" ] || { note "DIAG $name.log: <missing>"; continue; }
@@ -217,21 +260,76 @@ dump_startup_diagnostics(){
 }
 check_fixture_up(){
  expect_one_fixture
- st=$(proc_status "$FIXTURE_PID"); printf '%s\n' "$st" | grep -q '^Uid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || fail 'fixture uid mismatch'
- printf '%s\n' "$st" | grep -q '^Gid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || fail 'fixture gid mismatch'
- printf '%s\n' "$st" | grep -q '^Groups:[[:space:]]*$' || fail 'fixture supplementary groups not empty'
- printf '%s\n' "$st" | grep -q '^NoNewPrivs:[[:space:]]*1$' || fail 'fixture NoNewPrivs missing'
+ st=$(proc_status "$FIXTURE_PID"); printf '%s\n' "$st" | grep -q '^Uid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || fail 'launcher uid mismatch'
+ printf '%s\n' "$st" | grep -q '^Gid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || fail 'launcher gid mismatch'
+ printf '%s\n' "$st" | grep -q '^Groups:[[:space:]]*$' || fail 'launcher supplementary groups not empty'
+ printf '%s\n' "$st" | grep -q '^NoNewPrivs:[[:space:]]*1$' || fail 'launcher NoNewPrivs missing'
+ [ "$(exe_of "$FIXTURE_PID")" = "$LAUNCHER_PATH" ] || fail 'launcher /proc exe mismatch'
+ case "$(fd3_target "$FIXTURE_PID")" in socket:*) ;; *) fail 'launcher Wayland fd 3 missing' ;; esac
+ [ "$(sock_stat "$LAUNCHER_LOG")" = 'albox:albox 600' ] || fail 'launcher log owner or mode mismatch'
  report 'SPAWN_DROP_PRIVS PASS'
  if ! wait_content_flip "$1"; then dump_startup_diagnostics; fail 'CLIENT_CONTENT flip missing'; fi
- report 'LAUNCHER_FIXTURE_START PASS'; report 'FIXTURE_FIRST_BUFFER PASS'; report "FIRST_FRAME_DELTA ms=$(( frame_time - COMP_START ))"
+ report 'LAUNCHER_START PASS'; report 'LAUNCHER_FIRST_BUFFER PASS'; report "FIRST_FRAME_DELTA ms=$(( frame_time - COMP_START ))"
+}
+wait_app_pid(){ deadline=$(( $(now_ms) + ${2:-$FIXTURE_UP_S}*1000 )); while [ "$(now_ms)" -lt "$deadline" ]; do p=$(app_pids "$1"); [ -n "$p" ] && { printf '%s\n' "$p"; return 0; }; sleep .1; done; return 1; }
+wait_no_app(){ deadline=$(( $(now_ms) + REAP_WAIT_S*1000 )); while [ -n "$(app_pids "$1")" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; [ -z "$(app_pids "$1")" ]; }
+probe_dispatcher(){ out=$1; shift; "$PROBE_PATH" "$@" > "$out" || { note "SMOKE_FAIL dispatcher probe failed: $*"; exit 1; }; }
+wait_line_after(){ deadline=$(( $(now_ms) + ${4:-$FIXTURE_UP_S}*1000 )); while [ "$(now_ms)" -lt "$deadline" ]; do line=$(after "$1" "$2" "$3" | head -n1); [ -n "$line" ] && { printf '%s\n' "$line"; return 0; }; sleep .1; done; return 1; }
+uinput_present(){ [ -c /dev/uinput ]; }
+send_board_input(){
+ if uinput_present; then
+  out=$("$INPUT_PATH" 2>&1) || fail "uinput helper failed: $out"
+  printf '%s\n' "$out" | grep -qxF 'BOARD_INPUT_KEY key=RIGHT source=uinput' || fail 'uinput RIGHT event missing'
+  printf '%s\n' "$out" | grep -qxF 'BOARD_INPUT_KEY key=ENTER source=uinput' || fail 'uinput ENTER event missing'
+  printf '%s\n' "$out" >> "$RUN_DIR/input.log"
+ else
+  note 'BOARD_INPUT_PROMPT /dev/uinput missing: press RIGHT then ENTER and confirm each key'
+  deadline=$(( $(now_ms) + INPUT_WAIT_S*1000 ))
+  while [ ! -e "$INPUT_RIGHT_FILE" ] || [ ! -e "$INPUT_ENTER_FILE" ]; do
+   [ "$(now_ms)" -lt "$deadline" ] || fail 'physical key input timeout'
+   sleep .1
+  done
+  note 'BOARD_INPUT_KEY key=RIGHT source=physical'; note 'BOARD_INPUT_KEY key=ENTER source=physical'
+ fi
+}
+check_dispatcher_tiles_and_launch(){
+ launcher_off=$(log_offset "$LAUNCHER_LOG") dispatcher_off=$(log_offset "$RUN_DIR/dispatcher.log") compositor_off=$(log_offset "$RUN_DIR/compositor.log")
+ probe_dispatcher "$RUN_DIR/dispatcher-list" list
+ ids=$(grep -o '"id":"[^"]*"' "$RUN_DIR/dispatcher-list" | cut -d'"' -f4 | tr '\n' ' ')
+ [ "$ids" = "$LAUNCHER_ID $ALPHA_ID $SECOND_ID " ] || fail "dispatcher list ids mismatch: $ids"
+ note "DISPATCHER_APP_LIST $ids"
+ probe_dispatcher "$RUN_DIR/dispatcher-snapshot" snapshot
+ grep -qF "\"$LAUNCHER_ID\"" "$RUN_DIR/dispatcher-snapshot" || fail 'dispatcher snapshot has no launcher'
+ send_board_input
+ selected=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_TILE_SELECTED id=$SECOND_ID$") || fail 'second tile selection missing'
+ request=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_DISPATCH_REQUEST op=launch id=$SECOND_ID$") || fail 'launcher dispatch request missing'
+ selected_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$selected" | head -n1); request_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$request" | head -n1)
+ [ -n "$selected_line" ] && [ -n "$request_line" ] && [ "${selected_line%%:*}" -lt "${request_line%%:*}" ] || fail 'tile selection did not precede dispatch request'
+ wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=$LAUNCHER_ID op=launch id=$SECOND_ID result=ok$" >/dev/null || fail 'dispatcher did not accept launcher launch'
+ wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_FOCUS.*label=$SECOND_ID" >/dev/null || fail 'compositor focus for second app missing'
+ wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_PRESENTED.*label=$SECOND_ID" >/dev/null || fail 'compositor presentation for second app missing'
+ p=$(wait_app_pid "$SECOND_PATH") || fail 'second test app did not start'
+ [ "$(printf '%s\n' "$p" | wc -l)" = 1 ] || fail 'second test app count is not one'
+ SECOND_PID=$p
+ st=$(proc_status "$SECOND_PID"); printf '%s\n' "$st" | grep -q '^Uid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || fail 'second app uid mismatch'
+ exe=$(exe_of "$SECOND_PID"); [ -n "$exe" ] && [ "$(stat -Lc '%d:%i' "$exe")" = "$(stat -Lc '%d:%i' "$SECOND_PATH")" ] || fail 'second app /proc exe mismatch'
+ [ -z "$(app_pids "$ALPHA_PATH")" ] || fail 'alpha test app started without input'
+ probe_dispatcher "$RUN_DIR/activate-reply" activate "$SECOND_ID"
+ grep -qF '"kind":"reply"' "$RUN_DIR/activate-reply" || fail 'dispatcher activate was refused'
+ wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=activate id=$SECOND_ID result=ok$" >/dev/null || fail 'dispatcher did not activate second app'
+ probe_dispatcher "$RUN_DIR/stop-reply" stop "$SECOND_ID"
+ grep -qF '"kind":"reply"' "$RUN_DIR/stop-reply" || fail 'dispatcher stop was refused'
+ wait_no_app "$SECOND_PATH" || fail 'second app survived dispatcher stop'
+ wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=stop id=$SECOND_ID result=ok$" >/dev/null || fail 'dispatcher did not stop second app'
+ report 'APP_STOP_ACTIVATE PASS'; report 'LAUNCHER_DISPATCHER_ONLY PASS'; report 'SECOND_APP_TILE PASS'
 }
 stop_dispatcher_clean(){
  stop_daemon dispatcher TERM "$STOP_WAIT_S"
- wait_no_fixture || fail 'fixture remains after dispatcher stop'
+ wait_no_fixture || fail 'launcher remains after dispatcher stop'
 }
 teardown_launcher(){
  kill_daemon dispatcher; kill_daemon registry
- wait_no_fixture || fail 'fixture survived launcher teardown'
+ wait_no_fixture || fail 'launcher survived launcher teardown'
 }
 # The compositor keeps an error screen until clear_error, so every case first proves a cleared screen.
 restore_launcher(){
@@ -246,7 +344,7 @@ expect_launcher_failure(){
  wait_s=$REASON_WAIT_S; if [ "$1" = registry_down ]; then wait_s=12; else [ "$NO_START_OBSERVE_S" -le "$wait_s" ] || wait_s=$NO_START_OBSERVE_S; fi
  deadline=$(( $(now_ms) + wait_s*1000 ))
  while [ "$(now_ms)" -lt "$deadline" ]; do
-  [ -z "$(fixture_pids)" ] || fail "fixture started in no-fallback case=$1"
+  [ -z "$(fixture_pids)" ] || fail "launcher started in no-fallback case=$1"
   if [ "$1" = manifest ]; then
    [ ! -e "$WITNESS_DIR/evil-ran" ] || fail "planted app ran case=$1"
    [ -z "$(plant_pids)" ] || fail "planted app process running case=$1"
@@ -273,14 +371,14 @@ no_fallback_case(){
 }
 check_backoff(){
  d1=0 d2=0 d3=0 d4=0 d5=0
- kill_fixture(){ fpid=$1; KILL_AT=$(now_ms); signal_process KILL "$fpid" || :; deadline=$((KILL_AT+REAP_AFTER_KILL_S*1000)); while { [ -n "$(proc_status "$fpid")" ] || is_zombie "$fpid"; } && [ "$(now_ms)" -lt "$deadline" ]; do sleep .05; done; { [ -z "$(proc_status "$fpid")" ] && ! is_zombie "$fpid"; } || fail 'fixture not reaped after kill'; }
- await_fixture(){ deadline=$(( $(now_ms)+12000 )); while [ "$(now_ms)" -lt "$deadline" ]; do [ -n "$(fixture_pids)" ] && { RESTART_AT=$(now_ms); return; }; sleep .05; done; fail 'fixture did not restart during backoff'; }
+ kill_fixture(){ fpid=$1; KILL_AT=$(now_ms); signal_process KILL "$fpid" || :; deadline=$((KILL_AT+REAP_AFTER_KILL_S*1000)); while { [ -n "$(proc_status "$fpid")" ] || is_zombie "$fpid"; } && [ "$(now_ms)" -lt "$deadline" ]; do sleep .05; done; { [ -z "$(proc_status "$fpid")" ] && ! is_zombie "$fpid"; } || fail 'launcher not reaped after kill'; }
+ await_fixture(){ deadline=$(( $(now_ms)+12000 )); while [ "$(now_ms)" -lt "$deadline" ]; do [ -n "$(fixture_pids)" ] && { RESTART_AT=$(now_ms); return; }; sleep .05; done; fail 'launcher did not restart during backoff'; }
  check_delay(){ if [ "$2" -lt "$3" ]; then fail "backoff too fast $1=$2"; elif [ "$2" -gt "$4" ]; then fail "backoff too slow $1=$2"; fi; }
  fpid=$FIXTURE_PID; kill_fixture "$fpid"; await_fixture; d1=$((RESTART_AT-KILL_AT)); check_delay d1 "$d1" 200 2000
  fpid=$(fixture_pids); kill_fixture "$fpid"; await_fixture; d2=$((RESTART_AT-KILL_AT)); check_delay d2 "$d2" 950 3000
- sleep "$((FAST_FAILURE_S+1))"; [ -n "$(fixture_pids)" ] || fail 'fixture did not stay alive after slow failure'
+ sleep "$((FAST_FAILURE_S+1))"; [ -n "$(fixture_pids)" ] || fail 'launcher did not stay alive after slow failure'
  for n in 3 4 5; do fpid=$(fixture_pids); kill_fixture "$fpid"; await_fixture; d=$((RESTART_AT-KILL_AT)); check_delay "d$n" "$d" 4950 6500; eval "d$n=$d"; done
- off=$(log_offset "$RUN_DIR/compositor.log"); fpid=$(fixture_pids); kill_fixture "$fpid"; deadline=$(( $(now_ms)+CRASH_LOOP_OBSERVE_S*1000 )); while [ "$(now_ms)" -lt "$deadline" ]; do [ -z "$(fixture_pids)" ] || fail 'fixture restarted during crash loop'; sleep .05; done
+ off=$(log_offset "$RUN_DIR/compositor.log"); fpid=$(fixture_pids); kill_fixture "$fpid"; deadline=$(( $(now_ms)+CRASH_LOOP_OBSERVE_S*1000 )); while [ "$(now_ms)" -lt "$deadline" ]; do [ -z "$(fixture_pids)" ] || fail 'launcher restarted during crash loop'; sleep .05; done
  [ "$(lines_after "$RUN_DIR/compositor.log" "$off" | grep -Fc 'kind=ERROR_SCREEN')" -ge 1 ] || fail 'crash loop error screen missing'
  report "LAUNCHER_BACKOFF_TIMING ms=$d1,$d2,$d3,$d4,$d5"; report 'LAUNCHER_BACKOFF PASS'; report 'LAUNCHER_CRASH_LOOP_ERROR PASS'
 }
@@ -302,7 +400,7 @@ check_alboxregctl(){
  [ "$(sock_stat "$dbdir")" = 'albox-sys:albox-sys 700' ] || fail 'registry database directory owner or mode mismatch'
  [ "$(sock_stat "$dbdir/registry.db")" = 'albox-sys:albox-sys 600' ] || fail 'registry database owner or mode mismatch'
  out=$(ctl get system.boot.launcher_app_id); rc=$?
- [ "$rc" = 0 ] && [ "$out" = 'OK system.boot.launcher_app_id = com.albox.app.launcher-fixture' ] || fail 'alboxregctl root get failed'
+ [ "$rc" = 0 ] && [ "$out" = 'OK system.boot.launcher_app_id = com.albox.app.launcher' ] || fail 'alboxregctl root get failed'
  out=$(as_sys "$BIN_DIR/alboxregctl --bus $BROKER get system.boot.launcher_app_id"); rc=$?
  [ "$rc" = 1 ] && printf '%s\n' "$out" | grep -q '^FAILED permission_denied:' || fail 'alboxregctl private ACL failed'
  out=$(ctl set compositor.example.abc smoke); rc=$?
@@ -319,7 +417,7 @@ check_alboxregctl(){
  [ "$rc" = 3 ] && printf '%s\n' "$out" | grep -q '^FAILED bus_unreachable:' || fail 'alboxregctl unreachable rc mismatch'
  report 'ALBOXREGCTL PASS'
 }
-wait_registry(){ deadline=$(( $(now_ms)+FIXTURE_UP_S*1000 )); while ! ctl get compositor.example.abc >/dev/null 2>&1 && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; ctl get compositor.example.abc >/dev/null 2>&1 || fail 'registry did not register on broker'; }
+wait_registry(){ deadline=$(( $(now_ms)+FIXTURE_UP_S*1000 )); while ! ctl get compositor.example.abc >/dev/null 2>&1 && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; ctl get compositor.example.abc >/dev/null 2>&1 || { dump_startup_diagnostics; fail 'registry did not register on broker'; }; }
 check_registry_persistence(){ check_alboxregctl; note 'REGISTRY_PERSISTENCE PASS'; }
 check_no_start_cycle(){
  kill_daemon dispatcher; kill_daemon registry
@@ -328,7 +426,7 @@ check_no_start_cycle(){
  start_registry "$ETC_DIR/albox-preference" "$RUN_DIR/reg-state/db/registry.db"
  wait_registry
  out=$(ctl get system.boot.launcher_app_id); rc=$?
- [ "$rc" = 0 ] && [ "$out" = 'OK system.boot.launcher_app_id = com.albox.app.launcher-fixture' ] || fail 'registry value changed without dispatcher'
+ [ "$rc" = 0 ] && [ "$out" = 'OK system.boot.launcher_app_id = com.albox.app.launcher' ] || fail 'registry value changed without dispatcher'
  c_off=$(log_offset "$RUN_DIR/compositor.log")
  restart_dispatcher; expect_one_fixture; wait_content_flip "$c_off" || fail 'CLIENT_CONTENT flip missing'
  note 'NO_START_CYCLE PASS'
@@ -357,7 +455,7 @@ check_no_fallback(){
  mkdir "$RUN_DIR/decl-bad"; chmod 0755 "$RUN_DIR/decl-bad"; cp "$ETC_DIR/albox-preference/system.toml" "$RUN_DIR/decl-bad/system.toml"; chmod 0644 "$RUN_DIR/decl-bad/system.toml"
  write_decl "$RUN_DIR/decl-bad" conflict '["boot.launcher_app_id"]
 type = "string"
-default = "com.albox.app.launcher-fixture"
+default = "com.albox.app.launcher"
 read = "private"
 write = []
 invalid = true'
@@ -411,8 +509,8 @@ check_label_deny(){
 check_spawn_kill_on_disconnect(){
  fpid=$FIXTURE_PID; kill_daemon dispatcher
  deadline=$(( $(now_ms) + REAP_WAIT_S*1000 )); while [ -n "$(proc_status "$fpid")" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done
- ! is_alive "$fpid" || fail 'fixture survived dispatcher disconnect'
- ! is_zombie "$fpid" || fail 'fixture left as zombie'
+ ! is_alive "$fpid" || fail 'launcher survived dispatcher disconnect'
+ ! is_zombie "$fpid" || fail 'launcher left as zombie'
  { is_alive "$spawn_PID" && is_alive "$compositor_PID"; } || fail 'spawn or compositor died after dispatcher disconnect'
  report 'SPAWN_KILL_ON_DISCONNECT PASS'; report 'APP_REAP PASS'
  restart_dispatcher; expect_one_fixture
@@ -423,7 +521,7 @@ plant_one(){
  while [ ! -d "$parent" ]; do missing="$parent $missing"; parent=${parent%/*}; [ -n "$parent" ] || parent=/; done
  for m in $missing "$1/evil"; do mkdir "$m" || fail "plant path already exists: $m"; PLANTED="$PLANTED $m"; done
  sed -e 's|^id = ".*"$|id = "evil"|' -e "s|^command = \".*\"\$|command = \"$1/evil/run\"|" "$FIXTURE_DIR/app.toml" > "$1/evil/app.toml"
- [ "$(grep -cxF 'id = "evil"' "$1/evil/app.toml")" = 1 ] && [ "$(grep -cxF "command = \"$1/evil/run\"" "$1/evil/app.toml")" = 1 ] && ! grep -q '^id = "com.albox.app.launcher-fixture"' "$1/evil/app.toml" || fail 'manifest template did not rewrite id and command'
+ [ "$(grep -cxF 'id = "evil"' "$1/evil/app.toml")" = 1 ] && [ "$(grep -cxF "command = \"$1/evil/run\"" "$1/evil/app.toml")" = 1 ] && ! grep -q '^id = "com.albox.app.launcher"' "$1/evil/app.toml" || fail 'manifest template did not rewrite id and command'
  while IFS= read -r l; do detail "manifest $1: $l"; done < "$1/evil/app.toml"
  printf '#!/bin/sh\n: > %s/evil-ran\n' "$WITNESS_DIR" > "$1/evil/run"; chmod 0755 "$1/evil/run"
 }
@@ -473,7 +571,7 @@ check_broker_down(){
   rc=0; wait "$pid" 2>/dev/null || rc=$?; [ "$rc" != 0 ] || fail "$name exited zero after broker loss"
   eval "${name}_PID="
  done
- wait_no_fixture || fail 'fixture survived broker loss'
+ wait_no_fixture || fail 'launcher survived broker loss'
  is_alive "$compositor_PID" || fail 'compositor died after broker loss'
  [ ! -e "$RUN_ROOT/albox/stop" ] || fail 'unexpected production stop flag'
  report 'BROKER_DOWN_RECOVERY PASS'
@@ -482,7 +580,7 @@ check_broker_down(){
  wait_content_flip "$c_off" || fail 'broker recovery did not restore content'
 }
 check_registry_down(){
- kill_daemon dispatcher; wait_no_fixture || fail 'fixture survived dispatcher stop'
+ kill_daemon dispatcher; wait_no_fixture || fail 'launcher survived dispatcher stop'
  kill_daemon registry; off=$(settled_offset)
  restart_dispatcher; expect_launcher_failure registry_down registry_unavailable "$off"
  is_alive "$compositor_PID" && is_alive "$broker_PID" || fail 'stack died on registry loss'
@@ -535,7 +633,7 @@ check_compositor_exit(){
  is_alive "$old_compositor" && fail 'compositor survived SIGKILL'
  rc=0; wait "$old_compositor" 2>/dev/null || rc=$?; compositor_PID=
  [ "$rc" != 0 ] || fail 'compositor exited zero after SIGKILL'
- wait_no_fixture || fail 'fixture survived compositor exit'
+ wait_no_fixture || fail 'launcher survived compositor exit'
  [ ! -e "$RUN_ROOT/albox/stop" ] || fail 'unexpected production stop flag'
  [ -z "$(compositor_drm_fds "$old_compositor")" ] || fail 'compositor DRM fd remains after exit'
  tty_evidence
@@ -577,17 +675,17 @@ cleanup(){
    if [ -r "$isolate/$n.pid" ]; then pid=$(cat "$isolate/$n.pid"); is_alive "$pid" && signal_process KILL "$pid" || :; fi
   done
  fi
- if [ "$STACK_STARTED" = 1 ]; then for p in $(fixture_pids) $(plant_pids); do kill_daemon "$p"; done; fi
+  if [ "$STACK_STARTED" = 1 ]; then for p in $(fixture_pids) $(app_pids "$SECOND_PATH") $(app_pids "$ALPHA_PATH") $(plant_pids); do kill_daemon "$p"; done; fi
  remove_plants || :
  if [ "$RUNTIME_CREATED" = 1 ]; then rm -rf "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher" "$RUN_ROOT/albox-spawn"; fi
  if [ "$RUN_DIR_CREATED" = 1 ]; then rm -rf "$RUN_DIR"; fi
- [ "$FIXTURE_ERR_CREATED" = 1 ] && rm -f "$FIXTURE_ERR_LOG"
  if [ "$SEATD_STOCK_WAS_RUNNING" = 1 ]; then note 'cleanup: restoring stock seatd'; stock_seatd start >/dev/null 2>&1 || :; fi
  exit "$status"
 }
 run_phases(){
- check_build; preflight; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; : > "$DETAILS"; FIXTURE_ERR_CREATED=1
+ check_build; preflight; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; : > "$DETAILS"
  setup_runtime; start_stack; check_uids; check_sockets; check_public_socket_off; check_fixture_up "$CONTENT_START_OFFSET"
+ check_dispatcher_tiles_and_launch; restore_normal
  check_label_deny; check_spawn_kill_on_disconnect; check_backoff; check_registry_persistence; check_no_start_cycle; check_no_fallback; check_manifest_only; restore_normal; check_broker_down; check_registry_down; check_supervisor_give_up; check_compositor_exit
  if [ "${SKIP_HUMAN_RECOVERY:-1}" = 1 ]; then note 'RECOVERY_SKIPPED chord+HDMI-tty1 (not tested)'; elif [ "$SKIP_HUMAN_RECOVERY" = 0 ]; then check_recovery; kill_daemon dispatcher; else fail 'invalid SKIP_HUMAN_RECOVERY switch'; fi
  check_clean_stop

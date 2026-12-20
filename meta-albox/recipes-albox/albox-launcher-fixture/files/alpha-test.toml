@@ -1,0 +1,4 @@
+id = "com.albox.app.alpha-test"
+name = "Alpha Test"
+icon = "icon.svg"
+command = "/usr/apps/com.albox.app.alpha-test/alpha-test"

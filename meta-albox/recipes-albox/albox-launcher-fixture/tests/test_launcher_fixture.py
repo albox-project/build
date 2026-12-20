@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import os
 import re
+import signal
+import socket
 import subprocess
+import time
 import sys
 import textwrap
 import tomllib
@@ -187,3 +190,89 @@ def test_spawn_generator_rejects_legacy_and_malformed_ids(tmp_path: Path) -> Non
         assert result.returncode != 0
         (app / "app.toml").unlink()
         app.rmdir()
+
+
+def test_smoke_apps_and_helpers_are_packaged() -> None:
+    recipe = RECIPE.read_text()
+    image = (LAYER / "recipes-core/images/albox-image-graphics.bb").read_text()
+    for name in ("alpha-test.toml", "second-test.toml", "launcher-smoke-wrapper.c",
+                 "launcher-smoke-probe.c", "launcher-smoke-input.c"):
+        assert f"file://{name}" in recipe
+    assert "albox-launcher-smoke-apps albox-launcher-smoke-tools" in image
+    assert "albox-launcher-fixture" not in image
+    for package in ("albox-launcher-smoke-apps", "albox-launcher-smoke-tools"):
+        assert f"PACKAGES =+ " in recipe and package in recipe
+        assert f"FILES:{package} =" in recipe
+    for app_id, tool in (("com.albox.app.alpha-test", "alpha-test"), ("com.albox.app.second-test", "second-test")):
+        manifest = tomllib.loads((RECIPE_DIR / "files" / f"{tool}.toml").read_text())
+        assert manifest == {
+            "id": app_id,
+            "name": f"{tool.split('-')[0].title()} Test",
+            "icon": "icon.svg",
+            "command": f"/usr/apps/{app_id}/{tool}",
+        }
+    print("SMOKE_APPS_PACKAGED PASS")
+
+
+def compile_helper(source: Path, output: Path, define: str | None = None) -> None:
+    command = ["gcc", "-O2", "-Wall", "-Wextra"]
+    if define:
+        command.append(define)
+    command += ["-o", str(output), str(source)]
+    subprocess.run(command, check=True)
+
+
+def test_observer_exec_preserves_fd3_and_logs_only_in_owned_path(tmp_path: Path) -> None:
+    files = RECIPE_DIR / "files"
+    target_source = tmp_path / "target.c"
+    target_source.write_text(
+        "#include <stdio.h>\n#include <stdlib.h>\n#include <sys/socket.h>\n#include <unistd.h>\n"
+        "int main(void){int type=0;socklen_t n=sizeof(type);"
+        "if(getsockopt(3,SOL_SOCKET,SO_TYPE,&type,&n)!=0)return 2;"
+        "printf(\"CHILD_ENV WAYLAND_SOCKET=%s ALBOX_WAYLAND_SMOKE=%s FD3_TYPE=%d\\n\","
+        "getenv(\"WAYLAND_SOCKET\"),getenv(\"ALBOX_WAYLAND_SMOKE\"),type);"
+        "fprintf(stderr,\"CHILD_STDERR\\n\");fflush(stdout);fflush(stderr);sleep(5);return 0;}\n")
+    target = tmp_path / "target"
+    compile_helper(target_source, target)
+    observer = tmp_path / "observer"
+    compile_helper(files / "launcher-smoke-wrapper.c", observer, f'-DALBOX_LAUNCHER_PATH="{target}"')
+    for source in ("launcher-smoke-probe.c", "launcher-smoke-input.c"):
+        subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", "-fsyntax-only", str(files / source)], check=True)
+
+    log = tmp_path / "owned.log"
+    log.write_text("")
+    log.chmod(0o600)
+    reader, writer = socket.socketpair()
+    pid = os.fork()
+    if pid == 0:
+        os.close(reader.fileno())
+        os.dup2(writer.fileno(), 3)
+        os.close(writer.fileno())
+        os.execve(str(observer), [str(observer), str(log)],
+                  {"WAYLAND_SOCKET": "3", "ALBOX_WAYLAND_SMOKE": "1"})
+    os.close(writer.fileno())
+    try:
+        deadline = time.monotonic() + 10
+        while "CHILD_STDERR" not in log.read_text() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        text = log.read_text()
+        assert "CHILD_ENV WAYLAND_SOCKET=3 ALBOX_WAYLAND_SMOKE=1 FD3_TYPE=1" in text, text
+        assert "CHILD_STDERR" in text, text
+        assert os.readlink(f"/proc/{pid}/exe") == str(target)
+    finally:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        os.waitpid(pid, 0)
+        reader.close()
+
+    link = tmp_path / "linked.log"
+    link.symlink_to(log)
+    assert subprocess.run([str(observer), str(link)], capture_output=True).returncode == 2
+    assert subprocess.run([str(observer), "relative.log"], capture_output=True).returncode == 2
+    bad_mode = tmp_path / "bad-mode.log"
+    bad_mode.write_text("")
+    bad_mode.chmod(0o644)
+    assert subprocess.run([str(observer), str(bad_mode)], capture_output=True).returncode == 2
+    print("OBSERVER_EXEC_INTEGRATION PASS")

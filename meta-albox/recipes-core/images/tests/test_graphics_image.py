@@ -29,6 +29,17 @@ def test_graphics_image_composition():
 	assert "fake-registry" not in text
 	print("NO_OLD_LAUNCHER_IN_GRAPHICS PASS")
 
+
+def test_graphics_image_installs_smoke_apps_and_tools():
+	line = next(line for line in IMAGE.read_text().splitlines()
+	            if line.startswith("IMAGE_INSTALL:append"))
+	packages = line.split('"')[1].split()
+	for package in ("albox-launcher", "albox-launcher-smoke-apps", "albox-launcher-smoke-tools"):
+		assert package in packages
+	assert "albox-launcher-fixture" not in packages
+	assert "squashfs" not in packages and "ext4" not in packages
+	print("SMOKE_APPS_IN_GRAPHICS PASS")
+
 def graphics_script():
 	text = IMAGE.read_text()
 	match = re.search(r"^ALBOX_GRAPHICS_SUID_STRIP = \"([^\"]+)\"$", text, re.M)

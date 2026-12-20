@@ -19,14 +19,17 @@ import time
 import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
+RECIPE_DIR = ROOT / "meta-albox/recipes-albox/albox-launcher-fixture"
 SCRIPT = Path(__file__).with_name("smoke_graphics_z8.sh")
 SUPERVISE = ROOT / "meta-albox/recipes-core/albox-session-init/files/albox-supervise"
 RECIPE = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 BUSYBOX = shutil.which("busybox")
 needs_busybox = pytest.mark.skipif(BUSYBOX is None, reason="busybox not installed")
-PIN = "1952c56ee77e67584fe1717074abe6e416947962"
+PIN = "2448b2fe9d7384ad74eb31036b135d3dfa9dda9b"
 SEAMS = {"as_root", "as_sys", "as_app", "user_uid", "proc_status", "sock_stat",
-         "now_ms", "tty_evidence", "tty_active", "getty_pids", "signal_process"}
+         "now_ms", "tty_evidence", "tty_active", "getty_pids", "signal_process",
+         "exe_of", "fd3_target", "uinput_present", "regular_file", "file_mode",
+         "launcher_pid_list", "app_pid_list"}
 ROLES = ("seatd", "broker", "spawn", "registry", "compositor", "dispatcher")
 
 STUB = r'''import os, select, signal, socket, struct, sys, time, sqlite3, fcntl, json, re, shlex
@@ -35,6 +38,9 @@ MODE = os.environ.get("STUB_MODE", "")
 RUN_ROOT = os.environ.get("RUN_ROOT", "")
 STATE = os.environ.get("STUB_STATE", "")
 FIXTURE = os.environ.get("FIXTURE_PATH", "")
+LAUNCHER_ID = "com.albox.app.launcher"
+SECOND_ID = "com.albox.app.second-test"
+IDS = [LAUNCHER_ID, "com.albox.app.alpha-test", SECOND_ID]
 UID = int(os.environ.get("STUB_UID", "1501"))
 PLANT_ROOT = os.environ.get("PLANT_ROOTS", "").split()[0] if os.environ.get("PLANT_ROOTS") else ""
 # Case -> the reason code the dispatcher logs for it.
@@ -201,11 +207,21 @@ def role_broker():
     s = listen(path, 0o600 if MODE == "broker_socket_mode" else 0o666)
     # The broker tracks one registry connection; requests from dispatcher/CLI route through it.
     peers = {}; registry = [None]
+
+    def reply(conn, payload):
+        try: conn.sendall(payload); return True
+        except OSError:
+            if registry[0] is conn: registry[0] = None
+            peers.pop(conn, None)
+            conn.close()
+            return False
+
     while not STOP:
         ready, _, _ = select.select([s, *peers], [], [], 0.02)
         for conn in ready:
             if conn is s:
                 c, _ = s.accept(); peers[c] = b""; continue
+            if conn not in peers: continue
             try: data = conn.recv(4096)
             except OSError: data = b""
             if not data:
@@ -215,17 +231,28 @@ def role_broker():
             while b"\n" in peers[conn]:
                 line, peers[conn] = peers[conn].split(b"\n", 1)
                 msg = line.decode().split(" ", 2)
-                if msg[0] == "register": registry[0] = conn; conn.sendall(b"ready\n")
-                elif msg[0] == "get" and registry[0] is not None:
-                    registry[0].sendall(("get " + msg[1] + " " + (msg[2] if len(msg)>2 else "") + "\n").encode())
-                    try: conn.sendall(registry[0].recv(4096))
-                    except OSError: conn.sendall(b"err registry_unavailable\n")
-                elif msg[0] == "set" and registry[0] is not None:
-                    registry[0].sendall(("set " + msg[1] + " " + msg[2] + "\n").encode())
-                    conn.sendall(registry[0].recv(4096))
-                elif msg[0] == "list" and registry[0] is not None:
-                    registry[0].sendall(b"list\n"); conn.sendall(registry[0].recv(4096))
-                else: conn.sendall(b"err registry_unavailable\n")
+                if msg[0] == "register":
+                    previous = registry[0]
+                    if previous is not None and previous is not conn:
+                        peers.pop(previous, None)
+                        try: previous.close()
+                        except OSError: pass
+                    registry[0] = conn
+                    if not reply(conn, b"ready\n"): break
+                elif msg[0] in ("get", "set", "list") and registry[0] is not None:
+                    request = {
+                        "get": "get " + msg[1] + " " + (msg[2] if len(msg) > 2 else ""),
+                        "set": "set " + msg[1] + " " + (msg[2] if len(msg) > 2 else ""),
+                        "list": "list",
+                    }[msg[0]]
+                    try:
+                        registry[0].sendall((request + "\n").encode())
+                        response = registry[0].recv(4096)
+                    except OSError:
+                        registry[0] = None
+                        response = b"err registry_unavailable\n"
+                    if not reply(conn, response): break
+                elif not reply(conn, b"err registry_unavailable\n"): break
     for conn in peers: conn.close()
     s.close()
 
@@ -241,7 +268,7 @@ def role_regctl():
     args = [a for a in sys.argv[2:] if a not in ("--json", "--bus", sock)]
     json_mode = "--json" in sys.argv
     if MODE == "registry_get_without_service" and args[:2] == ["get", "system.boot.launcher_app_id"]:
-        print("OK system.boot.launcher_app_id = com.albox.app.launcher-fixture"); return
+        print("OK system.boot.launcher_app_id = com.albox.app.launcher"); return
     if MODE == "registry_set_failed" and args[0] == "set": sys.exit(1)
     if MODE == "registry_get_failed" and args[:2] == ["get", "system.boot.launcher_app_id"]: sys.exit(1)
     try:
@@ -271,8 +298,11 @@ def role_registry():
     decl, db, sock = arg("--decl-dir"), arg("--db"), arg("--bus")
     error = None
     try: registry_open(db, decl)
-    except ValueError as e:
-        error = str(e); log(f"registry startup degraded: {error}")
+    except (ValueError, sqlite3.Error) as e:
+        error = str(e)
+        if not isinstance(e, ValueError):
+            error = "registry_locked" if "locked" in str(e).lower() else "registry_corrupt"
+        log(f"registry startup degraded: {error}")
     if MODE == "no_socket_registry": return
     if MODE in ("registry_never_register", "persist_lost"):
         counter = os.path.join(STATE, "registry-start-count")
@@ -282,10 +312,11 @@ def role_registry():
             while not STOP: time.sleep(0.05)
             return
     while True:
-        try: c = connect_to(sock, 0.1); break
+        try: c = connect_to(sock, 2); break
         except OSError:
             if STOP: sys.exit(1)
     c.sendall(b"register\n"); c.recv(64)
+    log("registry registered")
     while not STOP:
         try: ready, _, _ = select.select([c], [], [], 0.1)
         except OSError: sys.exit(1)
@@ -318,11 +349,52 @@ def role_registry():
                 os.kill(int(pf.split("-")[-1][:-4]), signal.SIGKILL)
     sys.exit(0)
 
+def role_launcher():
+    log("LAUNCHER_RENDERER_REQUEST gl-first")
+    spawn_path = arg("--spawn")
+    spawn_conn = None
+    pending = b""
+
+    def select_tile():
+        if MODE == "no_tile_selection":
+            return
+        log(f"LAUNCHER_TILE_SELECTED id={SECOND_ID}")
+
+    def dispatch():
+        nonlocal spawn_conn
+        if MODE == "no_dispatch_request":
+            return
+        log(f"LAUNCHER_DISPATCH_REQUEST op=launch id={SECOND_ID}")
+        if spawn_path and spawn_conn is None:
+            spawn_conn = socket.socket(socket.AF_UNIX)
+            spawn_conn.connect(spawn_path)
+            spawn_conn.sendall(f"launch {SECOND_ID}\n".encode())
+            if MODE != "no_launch_ack":
+                with open(os.path.join(STATE, "probe-ops"), "a") as stream:
+                    stream.write(f"DISPATCHER_REQUEST from={LAUNCHER_ID} op=launch id={SECOND_ID} result=ok\n")
+            if MODE != "no_present":
+                open(os.path.join(STATE, "present-second"), "w").close()
+
+    while not STOP:
+        try:
+            ready, _, _ = select.select([3], [], [], 0.05)
+        except OSError:
+            break
+        if 3 in ready:
+            data = os.read(3, 64)
+            if not data:
+                break
+            pending += data
+            order = (dispatch, select_tile) if MODE == "reversed_order" else (select_tile, dispatch)
+            for marker, action in ((b"R", order[0]), (b"E", order[1])):
+                if marker in pending:
+                    pending = pending.replace(marker, b"", 1)
+                    action()
+    while not STOP:
+        time.sleep(0.05)
+
+
 def role_fixture():
-    error_log = os.environ.get("FIXTURE_ERR_LOG")
-    if error_log:
-        with open(error_log, "w") as out:
-            out.write("FIXTURE_ERR code=4 phase=dispatch_protocol error=scratch protocol failure\n")
     while True:
         signal.pause()
 
@@ -330,30 +402,95 @@ def role_fixture():
 role_linger = role_fixture
 
 
+def role_second():
+    role_fixture()
+
+
+def role_alpha():
+    role_fixture()
+
+
+def role_probe():
+    op = sys.argv[2] if len(sys.argv) > 2 else ""
+    app_id = sys.argv[3] if len(sys.argv) > 3 else ""
+    if op == "list":
+        order = [SECOND_ID, "com.albox.app.alpha-test", LAUNCHER_ID] if MODE == "wrong_list" else IDS
+        print(json.dumps({"apps": [{"id": item, "name": item, "icon": "icon.svg"} for item in order]}, separators=(",", ":")))
+    elif op == "snapshot":
+        running = [LAUNCHER_ID]
+        if not os.path.exists(os.path.join(STATE, "second-stopped")):
+            running.append(SECOND_ID)
+        print(json.dumps({"running": running}, separators=(",", ":")))
+    elif op in ("stop", "activate"):
+        if MODE == "probe_refused" or (MODE == "probe_stop_refused" and op == "stop"):
+            print('{"kind":"error","payload":{"code":"refused"}}')
+            sys.exit(1)
+        if op == "stop" and MODE != "stop_no_effect":
+            open(os.path.join(STATE, "stop-second"), "w").close()
+            open(os.path.join(STATE, "second-stopped"), "w").close()
+        if not (MODE == "stop_no_ack" and op == "stop"):
+            with open(os.path.join(STATE, "probe-ops"), "a") as stream:
+                stream.write(f"DISPATCHER_REQUEST from=root op={op} id={app_id} result=ok\n")
+        print(json.dumps({"kind": "reply", "payload": {"id": app_id}}, separators=(",", ":")))
+    else:
+        sys.exit(2)
+
+
 def role_spawn():
     path = arg("--socket")
     client_uid = int(arg("--client-uid", "0"))
     s = listen(path, 0o666 if MODE == "spawn_socket_mode" else 0o600)
     py = sys.executable
+    wrapper = os.environ.get("WRAPPER_PATH", "")
+    log_path = os.environ.get("LAUNCHER_LOG", "")
+    alpha = os.environ.get("ALPHA_PATH", "")
+    second = os.environ.get("SECOND_PATH", "")
+    peers = {}
+    sent = set()
+    lid_of = {}
 
     def launch(lid):
-        if lid == "com.albox.app.launcher-fixture" and client_uid == 1500:
+        if lid == LAUNCHER_ID and client_uid == 1500:
             return []  # launch.rs:123 refuses a client uid equal to the target uid
-        argv = {"com.albox.app.launcher-fixture": [FIXTURE, "-I", HERE, "fixture"]}.get(lid)
+        argv = []
+        if lid == LAUNCHER_ID:
+            argv = [FIXTURE, "-I", HERE, "fixture"] if os.environ.get("SPAWN_TEST_FIXTURE") else [wrapper, log_path]
+        elif lid == "com.albox.app.alpha-test":
+            argv = [alpha, "-I", HERE, "alpha"]
+        elif lid == SECOND_ID:
+            argv = [second, "-I", HERE, "second"]
         if lid == "evil":
             run = f"{PLANT_ROOT}/evil/run"
             argv = {"plant_launched": [py, "-I", HERE, "linger", run], "plant_witness": [run]}.get(MODE)
-        if not argv:
+        if not argv or (MODE == "no_second_start" and lid == SECOND_ID):
+            log(f"SPAWN_REFUSED lid={lid}")
             return []
+        log(f"SPAWN_LAUNCH lid={lid}")
         kids = []
-        for _ in range(2 if MODE == "two_fixtures" and lid == "com.albox.app.launcher-fixture" else 1):
+        for _ in range(2 if MODE == "two_fixtures" and lid == LAUNCHER_ID else 1):
+            wayland = None
+            if lid == LAUNCHER_ID and not os.environ.get("SPAWN_TEST_FIXTURE"):
+                wayland = socket.socketpair()
+                os.set_inheritable(wayland[1].fileno(), True)
             pid = os.fork()
             if pid == 0:
                 try:
-                    os.execv(argv[0] if lid != "evil" or MODE == "plant_witness" else py, argv)
+                    if wayland is not None:
+                        os.close(wayland[0].fileno())
+                        os.dup2(wayland[1].fileno(), 3)
+                        if wayland[1].fileno() != 3:
+                            os.close(wayland[1].fileno())
+                    child_env = dict(os.environ, STUB_UID="1501")
+                    os.execve(argv[0] if lid != "evil" or MODE == "plant_witness" else py, argv, child_env)
+                except BaseException as error:
+                    log(f"SPAWN_EXEC_FAILED lid={lid} error={error}")
                 finally:
                     os._exit(1)
+            if wayland is not None:
+                peers[pid] = wayland[0]
+                os.close(wayland[1].fileno())
             kids.append(pid)
+            lid_of[pid] = lid
         return kids
 
     def kill_kids(kids):
@@ -362,6 +499,10 @@ def role_spawn():
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            peer = peers.pop(pid, None)
+            if peer is not None:
+                peer.close()
+            lid_of.pop(pid, None)
         kids.clear()
 
     def on_data(c, kids, data):
@@ -386,23 +527,43 @@ def role_spawn():
             sys.exit(0)
 
     def reap():
-        if MODE == "spawn_no_reap":
-            return
-        try:
-            while True:
-                pid, _ = os.waitpid(-1, os.WNOHANG)
-                if not pid:
-                    break
-                for c, kids in list(serve_conns.items()):
-                    if pid in kids:
-                        kids.remove(pid)
-                        try:
-                            c.sendall(f"exited {pid}\n".encode())
-                        except (BrokenPipeError, ConnectionResetError):
-                            pass  # the peer closed first; EBADF (a stale, locally closed peer) must surface
+        if MODE != "spawn_no_reap":
+            try:
+                while True:
+                    pid, _ = os.waitpid(-1, os.WNOHANG)
+                    if not pid:
                         break
-        except ChildProcessError:
-            pass
+                    peer = peers.pop(pid, None)
+                    if peer is not None:
+                        peer.close()
+                    lid_of.pop(pid, None)
+                    for c, kids in list(serve_conns.items()):
+                        if pid in kids:
+                            kids.remove(pid)
+                            try:
+                                c.sendall(f"exited {pid}\n".encode())
+                            except (BrokenPipeError, ConnectionResetError):
+                                pass  # the peer closed first; EBADF must surface
+                            break
+            except ChildProcessError:
+                pass
+        for name, byte in (("input-right", b"R"), ("input-enter", b"E")):
+            markers = [os.path.join(STATE, name), os.path.join(os.environ.get("RUN_DIR", ""), name)]
+            if any(os.path.exists(path) for path in markers) and name not in sent:
+                sent.add(name)
+                log(f"SPAWN_INPUT name={name} peers={len(peers)}")
+                for peer in peers.values():
+                    try:
+                        peer.sendall(byte)
+                    except OSError:
+                        pass
+        stop_marker = os.path.join(STATE, "stop-second")
+        if os.path.exists(stop_marker) and "stop-second" not in sent:
+            sent.add("stop-second")
+            for c, kids in list(serve_conns.items()):
+                for pid in [p for p in kids if lid_of.get(p) == SECOND_ID]:
+                    kids.remove(pid)
+                    kill_kids([pid])
 
     serve_conns = {}
     def remember(c):
@@ -456,9 +617,15 @@ def role_compositor():
     if MODE == "xdg_socket":
         listen(os.environ["XDG_RUNTIME_DIR"] + "/x.sock", 0o600)
     sess, error, buf = None, None, b""
+    presented = False
     while not STOP:
         # The real compositor accepts a connection only while it has no session.
         ready, _, _ = select.select([sess or s], [], [], 0.05)
+        if not presented and os.path.exists(os.path.join(STATE, "present-second")):
+            presented = True
+            if MODE != "no_present":
+                log(f"CONTROL_APP_FOCUS label={SECOND_ID}")
+                log(f"CONTROL_APP_PRESENTED label={SECOND_ID}")
         trigger = f"{STATE}/chord_trigger"
         if os.path.exists(trigger):
             stop = f"{RUN_ROOT}/albox/stop"
@@ -584,7 +751,7 @@ def role_dispatcher():
                     os.kill(int(pf.split("-")[-1][:-4]), signal.SIGKILL)
         if lid == "evil" and MODE == "manifest_wrong_reason":
             reason = "registry_corrupt"
-        elif lid and lid not in ("com.albox.app.launcher-fixture",) + (("evil",) if MODE in ("plant_launched", "plant_witness") else ()):
+        elif lid and lid not in ("com.albox.app.launcher",) + (("evil",) if MODE in ("plant_launched", "plant_witness") else ()):
             reason = "unknown_launcher_id"
     if reason:
         for case, code in REASONS.items():
@@ -600,7 +767,7 @@ def role_dispatcher():
         if MODE == "plant_extra_file" and lid == "evil":
             open(f"{PLANT_ROOT}/other", "w").close()
         if MODE in ("fixture_no_fallback", "registry_fixture_fallback") and sp:
-            sp.sendall(b"launch com.albox.app.launcher-fixture\n")
+            sp.sendall(b"launch com.albox.app.launcher\n")
     elif MODE != "no_fixture":
         sp.sendall(f"launch {lid}\n".encode())
         time.sleep(0.2)
@@ -616,7 +783,13 @@ def role_dispatcher():
     launched_at = time.monotonic()
     step, fast_fails, relaunch_at, crashed, sp_buf, die_at = 0, [], None, False, b"", None
     conns = {}
+    probe_ops, probe_seen = os.path.join(STATE, "probe-ops"), 0
     while not STOP:
+        if os.path.exists(probe_ops):
+            lines = open(probe_ops).read().splitlines()
+            for line in lines[probe_seen:]:
+                log(line)
+            probe_seen = len(lines)
         readers = [d, bus, ctl, *conns]
         if sp is not None:
             readers.append(sp)
@@ -719,8 +892,10 @@ def helper(cmd, a):
         base = os.path.basename(a)
         owner = {"seatd.sock": "root:seatd", "albox-spawn": "root:root", "spawn.sock": "albox-sys:root"}.get(base, "albox-sys:albox-sys")
         if base == "registry.db": owner = "albox-sys:albox-sys"
+        if base == "launcher.log": owner = "albox:albox"
         mode = st.st_mode & 0o7777
         if (base, MODE) == ("db", "registry_db_dir_mode"): mode = 0o755
+        if base == "launcher.log" and MODE == "launcher_log_mode": mode = 0o644
         if base == "registry.db" and MODE == "registry_db_file_mode": mode = 0o644
         if base == "registry.db" and MODE == "registry_ownership_changed":
             counter = os.path.join(STATE, "registry-db-stat-count")
@@ -740,20 +915,21 @@ def helper(cmd, a):
     except OSError:
         return 1
     argv = [x.decode() for x in argv]
-    role = argv[argv.index(HERE) + 1] if HERE in argv else ""
+    role = seam_role(argv)
     if role == "":
         sys.stdout.write(text)
         return 0
-    uid = {"seatd": 0, "spawn": 0, "fixture": 1500, "regctl": int(os.environ.get("STUB_UID", "0"))}.get(role, 1501)
+    uid = {"seatd": 0, "spawn": 0, "fixture": 1500, "launcher": 1500, "second": 1500,
+           "alpha": 1500, "regctl": int(os.environ.get("STUB_UID", "0"))}.get(role, 1501)
     if role == "compositor" and MODE == "compositor_root":
         uid = 0
-    if role == "fixture" and MODE == "fixture_uid":
+    if role in ("fixture", "launcher") and MODE == "fixture_uid":
         uid = 0
-    gid = 1500 if role == "fixture" else uid
-    if role == "fixture" and MODE == "fixture_gid":
+    gid = 1500 if role in ("fixture", "launcher", "second", "alpha") else uid
+    if role in ("fixture", "launcher") and MODE == "fixture_gid":
         gid = 1000
-    groups = "10" if (role == "fixture" and MODE == "fixture_groups") else ""
-    nnp = "0" if MODE == "fixture_nnp" else "1"
+    groups = "10" if MODE == "fixture_groups" and role in ("fixture", "launcher") else ""
+    nnp = "0" if MODE == "fixture_nnp" and role in ("fixture", "launcher") else "1"
     out = []
     for line in text.splitlines():
         if line.startswith("Uid:"):
@@ -769,6 +945,60 @@ def helper(cmd, a):
     return 0
 
 
+ROLE_PATHS = {"launcher": "FAKE_LAUNCHER_PATH", "second": "FAKE_SECOND_PATH", "alpha": "FAKE_ALPHA_PATH"}
+
+
+def seam_role(argv):
+    for role, key in ROLE_PATHS.items():
+        if os.environ.get(key) and os.environ[key] in argv:
+            return role
+    if HERE in argv:
+        return argv[argv.index(HERE) + 1]
+    return ""
+
+
+def seam_pids(kind):
+    wanted = {"launcher": "launcher", "second": "second", "alpha": "alpha"}.get(kind, "")
+    if kind.startswith("/"):
+        for role, key in ROLE_PATHS.items():
+            if kind == os.environ.get(key):
+                wanted = role
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit() or entry == str(os.getpid()):
+            continue
+        try:
+            argv = [x.decode() for x in open(f"/proc/{entry}/cmdline", "rb").read().split(b"\0")]
+            state = open(f"/proc/{entry}/stat").read().rsplit(")", 1)[1].split()[0]
+            if state != "Z" and seam_role(argv) == wanted:
+                print(entry)
+        except (OSError, IndexError):
+            pass
+
+
+def seam_path(cmd, pid):
+    argv = [x.decode() for x in open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")]
+    role = seam_role(argv)
+    if cmd == "exe":
+        if MODE == "wrong_exe" and role in ("fixture", "launcher"):
+            print(os.environ.get("FAKE_SECOND_PATH", ""))
+            return 0
+        if MODE == "second_wrong_exe" and role == "second":
+            print("/nonexistent/second-app")
+            return 0
+        for name, key in (("launcher", "FAKE_LAUNCHER_PATH"), ("fixture", "FAKE_LAUNCHER_PATH"),
+                          ("second", "FAKE_SECOND_PATH"), ("alpha", "FAKE_ALPHA_PATH")):
+            if role == name and os.environ.get(key):
+                print(os.environ[key])
+                return 0
+        print(os.readlink(f"/proc/{pid}/exe"))
+        return 0
+    if MODE == "no_fd3" and role in ("fixture", "launcher"):
+        print("/dev/null")
+    else:
+        print(os.readlink(f"/proc/{pid}/fd/3"))
+    return 0
+
+
 if sys.argv[1] == "lock":
     exclusive = "-x" in sys.argv
     path = sys.argv[sys.argv.index("-x") + 1] if exclusive else sys.argv[-1]
@@ -778,6 +1008,11 @@ if sys.argv[1] == "lock":
     os.execvp(command[0], command)
 if sys.argv[1] in ("uid", "stat", "status"):
     sys.exit(helper(sys.argv[1], sys.argv[2]))
+if sys.argv[1] in ("exe", "fd3"):
+    sys.exit(seam_path(sys.argv[1], sys.argv[2]))
+if sys.argv[1] == "pids":
+    seam_pids(sys.argv[2])
+    sys.exit(0)
 main()
 '''
 
@@ -791,6 +1026,13 @@ as_app(){ $SEAM_EXEC env STUB_UID=1500 sh -c "$1"; }
 user_uid(){ "$PYTHON" -I -S "$STUB" uid "$1"; }
 proc_status(){ [ -r "/proc/$1/status" ] && "$PYTHON" -I -S "$STUB" status "$1" || :; }
 sock_stat(){ "$PYTHON" -I -S "$STUB" stat "$1"; }
+regular_file(){ [ -f "$1" ]; }
+file_mode(){ case "$STUB_MODE" in app_mode) echo 644 ;; *) echo 755 ;; esac; }
+exe_of(){ [ -r "/proc/$1/status" ] && "$PYTHON" -I -S "$STUB" exe "$1" || :; }
+fd3_target(){ [ -r "/proc/$1/status" ] && "$PYTHON" -I -S "$STUB" fd3 "$1" || :; }
+uinput_present(){ case "$STUB_MODE" in real_uinput|missing_right|missing_enter) return 0 ;; *) return 1 ;; esac; }
+launcher_pid_list(){ "$PYTHON" -I -S "$STUB" pids launcher; }
+app_pid_list(){ "$PYTHON" -I -S "$STUB" pids "$1"; }
 now_ms(){ awk -v s="${STUB_TIME_SCALE:-1}" '{printf "%.0f\n",$1*1000*s}' /proc/uptime; }
 signal_process(){
  if [ "$STUB_MODE" = compositor_kill_denied ] && [ "$1" = KILL ] && [ "$2" = "${compositor_PID:-}" ] && [ ! -e "$STUB_STATE/kill-once" ]; then
@@ -850,7 +1092,9 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
     work = tmp_path / "w"
     work.mkdir()
     run, etc, binp, fix, shims, state = (work / n for n in ("run", "etc", "bin", "fixture", "shims", "state"))
-    for d in (run, etc / "albox-compositor", etc / "albox-dispatch", etc / "albox-platform", etc / "albox-preference", etc / "init.d", binp, fix, shims, state):
+    apps = work / "apps"
+    for d in (run, etc / "albox-compositor", etc / "albox-dispatch", etc / "albox-platform", etc / "albox-preference", etc / "init.d", binp, fix, shims, state,
+              apps / "com.albox.app.launcher", apps / "com.albox.app.alpha-test", apps / "com.albox.app.second-test"):
         d.mkdir(parents=True)
     stub = work / "stub.py"
     stub.write_text(STUB)
@@ -859,12 +1103,41 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
     (etc / "inittab").write_text("::sysinit:/bin/true\n")
     (etc / "albox-compositor/compositor-session.toml").write_text("session = true\n")
     (etc / "albox-preference/compositor.toml").write_text('["example.abc"]\ntype = "string"\npersistence = "persistent"\ndefault = "abc"\nread = "public"\nwrite = []\n')
-    (etc / "albox-preference/system.toml").write_text('["boot.launcher_app_id"]\ntype = "string"\npersistence = "persistent"\ndefault = "com.albox.app.launcher-fixture"\nread = "private"\nread_access = ["com.albox.system.dispatcher"]\nwrite = []\n')
-    # Distinct argv0 per test: the fixture is a symlink to the interpreter.
-    fixture = fix / "com.albox.app.launcher-fixture"
+    (etc / "albox-preference/system.toml").write_text('["boot.launcher_app_id"]\ntype = "string"\npersistence = "persistent"\ndefault = "com.albox.app.launcher"\nread = "private"\nread_access = ["com.albox.system.dispatcher"]\nwrite = []\n')
+
+    fixture = fix / "com.albox.app.launcher"
     fixture.symlink_to(py)
-    (fix / "app.toml").write_text(f'id = "com.albox.app.launcher-fixture"\ncommand = "{fixture}"\n')
-    (etc / "albox-dispatch/spawn.table").write_text(f"com.albox.app.launcher-fixture\t{fixture}\n")
+    (fix / "app.toml").write_text(f'id = "com.albox.app.launcher"\ncommand = "{fixture}"\n')
+    alpha = apps / "com.albox.app.alpha-test" / "alpha-test"
+    second = apps / "com.albox.app.second-test" / "second-test"
+    for path, app_id, name in ((alpha, "com.albox.app.alpha-test", "alpha-test"),
+                               (second, "com.albox.app.second-test", "second-test")):
+        path.symlink_to(py)
+        (path.parent / "app.toml").write_text(f'id = "{app_id}"\nname = "{name}"\nicon = "icon.svg"\ncommand = "{path}"\n')
+        (path.parent / "icon.svg").write_text("<svg/>\n")
+
+    launch_dir = apps / "com.albox.app.launcher"
+    (launch_dir / "app.toml").write_text('id = "com.albox.app.launcher"\nname = "Launcher"\nicon = "icon.svg"\ncommand = "/usr/bin/albox-launcher"\n')
+    (launch_dir / "icon.svg").write_text("<svg/>\n")
+    spawn_socket = run / "albox-spawn/spawn.sock"
+    launcher_bin = binp / "albox-launcher"
+    launcher_bin.write_text(
+        f"#!{py}\nimport sys\nsys.argv = [{str(stub)!r}, 'launcher', '--spawn', {str(spawn_socket)!r}]\n"
+        f"exec(open({str(stub)!r}).read(), {{'__name__': '__main__', '__file__': {str(stub)!r}}})\n")
+    observer = launch_dir / "launcher-smoke-wrapper"
+    subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", f'-DALBOX_LAUNCHER_PATH="{launcher_bin}"',
+                    "-o", str(observer), str(RECIPE_DIR / "files/launcher-smoke-wrapper.c")], check=True)
+    probe = launch_dir / "launcher-smoke-probe"
+    probe.write_text(f"#!/bin/sh\nexec {py} -I {stub} probe \"$@\"\n")
+    input_helper = launch_dir / "launcher-smoke-input"
+    input_helper.write_text(
+        "#!/bin/sh\n"
+        f'[ "$STUB_MODE" = missing_right ] || {{ : > {state}/input-right; echo "BOARD_INPUT_KEY key=RIGHT source=uinput"; }}\n'
+        f'[ "$STUB_MODE" = missing_enter ] || {{ : > {state}/input-enter; echo "BOARD_INPUT_KEY key=ENTER source=uinput"; }}\n')
+    (etc / "albox-dispatch/spawn.table").write_text(
+        f"com.albox.app.alpha-test\t{alpha}\n"
+        f"com.albox.app.launcher\t{launcher_bin}\n"
+        f"com.albox.app.second-test\t{second}\n")
     identity = etc / "albox-ipc-broker/identity.d"
     identity.mkdir(parents=True)
     for role in ("dispatcher", "registry", "alboxregctl"):
@@ -875,13 +1148,12 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
     (binp / "albox-spawn").write_text(WRAPPER.format(py=py, stub=stub, role="spawn"))
     (binp / "albox-ipc-broker").write_text(WRAPPER.format(py=py, stub=stub, role="broker"))
     (binp / "alboxregctl").write_text(WRAPPER.format(py=py, stub=stub, role="regctl"))
-    registry = binp / "albox-registry"
-    registry.write_text(WRAPPER.format(py=py, stub=stub, role="registry"))
+    (binp / "albox-registry").write_text(WRAPPER.format(py=py, stub=stub, role="registry"))
     (binp / "fcntl-lock").write_text("#!/bin/sh\nexec " + py + " -I " + str(stub) + ' lock "$@"\n')
     for name, body in SHIMS.items():
         (shims / name).write_text(body)
     (etc / "init.d/seatd").write_text(INIT_SEATD)
-    for f in (*binp.iterdir(), *shims.iterdir(), etc / "init.d/seatd"):
+    for f in (*binp.iterdir(), *shims.iterdir(), etc / "init.d/seatd", probe, input_helper):
         f.chmod(0o755)
     if stock:
         (state / "stock_seatd").write_text("")
@@ -891,10 +1163,15 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
         os.environ, SMOKE=str(SCRIPT), PYTHON=py, STUB=str(stub), STUB_MODE=mode, STUB_STATE=str(state),
         STUB_VERSION=f"albox-compositor 0.1.0 {PIN}", PATH=f"{shims}:{os.environ['PATH']}",
         RUN_ROOT=str(run), BIN_DIR=str(binp), ETC_DIR=str(etc), FIXTURE_PATH=str(fixture),
+        RUN_DIR=str(run / "graphics-smoke-host"), DETAILS=str(run / "graphics-smoke-host/details"),
+        LAUNCHER_LOG=str(run / "graphics-smoke-host/launcher.log"),
+        APPS_ROOT=str(apps), LAUNCHER_PATH=str(launcher_bin), ALPHA_PATH=str(alpha), SECOND_PATH=str(second),
+        WRAPPER_PATH=str(observer), PROBE_PATH=str(probe), INPUT_PATH=str(input_helper),
+        FAKE_LAUNCHER_PATH=str(launcher_bin), FAKE_ALPHA_PATH=str(alpha), FAKE_SECOND_PATH=str(second),
         PLANT_ROOTS=f"{work}/plant1 {work}/plant2/apps",
         EXPECTED_BUILD="build-1", EXPECTED_COMPOSITOR_HASH=PIN, SUPERVISOR_BIN=str(SUPERVISE), SUPERVISOR_CLIENT_WAIT_S="0.1", SUPERVISOR_WAIT_S="12000",
-        FAST_FAILURE_S="3", STUB_TIME_SCALE="5", FIXTURE_UP_S="10", REAP_WAIT_S="5", STOP_WAIT_S="5", PROBE_S="1", ROOT_PROBE_S="1",
-        REASON_WAIT_S="5", NO_START_OBSERVE_S="5", CRASH_LOOP_OBSERVE_S="3", REAP_AFTER_KILL_S="5", CHORD_WAIT_S="5", CONFIRM_WAIT_S="5", ALBOX_REGISTRY_BUDGET_MS="300",
+        FAST_FAILURE_S="3", STUB_TIME_SCALE="5", FIXTURE_UP_S="20", REAP_WAIT_S="5", STOP_WAIT_S="5", PROBE_S="1", ROOT_PROBE_S="1",
+        REASON_WAIT_S="5", NO_START_OBSERVE_S="5", CRASH_LOOP_OBSERVE_S="3", REAP_AFTER_KILL_S="5", CHORD_WAIT_S="5", CONFIRM_WAIT_S="5", INPUT_WAIT_S="5", ALBOX_REGISTRY_BUDGET_MS="300",
     )
     if tail:
         environ["DRIVER_TAIL"] = tail
@@ -913,6 +1190,9 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
             output.append(line)
             if line.startswith("CHORD_PROMPT ") and mode != "chord_timeout":
                 (state / "chord_trigger").touch()
+            if line.startswith("BOARD_INPUT_PROMPT ") and mode != "no_input":
+                (run / "graphics-smoke-host/input-right").touch()
+                (run / "graphics-smoke-host/input-enter").touch()
             if line.startswith("TTY_PROMPT "):
                 path = line.strip().split("write y or n to ", 1)[-1]
                 threading.Thread(target=answer_tty, args=(path,), daemon=True).start()
@@ -922,8 +1202,9 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)
         raise
+    argv0s = {str(path).encode() for path in (fixture, launcher_bin, alpha, second)}
     leaks = alive_pids(lambda d: os.path.realpath(d / "exe") == py and
-                       str(fixture).encode() == (d / "cmdline").read_bytes().split(b"\0")[0])
+                       (d / "cmdline").read_bytes().split(b"\0")[0] in argv0s)
     for pidfile in state.glob("*.pid"):
         pid = int(pidfile.stem.rsplit("-", 1)[1])
         leaks += alive_pids(lambda d, pid=pid: d.name == str(pid))
@@ -945,12 +1226,14 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
 
 SUCCESS_MARKERS = (
     "BUILD_OK", "PACKAGES_OK", "PREFLIGHT_OK", "MANAGED_UIDS_OK", "SOCKETS_OK",
-    "PUBLIC_SOCKET_OFF PASS", "SPAWN_DROP_PRIVS PASS", "FIXTURE_FIRST_BUFFER PASS",
+    "PUBLIC_SOCKET_OFF PASS", "SPAWN_DROP_PRIVS PASS", "LAUNCHER_FIRST_BUFFER PASS",
     "CLEAN_STOP PASS", "BOARD_UID_TABLE seatd=0 spawn=0",
     "LAUNCHER_BACKOFF_TIMING ms=", "LAUNCHER_BACKOFF PASS", "LAUNCHER_CRASH_LOOP_ERROR PASS",
-    "RECOVERY_SKIPPED chord+HDMI-tty1 (not tested)", "BROKER_UP PASS", "LAUNCHER_FIXTURE_START PASS", "BROKER_DOWN_RECOVERY PASS", "REGISTRY_DOWN_ERROR PASS", "SUPERVISOR_GIVE_UP PASS", "COMPOSITOR_EXIT_TTY PASS", "GRAPHICS_SMOKE_OK build=build-1",
+    "RECOVERY_SKIPPED chord+HDMI-tty1 (not tested)", "BROKER_UP PASS", "LAUNCHER_START PASS", "BROKER_DOWN_RECOVERY PASS", "REGISTRY_DOWN_ERROR PASS", "SUPERVISOR_GIVE_UP PASS", "COMPOSITOR_EXIT_TTY PASS", "GRAPHICS_SMOKE_OK build=build-1",
     "FIRST_FRAME_DELTA ms=", "MANAGED_LABEL_DENY PASS", "SPAWN_KILL_ON_DISCONNECT PASS", "APP_REAP PASS",
     "ALBOXREGCTL PASS", "REGISTRY_PERSISTENCE PASS", "NO_START_CYCLE PASS", "NO_FALLBACK_ERROR PASS", "MANIFEST_ONLY PASS",
+    "DISPATCHER_APP_LIST com.albox.app.launcher com.albox.app.alpha-test com.albox.app.second-test",
+    "APP_STOP_ACTIVATE PASS", "LAUNCHER_DISPATCHER_ONLY PASS", "SECOND_APP_TILE PASS",
 )
 
 
@@ -981,6 +1264,12 @@ def assert_fails(result, message):
     assert "GRAPHICS_SMOKE_PARTIAL" not in result.stdout and "GRAPHICS_SMOKE_OK" not in result.stdout
 
 
+def assert_fails_no_pass(result, message):
+    assert_fails(result, message)
+    assert "LAUNCHER_DISPATCHER_ONLY PASS" not in result.stdout
+    assert "SECOND_APP_TILE PASS" not in result.stdout
+
+
 def test_smoke_syntax_and_pins():
     subprocess.run([BUSYBOX, "sh", "-n", str(SCRIPT)], check=True)
     script, recipe = SCRIPT.read_text(), RECIPE.read_text()
@@ -991,15 +1280,16 @@ def test_smoke_syntax_and_pins():
         "CRASH_LOOP_OBSERVE_S": "8", "NO_START_OBSERVE_S": "5",
         "FIXTURE_UP_S": "35", "REASON_WAIT_S": "10", "REAP_WAIT_S": "3",
         "REAP_AFTER_KILL_S": "1", "CHORD_WAIT_S": "120", "CONFIRM_WAIT_S": "120",
-        "STOP_WAIT_S": "5",
+        "STOP_WAIT_S": "5", "INPUT_WAIT_S": "20",
     }
     for key, value in expected.items():
         assert f"{key}=${{{key}:-{value}}}" in script
     for default in ('RUN_ROOT=${RUN_ROOT:-/run}', 'BIN_DIR=${BIN_DIR:-/usr/bin}', 'ETC_DIR=${ETC_DIR:-/etc}',
-                    'FIXTURE_PATH=${FIXTURE_PATH:-/usr/apps/com.albox.app.launcher-fixture/launcher-fixture}',
+                    'LAUNCHER_PATH=${LAUNCHER_PATH:-/usr/bin/albox-launcher}',
+                    'WRAPPER_PATH=${WRAPPER_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-wrapper}',
                     'PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}', "SEAM_EXEC=${SEAM_EXEC:-}"):
         assert default in script
-    assert "a4ea1b7b1ba2b0472970d9c3d6a1a065c9cf79a9" in script
+    assert "806346e4b883b7cc84e56116e6f5fa10d79030b3" in script
     assert "$ETC_DIR/albox-dispatch/spawn.table" in script
     assert "$ETC_DIR/albox-compositor/compositor-session.toml" in script
     assert "$ETC_DIR/" + "albox/spawn.table" not in script
@@ -1007,7 +1297,7 @@ def test_smoke_syntax_and_pins():
     assert "GRAPHICS_SMOKE_PARTIAL" not in script and "GRAPHICS_SMOKE_OK" in script
     seams = subprocess.run(["rg", "-n", r"su -s|/proc/|kill -0|kill -KILL", str(SCRIPT)],
                            text=True, capture_output=True).stdout.splitlines()
-    allowed = ("as_sys()", "as_app()", "proc_status()", "now_ms()", "for d in /proc/", "for fd in /proc/", "getty_pids()", '/proc/$pid/cmdline', "awk", "compositor_drm_fds()")
+    allowed = ("as_sys()", "as_app()", "proc_status()", "now_ms()", "for d in /proc/", "for fd in /proc/", "getty_pids()", '/proc/$pid/cmdline', "awk", "compositor_drm_fds()", "exe_of()", "fd3_target()")
     assert all(any(a in line for a in allowed) for line in seams), seams
     # setup_runtime must create the runtime tree exactly as albox-supervise does.
     body = script.split("setup_runtime(){", 1)[1].split("\n}", 1)[0]
@@ -1062,9 +1352,9 @@ def test_spawn_forgets_disconnected_peer(tmp_path):
     fixture.chmod(0o755)
     sock = tmp_path / "spawn.sock"
     env = {**os.environ, "RUN_ROOT": str(tmp_path), "STUB_STATE": str(tmp_path / "state"), "STUB_UID": "1501",
-           "STUB_MODE": "no_kill_on_disconnect", "FIXTURE_PATH": str(fixture)}
+           "STUB_MODE": "no_kill_on_disconnect", "FIXTURE_PATH": str(fixture), "SPAWN_TEST_FIXTURE": "1"}
     probe = ("import socket,sys;s=socket.socket(socket.AF_UNIX);s.connect(sys.argv[1]);s.settimeout(1)\n"
-             "if len(sys.argv)>2: s.sendall(b'launch com.albox.app.launcher-fixture\\n'); import time; time.sleep(1)\n"
+             "if len(sys.argv)>2: s.sendall(b'launch com.albox.app.launcher\\n'); import time; time.sleep(1)\n"
              "else:\n"
              " try: print('eof' if s.recv(1)==b'' else 'data')\n"
              " except socket.timeout: print('open')")
@@ -1230,7 +1520,7 @@ def test_smoke_success_stock_seatd(tmp_path):
 @needs_busybox
 def test_early_first_buffer_success(tmp_path):
     result = run_smoke(tmp_path, "early_first_buffer", tail=CORE + "; check_clean_stop")
-    assert result.returncode == 0 and out_has_once(result, "FIXTURE_FIRST_BUFFER PASS"), result.stdout + result.stderr
+    assert result.returncode == 0 and out_has_once(result, "LAUNCHER_FIRST_BUFFER PASS"), result.stdout + result.stderr
 
 
 @needs_busybox
@@ -1249,16 +1539,16 @@ FAILURES = [
     ("public_socket", "public_socket", "public compositor socket present"),
     ("dup_mode", "dup_mode", "session mode marker missing or duplicated"),
     ("no_mode", "no_mode_line", "session mode marker missing or duplicated"),
-    ("no_fixture", "no_fixture", "fixture did not start"),
-    ("two_fixtures", "two_fixtures", "fixture count is not one"),
-    ("fixture_uid", "fixture_uid", "fixture uid mismatch"),
-    ("fixture_groups", "fixture_groups", "fixture supplementary groups not empty"),
-    ("fixture_nnp", "fixture_nnp", "fixture NoNewPrivs missing"),
+    ("no_fixture", "no_fixture", "launcher did not start"),
+    ("two_fixtures", "two_fixtures", "launcher count is not one"),
+    ("fixture_uid", "fixture_uid", "launcher uid mismatch"),
+    ("fixture_groups", "fixture_groups", "launcher supplementary groups not empty"),
+    ("fixture_nnp", "fixture_nnp", "launcher NoNewPrivs missing"),
     ("no_content", "no_content", "CLIENT_CONTENT flip missing"),
     ("dispatcher_sigterm_hang", "sigterm_hang", "dispatcher did not stop cleanly"),
     ("spawn_socket_left", "spawn_socket_left", "spawn socket left after stop"),
     ("spawn_nonzero_exit", "spawn_nonzero_exit", "spawn exited nonzero"),
-    ("fail_with_live_fixture", "fixture_survives", "fixture remains after dispatcher stop"),
+    ("fail_with_live_fixture", "fixture_survives", "launcher remains after dispatcher stop"),
     ("socket_missing_spawn", "no_socket_spawn", ("socket missing: ", "albox-spawn/spawn.sock")),
     ("socket_missing_broker", "no_socket_broker", ("socket missing: ", "albox/ipc-broker.sock")),
     ("socket_missing_control", "no_socket_compositor", ("socket missing: ", "albox-compositor/control.sock")),
@@ -1268,27 +1558,21 @@ FAILURES = [
     ("control_dir_mode", "control_dir_mode", "control directory owner or mode mismatch"),
     ("broker_socket_owner", "broker_socket_owner", "broker socket owner or mode mismatch"),
     ("xdg_socket", "xdg_socket", "socket present in compositor XDG directory"),
-    ("fixture_gid", "fixture_gid", "fixture gid mismatch"),
+    ("fixture_gid", "fixture_gid", "launcher gid mismatch"),
 ]
 
 
 @needs_busybox
-def test_no_content_failure_dumps_daemon_and_fixture_diagnostics_before_failure(tmp_path):
-    error_log = tmp_path / "launcher-fixture.err"
-    result = run_smoke(
-        tmp_path, "no_content",
-        env={"FIXTURE_UP_S": "1", "FIXTURE_ERR_LOG": str(error_log)},
-        tail=CORE,
-    )
+def test_no_content_failure_dumps_daemon_and_launcher_diagnostics_before_failure(tmp_path):
+    result = run_smoke(tmp_path, "no_content", env={"FIXTURE_UP_S": "1"}, tail=CORE)
     assert_fails(result, "CLIENT_CONTENT flip missing")
     lines = result.stdout.splitlines()
     failure = next(i for i, line in enumerate(lines) if line.startswith("SMOKE_FAIL"))
     for name in ("compositor", "dispatcher", "spawn", "registry"):
         indices = [i for i, line in enumerate(lines) if line.startswith(f"DIAG {name}.log: ")]
         assert indices and max(indices) < failure, result.stdout + result.stderr
-    fixture_line = "DIAG launcher-fixture.err: FIXTURE_ERR code=4 phase=dispatch_protocol error=scratch protocol failure"
-    assert fixture_line in lines and lines.index(fixture_line) < failure, result.stdout + result.stderr
-    assert not error_log.exists(), "smoke cleanup should remove scratch fixture error file"
+    launcher_line = "DIAG launcher.log: LAUNCHER_RENDERER_REQUEST gl-first"
+    assert launcher_line in lines and lines.index(launcher_line) < failure, result.stdout + result.stderr
 
 
 @needs_busybox
@@ -1322,9 +1606,9 @@ MANIFEST = "; check_manifest_only"
 
 
 def cases(*names):
-    table = {"corrupt": "corrupt corrupt com.albox.app.launcher-fixture registry_corrupt",
-             "unknown": "unknown unknown com.albox.app.launcher-fixture unknown_key",
-             "locked": "locked locked com.albox.app.launcher-fixture registry_locked",
+    table = {"corrupt": "corrupt corrupt com.albox.app.launcher registry_corrupt",
+             "unknown": "unknown unknown com.albox.app.launcher unknown_key",
+             "locked": "locked locked com.albox.app.launcher registry_locked",
              "not_in_catalog": "not_in_catalog normal not-in-catalog unknown_launcher_id",
              "bad_decl": "bad_decl @DECL@ @DB@ registry_bad_declaration",
              "type_mismatch": "type_mismatch @DECL@ @DB@ registry_type_mismatch"}
@@ -1332,7 +1616,8 @@ def cases(*names):
 
 
 def no_id_line(work):
-    (work / "fixture/app.toml").write_text("id = \"com.albox.app.launcher-fixture\"\ncommand = 'x'\n")
+    path = work / "apps/com.albox.app.alpha-test/app.toml"
+    path.write_text(path.read_text() + 'command = "/usr/apps/com.albox.app.alpha-test/other"\n')
 
 
 def reason(case):
@@ -1344,12 +1629,12 @@ C2_ROWS = [
     ("foreign_no_denial_log", "foreign_no_denial_log", {}, None, LABEL, "foreign dispatcher probe was not denied"),
     ("root_probe_accepted_no_session", "root_accepted", {}, None, LABEL, "root dispatcher probe did not exit"),
     ("root_probe_exited", "root_probe_exited", {}, None, LABEL, "root dispatcher probe was accepted"),
-    ("no_reap", "no_kill_on_disconnect", {}, None, SPAWN_KILL, "fixture survived dispatcher disconnect"),
-    ("fixture_zombie", "spawn_no_reap", {}, None, SPAWN_KILL, "fixture left as zombie"),
+    ("no_reap", "no_kill_on_disconnect", {}, None, SPAWN_KILL, "launcher survived dispatcher disconnect"),
+    ("fixture_zombie", "spawn_no_reap", {}, None, SPAWN_KILL, "launcher left as zombie"),
     ("spawn_died_on_disconnect", "spawn_exit_on_disconnect", {}, None, SPAWN_KILL,
      "spawn or compositor died after dispatcher disconnect"),
     ("teardown_fixture_survives", "no_kill_on_disconnect", {}, None, cases("corrupt"),
-     "fixture survived launcher teardown"),
+     "launcher survived launcher teardown"),
     ("wrong_reason_corrupt", "wrong_reason_corrupt", {}, None, cases("corrupt"), reason("corrupt")),
     ("wrong_reason_unknown", "wrong_reason_unknown", {}, None, cases("unknown"), reason("unknown")),
     ("wrong_reason_locked", "wrong_reason_locked", {}, None, cases("locked"), reason("locked")),
@@ -1362,7 +1647,7 @@ C2_ROWS = [
     ("second_wrong_reason", "second_wrong_reason", {}, None, cases("corrupt"), reason("corrupt")),
     ("reason_after_wait", "", {"ALBOX_REGISTRY_BUDGET_MS": "3000"}, None, cases("corrupt"), reason("corrupt")),
     ("fixture_started_no_fallback", "fixture_no_fallback", {}, None, cases("corrupt"),
-     "fixture started in no-fallback case=corrupt"),
+     "launcher started in no-fallback case=corrupt"),
     ("no_error_screen", "no_error", {}, None, cases("corrupt"), "error screen missing after case=corrupt"),
     ("no_error_bad_decl", "no_error_bad_decl", {}, None, "; check_no_fallback",
      "error screen missing after case=bad_decl"),
@@ -1415,17 +1700,24 @@ def no_lock_helper(work):
 def no_preferences(work):
     (work / "etc/albox-preference/compositor.toml").unlink()
 
-def missing_fixture_binary(work):
-    (work / "fixture/com.albox.app.launcher-fixture").unlink()
+def missing_smoke_helper(work):
+    (work / "apps/com.albox.app.launcher/launcher-smoke-input").unlink()
 
-def existing_fixture_diagnostics(work):
-    (work / "existing-err").write_text("operator diagnostics")
+
+def no_launcher_table_line(work):
+    path = work / "etc/albox-dispatch/spawn.table"
+    path.write_text("".join(line for line in path.read_text().splitlines(True)
+                            if not line.startswith("com.albox.app.launcher\t")))
+
+
+def missing_fixture_binary(work):
+    (work / "apps/com.albox.app.alpha-test/alpha-test").unlink()
 
 def missing_manifest(work):
-    (work / "fixture/app.toml").unlink()
+    (work / "apps/com.albox.app.alpha-test/app.toml").unlink()
 
 def wrong_manifest_id(work):
-    (work / "fixture/app.toml").write_text('id = "other"\n')
+    (work / "apps/com.albox.app.alpha-test/app.toml").write_text('id = "other"\n')
 
 def missing_identity(work):
     (work / "etc/albox-ipc-broker/identity.d/com.albox.system.registry.toml").unlink()
@@ -1463,20 +1755,20 @@ PREFLIGHT = [
     ("running_proc", "running_proc", {}, None, "already running: albox-compositor"),
     ("supervisor_enabled", "", {}, supervisor, "session supervisor is enabled; refuse to race init"),
     ("runtime_dir_exists", "", {}, runtime_dir, ("runtime path already exists: ", "/albox")),
-    ("spawn_table_missing", "", {}, no_table_line, "spawn.table fixture entry missing"),
+    ("spawn_table_missing", "", {}, no_table_line, "spawn.table launcher entry missing"),
     ("plant_exists", "", {}, plant, ("plant path already exists: ", "/plant1/evil")),
     ("build_unset", "", {"EXPECTED_BUILD": ""}, None, "EXPECTED_BUILD is unset"),
     ("version_mismatch", "", {"STUB_VERSION": "albox-compositor 0.1.0 " + "0" * 40}, None,
      "compositor version mismatch"),
-    ("missing_binary", "", {}, no_dispatcher, "missing compositor, dispatcher, registry, broker, cli, or lock helper"),
-    ("missing_registry", "", {}, no_registry, "missing compositor, dispatcher, registry, broker, cli, or lock helper"),
-    ("missing_lock_helper", "", {}, no_lock_helper, "missing compositor, dispatcher, registry, broker, cli, or lock helper"),
+    ("missing_binary", "", {}, no_dispatcher, "missing compositor, dispatcher, launcher, registry, broker, cli, or lock helper"),
+    ("missing_registry", "", {}, no_registry, "missing compositor, dispatcher, launcher, registry, broker, cli, or lock helper"),
+    ("missing_lock_helper", "", {}, no_lock_helper, "missing compositor, dispatcher, launcher, registry, broker, cli, or lock helper"),
     ("missing_preferences", "", {}, no_preferences, "preference declarations missing"),
     ("legacy_albox", "", {}, legacy_albox, "legacy /etc/albox exists"),
-    ("fixture_executable_missing", "", {}, missing_fixture_binary, "fixture executable missing"),
-    ("diagnostics_exists", "", {"FIXTURE_ERR_LOG": "@WORK@/existing-err"}, existing_fixture_diagnostics, "fixture diagnostics path already exists"),
-    ("manifest_missing", "", {}, missing_manifest, "fixture manifest missing"),
-    ("manifest_bad_id", "", {}, wrong_manifest_id, "fixture manifest id mismatch"),
+    ("smoke_helper_missing", "", {}, missing_smoke_helper, "smoke helper executable missing"),
+    ("fixture_executable_missing", "", {}, missing_fixture_binary, "alpha-test executable missing or not a regular file"),
+    ("manifest_missing", "", {}, missing_manifest, "alpha-test manifest missing"),
+    ("manifest_bad_id", "", {}, wrong_manifest_id, "alpha-test manifest id mismatch"),
     ("broker_identity_missing", "", {}, missing_identity, "identity missing: com.albox.system.registry"),
     ("config_missing", "", {}, no_config, "session compositor config missing"),
 ]
@@ -1497,6 +1789,15 @@ def test_preflight_refusals(tmp_path, name, mode, env, setup, message):
 
 
 @needs_busybox
+def test_missing_launcher_line_refuses_scratch_table(tmp_path):
+    result = run_smoke(
+        tmp_path, setup=no_launcher_table_line,
+        tail='mkdir -p "$RUN_DIR"; : > "$DETAILS"; setup_runtime',
+    )
+    assert_fails_no_pass(result, "scratch spawn table rewrite failed")
+
+
+@needs_busybox
 @pytest.mark.skipif(os.geteuid() == 0, reason="euid 0 ignores read-only modes")
 @pytest.mark.parametrize("name,env,setup,locked,message", PERMISSION, ids=[p[0] for p in PERMISSION])
 def test_permission_refusals(tmp_path, name, env, setup, locked, message):
@@ -1507,7 +1808,7 @@ def test_permission_refusals(tmp_path, name, env, setup, locked, message):
     assert_fails(result, message)
 
 
-FIXTURE_RUNNING = "fixture already running"
+FIXTURE_RUNNING = "launcher already running"
 SLEEP = "import time; time.sleep(60)"
 
 
@@ -1536,7 +1837,9 @@ def test_running_fixture_is_refused_and_survives(tmp_path):
     procs, pids = [], []
 
     def setup(work):
-        procs.append(subprocess.Popen([str(work / "fixture/com.albox.app.launcher-fixture"), "-c", SLEEP]))
+        env = {**os.environ, "STUB_STATE": str(work / "state"), "STUB_MODE": "",
+               "FAKE_LAUNCHER_PATH": str(work / "bin/albox-launcher")}
+        procs.append(subprocess.Popen([str(work / "bin/albox-launcher")], env=env))
         pids.append(procs[0].pid)
     try:
         result = run_smoke(tmp_path, setup=setup, keep=pids)
@@ -1599,10 +1902,10 @@ def test_live_stop_flag_refused(tmp_path, phase):
 
 
 NEW_FAULTS = [
-    ("broker_fixture_survives", CORE + "; check_broker_down", "fixture survived broker loss", {}),
+    ("broker_fixture_survives", CORE + "; check_broker_down", "launcher survived broker loss", {}),
     ("no_content_after_broker", CORE + "; check_broker_down", "broker recovery did not restore content", {}),
     ("registry_broker_die", CORE + "; check_registry_down", "stack died on registry loss", {}),
-    ("fixture_survives", CORE + "; check_registry_down", "fixture survived dispatcher stop", {}),
+    ("fixture_survives", CORE + "; check_registry_down", "launcher survived dispatcher stop", {}),
     ("other_service_die", CORE + "; check_compositor_exit", "other services died after compositor exit", {}),
     ("no_content_after_restart", CORE + "; check_compositor_exit", "compositor restart content missing", {"FIXTURE_UP_S":"2"}),
     ("supervisor_fifth_timeout", CORE + "; check_supervisor_give_up", "supervisor fifth restart timed out", {"SUPERVISOR_WAIT_S":"1500"}),
@@ -1618,12 +1921,12 @@ NEW_FAULTS = [
     ("broker_client_zero", CORE + "; check_broker_down", "exited zero after broker loss", {}),
     ("broker_client_hang", CORE + "; check_broker_down", "survived broker exit", {}),
     ("broker_compositor_exit", CORE + "; check_broker_down", "compositor died after broker loss", {}),
-    ("registry_fixture_fallback", CORE + "; check_registry_down", "fixture started in no-fallback case=registry_down", {}),
+    ("registry_fixture_fallback", CORE + "; check_registry_down", "launcher started in no-fallback case=registry_down", {}),
     ("no_error_registry_down", CORE + "; check_registry_down", "error screen missing after case=registry_down", {}),
     ("compositor_kill_denied", CORE + "; check_compositor_exit", "compositor SIGKILL failed", {}),
     ("compositor_zero_on_kill", CORE + "; check_compositor_exit", "compositor exited zero after SIGKILL", {}),
     ("compositor_hung_kill", CORE + "; check_compositor_exit", "compositor survived SIGKILL", {"STOP_WAIT_S":"1"}),
-    ("compositor_fixture_survives", CORE + "; check_compositor_exit", "fixture survived compositor exit", {}),
+    ("compositor_fixture_survives", CORE + "; check_compositor_exit", "launcher survived compositor exit", {}),
     ("missing_getty", CORE + "; check_compositor_exit", "tty1 getty missing", {}),
     ("wrong_tty", CORE + "; check_compositor_exit", "tty0 not active on tty1", {}),
     ("no_shutdown_log", CORE + "; check_clean_stop", "clean compositor shutdown log missing", {}),
@@ -1634,6 +1937,45 @@ NEW_FAULTS = [
 @pytest.mark.parametrize("mode,tail,message,env", NEW_FAULTS, ids=[r[0] for r in NEW_FAULTS])
 def test_new_failure_rows(tmp_path, mode, tail, message, env):
     assert_fails(run_smoke(tmp_path, mode, env=env, tail=tail), message)
+
+
+LAUNCHER_ROWS = [
+    ("wrong_list", "dispatcher list ids mismatch"),
+    ("no_tile_selection", "second tile selection missing"),
+    ("no_dispatch_request", "launcher dispatch request missing"),
+    ("no_launch_ack", "dispatcher did not accept launcher launch"),
+    ("no_present", "compositor focus for second app missing"),
+    ("no_second_start", "second test app did not start"),
+    ("second_wrong_exe", "second app /proc exe mismatch"),
+    ("no_input", "physical key input timeout"),
+    ("probe_refused", "dispatcher probe failed: activate"),
+    ("probe_stop_refused", "dispatcher probe failed: stop"),
+    ("stop_no_effect", "second app survived dispatcher stop"),
+    ("stop_no_ack", "dispatcher did not stop second app"),
+    ("reversed_order", "tile selection did not precede dispatch request"),
+    ("missing_right", "uinput RIGHT event missing"),
+    ("missing_enter", "uinput ENTER event missing"),
+    ("wrong_exe", "launcher /proc exe mismatch"),
+    ("no_fd3", "launcher Wayland fd 3 missing"),
+    ("launcher_log_mode", "launcher log owner or mode mismatch"),
+    ("app_mode", "alpha-test executable mode mismatch"),
+]
+
+
+@needs_busybox
+@pytest.mark.parametrize("mode,message", LAUNCHER_ROWS, ids=[r[0] for r in LAUNCHER_ROWS])
+def test_launcher_and_dispatcher_failure_rows(tmp_path, mode, message):
+    assert_fails_no_pass(run_smoke(tmp_path, mode, tail=CORE + "; check_dispatcher_tiles_and_launch"), message)
+
+
+@needs_busybox
+def test_real_uinput_branch_success(tmp_path):
+    result = run_smoke(tmp_path, "real_uinput", tail=CORE + "; check_dispatcher_tiles_and_launch")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "BOARD_INPUT_PROMPT" not in result.stdout
+    assert "source=physical" not in result.stdout
+    assert out_has_once(result, "LAUNCHER_DISPATCHER_ONLY PASS")
+    assert out_has_once(result, "SECOND_APP_TILE PASS")
 
 
 
@@ -1670,10 +2012,10 @@ C3_ROWS = [
  ("backoff_too_slow", "backoff_too_slow", {}, BACKOFF, "backoff too slow "),
  ("no_crash_loop_error", "no_crash_loop_error", {}, BACKOFF, "crash loop error screen missing"),
  ("stale_error_screen", "stale_error_screen", {}, BACKOFF, "crash loop error screen missing"),
- ("fixture_not_reaped_after_kill", "spawn_no_reap", {"REAP_AFTER_KILL_S":"1"}, BACKOFF, "fixture not reaped after kill"),
- ("fixture_no_restart_backoff", "no_restart_backoff", {"REAP_AFTER_KILL_S":"1"}, BACKOFF, "fixture did not restart during backoff"),
- ("fixture_died_after_slow_failure", "die_after_slow_failure", {}, BACKOFF, "fixture did not stay alive after slow failure"),
- ("fixture_restarted_crash_loop", "restart_during_crash_loop", {}, BACKOFF, "fixture restarted during crash loop"),
+ ("fixture_not_reaped_after_kill", "spawn_no_reap", {"REAP_AFTER_KILL_S":"1"}, BACKOFF, "launcher not reaped after kill"),
+ ("fixture_no_restart_backoff", "no_restart_backoff", {"REAP_AFTER_KILL_S":"1"}, BACKOFF, "launcher did not restart during backoff"),
+ ("fixture_died_after_slow_failure", "die_after_slow_failure", {}, BACKOFF, "launcher did not stay alive after slow failure"),
+ ("fixture_restarted_crash_loop", "restart_during_crash_loop", {}, BACKOFF, "launcher restarted during crash loop"),
  ("chord_timeout", "chord_timeout", {}, RECOVERY, "chord timeout"),
  ("stop_flag_duplicated", "stop_flag_duplicated", {}, RECOVERY, "recovery stop flag missing or duplicated"),
  ("no_stop_flag_log", "no_stop_flag_log", {}, RECOVERY, "recovery stop flag missing or duplicated"),
@@ -1738,8 +2080,21 @@ def test_corrupt_registry_bytes_preserved(tmp_path):
     assert_fails(result, "corrupt registry bytes changed")
 
 
+NEW_DEFENSIVE = [
+    "$id manifest command mismatch", "$id icon missing",
+    "system launcher preference mismatch", "spawn.table alpha entry missing",
+    "spawn.table second entry missing", "smoke observer in production spawn.table",
+    "dispatcher snapshot has no launcher", "dispatcher list ids mismatch: $ids",
+    "second test app count is not one", "second test app already running",
+    "second app uid mismatch", "second app /proc exe mismatch",
+    "alpha test app started without input", "compositor presentation for second app missing",
+    "uinput helper failed: $out", "physical key input timeout",
+    "dispatcher activate was refused", "dispatcher did not activate second app",
+]
+
+
 def test_every_refusal_has_row():
-    rows = [r[2] for r in NEW_FAULTS] + [r[-1] for r in C2_ROWS] + [r[2] for r in FAILURES] + [r[-1] for r in C3_ROWS] + [p[4] for p in PREFLIGHT] + [p[4] for p in PERMISSION] + [r[1] for r in STOCK_ROWS] + [x[2] for x in PERSISTENCE_FAILURES] + [FIXTURE_RUNNING, "registry get succeeded without service", "corrupt registry bytes changed", "obsolete service socket present", "registry value changed without dispatcher", "unexpected production stop flag", "survived broker exit", "exited zero after broker loss", "compositor DRM fd remains after exit", "invalid SKIP_HUMAN_RECOVERY switch", "compositor not alive before SIGKILL"]
+    rows = [r[2] for r in NEW_FAULTS] + [r[1] for r in LAUNCHER_ROWS] + ["scratch spawn table rewrite failed", "dispatcher stop was refused"] + [r[-1] for r in C2_ROWS] + [r[2] for r in FAILURES] + [r[-1] for r in C3_ROWS] + [p[4] for p in PREFLIGHT] + [p[4] for p in PERMISSION] + [r[1] for r in STOCK_ROWS] + [x[2] for x in PERSISTENCE_FAILURES] + NEW_DEFENSIVE + [FIXTURE_RUNNING, "registry get succeeded without service", "corrupt registry bytes changed", "obsolete service socket present", "registry value changed without dispatcher", "unexpected production stop flag", "survived broker exit", "exited zero after broker loss", "compositor DRM fd remains after exit", "invalid SKIP_HUMAN_RECOVERY switch", "compositor not alive before SIGKILL"]
     texts = ["\0".join((r,) if isinstance(r, str) else r) for r in rows]
     unmatched = [t for t, frags in refusal_fragments() if frags and not any(all(f in x for f in frags) for x in texts)]
     # A supervisor returned nonzero with all owned children gone, or returned

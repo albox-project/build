@@ -1,65 +1,70 @@
-# Z8 session graphics smoke (M3b)
+# Z8 session graphics smoke (M4 dispatcher-only launcher)
 
-Stream `smoke_graphics_z8.sh` to the **OTA-upgraded Z8**, with the session stack
-stopped. The image must already contain the M3b broker, registry v2, dispatcher,
-`alboxregctl`, launcher fixture and supervisor. Do not start this on a live session
-runtime: preflight rejects an enabled supervisor, active daemons, or occupied `/run`
-paths. No image build or installation is performed by this script. The manager
-performs the board run; a host pytest pass is not board proof.
+Stream `smoke_graphics_z8.sh` to the **OTA-upgraded Z8** with the session stack
+stopped. The image must contain the broker, registry v2, dispatcher, compositor,
+`albox-launcher`, the two immutable test apps and the smoke helpers. The script
+never installs itself, changes `/etc`, or starts a privileged container. The
+manager performs the board run; a host pytest pass is not board proof.
 
 ```sh
-ssh root@<z8> 'EXPECTED_BUILD=<installed-stamp> EXPECTED_COMPOSITOR_HASH=1952c56ee77e67584fe1717074abe6e416947962 SKIP_HUMAN_RECOVERY=1 sh -s' \
+ssh root@<z8> 'EXPECTED_BUILD=<installed-stamp> EXPECTED_COMPOSITOR_HASH=<recipe-src rev> SKIP_HUMAN_RECOVERY=1 sh -s' \
   < meta-albox/recipes-core/images/tests/smoke_graphics_z8.sh
 ```
 
-`EXPECTED_BUILD` must match `/etc/albox-platform/build`. The default
-`SKIP_HUMAN_RECOVERY=1` performs automatic process, DRM-fd, getty and tty0
-checks after compositor exit, **not** a visual HDMI check. It emits exactly
-`RECOVERY_SKIPPED chord+HDMI-tty1 (not tested)` and must not emit either
-human-recovery PASS marker. Only after explicitly agreeing with the human to
-repeat the chord/HDMI test, use `SKIP_HUMAN_RECOVERY=0`: connect a USB keyboard,
-press `ctrl+alt+shift+backspace` on `CHORD_PROMPT`, verify the tty1 login on HDMI,
-then from another terminal run
-`ssh root@<z8> 'echo y > /run/graphics-smoke-<pid>/tty-confirm'` (the actual path
-appears on `TTY_PROMPT`). This mode emits `RECOVERY_STOP_FLAG PASS` and
-`RECOVERY_TTY PASS` and no skipped marker. Never claim visual proof from the
-automatic compositor-exit check alone.
+`EXPECTED_BUILD` must match `/etc/albox-platform/build`, and
+`EXPECTED_COMPOSITOR_HASH` must match the compositor recipe `SRCREV`. The
+default `SKIP_HUMAN_RECOVERY=1` performs automatic process, DRM-fd, getty and
+tty0 checks after compositor exit, not a visual HDMI check. It emits exactly
+`RECOVERY_SKIPPED chord+HDMI-tty1 (not tested)` and no human-recovery PASS.
+With explicit human agreement, `SKIP_HUMAN_RECOVERY=0` adds the chord and HDMI
+tty1 prompts; see the script's `CHORD_PROMPT` and `TTY_PROMPT`.
 
-The run starts its own broker (`/run/albox/ipc-broker.sock`, uid albox-sys,
-mode 0666), seatd, spawn, registry with a DB under its private `/run` directory,
-compositor and dispatcher. Only compositor control and spawn use direct sockets;
-there are no registry or dispatcher sockets. It verifies the v2
-`system.boot.launcher_app_id` private preference and a root/albox-sys ACL split,
-`alboxregctl` text, JSON and list, persistent set/get across a registry restart,
-and unreachable-bus exit status 3. No production registry DB, stop flag, `/dev`
-node or boot config is written. The isolated supervisor trial uses only its own
-temporary run root, daemon stubs and stop flag; that flag does not terminate live
-daemons, so the script terminates the owned stubs before waiting for the real
-supervisor. Cleanup kills only owned processes and restores stock seatd if it
-had been running.
+The run starts its own broker, spawn, registry, compositor and dispatcher. It
+keeps `/etc/albox-dispatch/spawn.table` immutable: the only modified table is a
+root-owned 0600 scratch copy under its private `/run/graphics-smoke-*` directory.
+That scratch table replaces the launcher line with the root-owned test-only ELF
+observer at `/usr/apps/com.albox.app.launcher/launcher-smoke-wrapper`, followed
+by one absolute log path. The observer owns fd 3, redirects launcher stdout and
+stderr into the precreated albox-owned 0600 log, injects
+`WAYLAND_SOCKET=3` and `ALBOX_WAYLAND_SMOKE=1`, and execs the real
+`/usr/bin/albox-launcher` in the same PID. The smoke checks
+`/proc/<pid>/exe`, the Wayland fd, and that the production table and launcher
+binary are untouched. The observer is never used by the boot configuration.
 
-Expected default proof includes `BROKER_UP PASS`, `LAUNCHER_FIXTURE_START PASS`,
-`ALBOXREGCTL PASS`, `BROKER_DOWN_RECOVERY PASS`, `REGISTRY_DOWN_ERROR PASS`,
-`SUPERVISOR_GIVE_UP PASS`, `COMPOSITOR_EXIT_TTY PASS`, the skipped line above,
-`CLEAN_STOP PASS` and final `GRAPHICS_SMOKE_OK build=<installed-stamp>`. Earlier
-checks remain: UID/socket/public-socket, first buffer, label-denial, spawn
-reaping/backoff, scratch registry corrupt/locked/bad declaration/type mismatch/
-unknown key/noncatalog, and manifest-only refusal. Any missing evidence ends in
-one `SMOKE_FAIL` rather than a success marker.
+Two distinct root-owned, non-writable apps are installed:
+`com.albox.app.alpha-test` and `com.albox.app.second-test`. A root-only probe
+authenticates to the broker and requires the dispatcher list to contain exactly
+the launcher and those two ids, with the launcher excluded from the tiles. Input
+is either a bounded `/dev/uinput` helper sending KEY_RIGHT then KEY_ENTER, or,
+when `/dev/uinput` is absent, two physical key confirmations written to
+`input-right` and `input-enter` in the run directory. The smoke never emits PASS
+without actual input. It then requires ordered, separately sourced
+`LAUNCHER_TILE_SELECTED`, `LAUNCHER_DISPATCH_REQUEST`,
+`DISPATCHER_REQUEST`, `CONTROL_APP_FOCUS` and `CONTROL_APP_PRESENTED` lines,
+an immutable second-app binary under `/proc/<pid>/exe`, no alpha process, and a
+root-probe stop/activate round trip before `LAUNCHER_DISPATCHER_ONLY PASS` and
+`SECOND_APP_TILE PASS`.
 
-The manifest trial creates `/mnt/data/apps/evil` and `/opt/apps/evil` only when
-absent; aliases are deduplicated by device/inode, and cleanup removes only its
-own files and directories. The script never installs itself.
+Expected default proof also includes `BROKER_UP PASS`, `SPAWN_DROP_PRIVS PASS`,
+`LAUNCHER_START PASS`, `LAUNCHER_FIRST_BUFFER PASS`, `ALBOXREGCTL PASS`,
+`REGISTRY_PERSISTENCE PASS`, `NO_START_CYCLE PASS`, `NO_FALLBACK_ERROR PASS`,
+`MANIFEST_ONLY PASS`, `BROKER_DOWN_RECOVERY PASS`, `REGISTRY_DOWN_ERROR PASS`,
+`SUPERVISOR_GIVE_UP PASS`, `COMPOSITOR_EXIT_TTY PASS`, `CLEAN_STOP PASS`, and
+finally `GRAPHICS_SMOKE_OK build=<stamp>`. Any missing evidence ends in one
+`SMOKE_FAIL`. The script is fstype-neutral; it makes no squashfs or ext4
+assumption about the root slot.
 
-Host checks (BusyBox required):
+Host checks (BusyBox and a host C compiler required):
 
 ```sh
-python3 -m pytest -q meta-albox/recipes-core/images/tests/test_graphics_smoke.py
+python3 -m pytest -q \
+  meta-albox/recipes-core/images/tests/test_graphics_smoke.py \
+  meta-albox/recipes-core/images/tests/test_graphics_image.py \
+  meta-albox/recipes-albox/albox-launcher-fixture/tests/test_launcher_fixture.py
 busybox sh -n meta-albox/recipes-core/images/tests/smoke_graphics_z8.sh
 git diff --check
 ```
 
-Pytest runs the actual script under BusyBox against processes emulating broker,
-registry v2, CLI, dispatcher, compositor, seatd, spawn and fixture; it checks
-one failure marker and absence of leaked processes for each fault. This is not a
-substitute for the manager's board log or a full-card reflash and visual check.
+Pytest runs the actual script under BusyBox against real process, socket and
+clock stubs, and compiles and executes the actual observer ELF in an fd-3
+integration test. It is not a substitute for the manager's board log.

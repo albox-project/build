@@ -9,7 +9,7 @@ IMAGE_FEATURES:remove:solovox-z8pro = "read-only-rootfs"
 ALBOX_ROOTFS_FSTYPE:solovox-z8pro = "${@'squashfs' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else 'ext4'}"
 WKS_FILE:solovox-z8pro = "solovox-z8pro-${ALBOX_ROOTFS_LAYOUT}${@'-squashfs' if d.getVar('ALBOX_ROOTFS_FSTYPE') == 'squashfs' else ''}.wks.in"
 
-IMAGE_INSTALL:append = " seatd wayland wayland-utils libinput libdrm libgbm mesa-megadriver libegl-mesa libgles2-mesa libxkbcommon xkeyboard-config ir-keytable solovox-ir-keymap ttf-dejavu-sans albox-dispatcher albox-compositor albox-launcher albox-session-init albox-registry"
+IMAGE_INSTALL:append = " seatd wayland wayland-utils libinput libdrm libgbm mesa-megadriver libegl-mesa libgles2-mesa libxkbcommon xkeyboard-config ir-keytable solovox-ir-keymap ttf-dejavu-sans albox-dispatcher albox-compositor albox-launcher albox-launcher-smoke-apps albox-launcher-smoke-tools albox-session-init albox-registry"
 inherit albox-spawn-table
 
 # The milestone forbids privilege bits; recovery is root-only, so base account tools become root-only.
