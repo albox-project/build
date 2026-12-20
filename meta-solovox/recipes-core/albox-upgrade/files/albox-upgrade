@@ -20,6 +20,7 @@ WORK=${ALBOX_TMP:-/run/albox-upgrade}
 
 SLOT_SIZE_BYTES=2147483648
 BOOT_SIZE_BYTES=536870912
+P1_RESERVE_KB=131072
 DATA_SIZE_BYTES=268435456
 DATA_START_SECTOR=$((2048 + (BOOT_SIZE_BYTES + 2 * SLOT_SIZE_BYTES) / 512))
 DATA_MIN_SECTORS=$((DATA_SIZE_BYTES / 512))
@@ -47,10 +48,26 @@ BMAP=
 BMAP_ZERO=
 RANGES=
 NEW_SELECTOR=
+NEW_SLOT_STAMP=
+NEW_PENDING=
+EXPECTED_TMP=
+STAGED_SLOT_DIR=
+LOCK_FILE=
+LOCK_STAGE=
+LOCK_OWNED=0
+IN_WRITE=0
+CLEANING=0
 SELECTED=0
+SELECTOR_VERIFIED=0
+READ_STAMP=
+PENDING_PREV=
+PENDING_NEW=
+MEASURED_BOOT_KB=
+INACTIVE_PREV_STAMP=none
 ROOT_IS_OVERLAY=0
 P1_MOUNTED=0
 INACTIVE_MOUNTED=0
+IS_SQUASHFS_TARGET=0
 
 die() {
 	echo "albox-upgrade: $*" >&2
@@ -63,16 +80,89 @@ canonical_path() {
 	printf '%s\n' "$resolved"
 }
 
+proc_starttime() {
+	pid=$1
+	[ -r "/proc/$pid/stat" ] || return 1
+	awk '{ sub(/.*\) /, ""); if (NF >= 20 && $20 ~ /^[0-9]+$/) print $20 }' "/proc/$pid/stat" 2>/dev/null
+}
+
+acquire_lock() {
+	LOCK_FILE="$WORK/.lock"
+	LOCK_STAGE="$WORK/.lock.stage.$$"
+	start=$(proc_starttime "$$") || start=unknown
+	[ -n "$start" ] || start=unknown
+	printf 'pid=%s\nstart=%s\n' "$$" "$start" > "$LOCK_STAGE" || {
+		rm -f "$LOCK_STAGE"
+		LOCK_STAGE=
+		die "cannot stage lock file: $LOCK_FILE"
+	}
+	if [ -e "$LOCK_FILE" ] || [ -L "$LOCK_FILE" ]; then
+		rm -f "$LOCK_STAGE"
+		LOCK_STAGE=
+	elif ln "$LOCK_STAGE" "$LOCK_FILE" 2>/dev/null; then
+		LOCK_OWNED=1
+		rm -f "$LOCK_STAGE"
+		LOCK_STAGE=
+		return 0
+	else
+		rm -f "$LOCK_STAGE"
+		LOCK_STAGE=
+	fi
+	holder_pid=
+	holder_start=
+	if [ -f "$LOCK_FILE" ] && [ ! -L "$LOCK_FILE" ] && [ -r "$LOCK_FILE" ]; then
+		holder_pid=$(sed -n 's/^pid=//p' "$LOCK_FILE" 2>/dev/null | head -n 1)
+		holder_start=$(sed -n 's/^start=//p' "$LOCK_FILE" 2>/dev/null | head -n 1)
+	fi
+	cur_start=
+	if [ -n "$holder_pid" ] && [ -n "$holder_start" ] && [ "$holder_start" != unknown ]; then
+		cur_start=$(proc_starttime "$holder_pid" 2>/dev/null) || cur_start=
+	fi
+	if [ -n "$holder_pid" ] && [ -n "$cur_start" ] && [ "$cur_start" = "$holder_start" ]; then
+		die "another upgrade appears to be running (lock: $LOCK_FILE, pid=$holder_pid); do not remove it manually, wait or reboot if stuck"
+	fi
+	die "abandoned upgrade lock exists ($LOCK_FILE); full system reboot is required to clear volatile /run state before retrying"
+}
+
 cleanup() {
-	[ "$P1_MOUNTED" = 0 ] || umount "$P1_MNT" >/dev/null 2>&1 || true
-	[ "$INACTIVE_MOUNTED" = 0 ] || umount "$INACTIVE_MNT" >/dev/null 2>&1 || true
+	[ "$CLEANING" = 0 ] || return 0
+	CLEANING=1
 	[ -z "$NEW_SELECTOR" ] || [ ! -e "$NEW_SELECTOR" ] || rm -f "$NEW_SELECTOR"
+	[ -z "$NEW_SLOT_STAMP" ] || [ ! -e "$NEW_SLOT_STAMP" ] || rm -f "$NEW_SLOT_STAMP"
+	[ -z "$NEW_PENDING" ] || [ ! -e "$NEW_PENDING" ] || rm -f "$NEW_PENDING"
+	[ -z "$EXPECTED_TMP" ] || [ ! -e "$EXPECTED_TMP" ] || rm -f "$EXPECTED_TMP"
+	[ -z "$LOCK_STAGE" ] || [ ! -e "$LOCK_STAGE" ] || rm -f "$LOCK_STAGE"
+	[ -z "$STAGED_SLOT_DIR" ] || [ ! -e "$STAGED_SLOT_DIR" ] || rm -rf "$STAGED_SLOT_DIR"
+	umount_ok=1
+	if [ "$P1_MOUNTED" != 0 ]; then
+		if umount "$P1_MNT" >/dev/null 2>&1; then
+			P1_MOUNTED=0
+		else
+			umount_ok=0
+		fi
+	fi
+	if [ "$INACTIVE_MOUNTED" != 0 ]; then
+		if umount "$INACTIVE_MNT" >/dev/null 2>&1; then
+			INACTIVE_MOUNTED=0
+		else
+			umount_ok=0
+		fi
+	fi
 	[ -z "$BMAP" ] || [ ! -e "$BMAP" ] || rm -f "$BMAP" "$BMAP_ZERO"
 	[ -z "${MANIFEST:-}" ] || [ ! -e "$MANIFEST" ] || rm -f "$MANIFEST"
 	[ -z "${SQUASHFS_TMP:-}" ] || [ ! -e "$SQUASHFS_TMP" ] || rm -f "$SQUASHFS_TMP"
 	[ -z "$RANGES" ] || [ ! -e "$RANGES" ] || rm -f "$RANGES"
+	if [ "$LOCK_OWNED" = 1 ]; then
+		if [ "$IN_WRITE" = 0 ] && [ "$umount_ok" = 1 ]; then
+			rm -f "$LOCK_FILE"
+		else
+			echo "albox-upgrade: warning: state abandoned (IN_WRITE=$IN_WRITE, umount_ok=$umount_ok); reboot required before retrying" >&2
+		fi
+	fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 
 safe_url_ok() {
 	url=${1-}
@@ -325,23 +415,25 @@ read_sysfs_uint() {
 check_part_identity() {
 	device=$1
 	partuuid=$2
-	require_ext4=${3:-1}
+	expected_type=${3:-1}
 	actual_partuuid=$(blkid -s PARTUUID -o value "$device" 2>/dev/null | tr 'A-Z' 'a-z') || actual_partuuid=
 	[ "$actual_partuuid" = "$partuuid" ] || die "PARTUUID mismatch: device=$device actual=${actual_partuuid:-none} expected=$partuuid"
-	if [ "$require_ext4" = 1 ]; then
-		actual_type=$(blkid -p -s TYPE -o value "$device" 2>/dev/null) || actual_type=
-		[ "$actual_type" = ext4 ] || die "filesystem type mismatch: device=$device actual=${actual_type:-none} expected=ext4"
-	fi
+	case "$expected_type" in
+		0) return 0 ;;
+		1) expected_type=ext4 ;;
+	esac
+	actual_type=$(blkid -p -s TYPE -o value "$device" 2>/dev/null) || actual_type=
+	[ "$actual_type" = "$expected_type" ] || die "filesystem type mismatch: device=$device actual=${actual_type:-none} expected=$expected_type"
 }
 
 check_part() {
 	device=$1
 	partuuid=$2
 	size=$3
-	require_ext4=${4:-1}
+	expected_type=${4:-1}
 	actual_size=$(blockdev --getsize64 "$device" 2>/dev/null) || die "cannot read size: $device"
 	[ "$actual_size" = "$size" ] || die "size mismatch: device=$device actual=$actual_size expected=$size"
-	check_part_identity "$device" "$partuuid" "$require_ext4"
+	check_part_identity "$device" "$partuuid" "$expected_type"
 }
 
 check_boot_part() {
@@ -375,7 +467,9 @@ check_data_part() {
 own_inactive_mount() {
 	[ "$INACTIVE_MOUNTED" = 1 ] || return 1
 	[ "${1:-}" = "$INACTIVE_MNT" ] || return 1
-	[ "${2:-}" = ext4 ] || return 1
+	expected_fstype=ext4
+	[ "$IS_SQUASHFS_TARGET" = 1 ] && expected_fstype=squashfs
+	[ "${2:-}" = "$expected_fstype" ] || return 1
 	mount_source=$(canonical_path "$3") || return 1
 	inactive_source=$(canonical_path "$INACTIVE") || return 1
 	[ "$mount_source" = "$inactive_source" ] || return 1
@@ -509,8 +603,14 @@ inspect_p1_selector() {
 
 preflight() {
 	postwrite=${1:-}
-	require_inactive_ext4=0
-	[ "$postwrite" = postwrite ] && require_inactive_ext4=1
+	expected_inactive_type=0
+	if [ "$postwrite" = postwrite ]; then
+		if [ "$IS_SQUASHFS_TARGET" = 1 ]; then
+			expected_inactive_type=squashfs
+		else
+			expected_inactive_type=ext4
+		fi
+	fi
 	[ -r "$LAYOUT_FILE" ] || die "layout stamp is missing: $LAYOUT_FILE"
 	layout=$(cat "$LAYOUT_FILE") || die "cannot read layout stamp"
 	[ "$layout" = duo ] || die "layout stamp is not duo: actual=${layout:-none}"
@@ -530,7 +630,7 @@ preflight() {
 		[ "$actual_active_type" = ext4 ] || die "plain root requires ext4"
 	fi
 	ACTIVE_TYPE=$actual_active_type
-	check_part "$INACTIVE" "$INACTIVE_PARTUUID" "$SLOT_SIZE_BYTES" "$require_inactive_ext4"
+	check_part "$INACTIVE" "$INACTIVE_PARTUUID" "$SLOT_SIZE_BYTES" "$expected_inactive_type"
 	check_data_part "$DATA"
 	check_mounted "$INACTIVE" && die "inactive slot is mounted: $INACTIVE"
 	count=$(cid_disk_count "$CID")
@@ -619,37 +719,43 @@ restore_inactive_identity() {
 	blockdev --flushbufs "$INACTIVE" || die "blockdev --flushbufs failed on $INACTIVE"
 }
 
-validate_boot_asset() {
+boot_asset_ok() {
 	asset=$1
-	inactive_root=$2
+	root_dir=$2
 	case "$asset" in
 		/boot/*) ;;
-		*) die "unsafe boot asset path: $asset" ;;
+		*) return 1 ;;
 	esac
 	case "$asset" in
-		*..*|*//*|*'\\'*) die "unsafe boot asset path: $asset" ;;
+		*..*|*//*|*'\\'*) return 1 ;;
 	esac
-	full="$inactive_root$asset"
-	[ -f "$full" ] && [ ! -L "$full" ] && [ -r "$full" ] ||
-		die "missing or non-regular boot asset: $asset"
-	resolved=$(canonical_path "$full") || die "cannot resolve boot asset: $asset"
+	full="$root_dir$asset"
+	[ -f "$full" ] && [ ! -L "$full" ] && [ -r "$full" ] || return 1
+	d=$(dirname "$full")
+	while [ "$d" != "$root_dir" ] && [ "$d" != "/" ]; do
+		[ -d "$d" ] && [ ! -L "$d" ] || return 1
+		d=$(dirname "$d")
+	done
+	resolved=$(canonical_path "$full") || return 1
 	case "$resolved" in
-		"$inactive_root"/boot/*) ;;
-		*) die "boot asset resolves outside /boot: $asset" ;;
+		"$root_dir"/boot/*) return 0 ;;
+		*) return 1 ;;
 	esac
 }
 
-validate_inactive_boot_env() {
+boot_env_ok() {
 	env_file=$1
-	inactive_root=$(canonical_path "$INACTIVE_MNT") || die "cannot resolve inactive mount: $INACTIVE_MNT"
-	[ -f "$env_file" ] && [ ! -L "$env_file" ] && [ -r "$env_file" ] ||
-		die "inactive boot metadata is missing or not a readable regular file: $env_file"
-	env_path=$(canonical_path "$env_file") || die "cannot resolve inactive boot metadata: $env_file"
+	root_dir=$2
+	require_initrd=${3:-0}
+	resolved_root=$(canonical_path "$root_dir") || return 1
+	[ -f "$env_file" ] && [ ! -L "$env_file" ] && [ -r "$env_file" ] || return 1
+	[ -d "$resolved_root/boot" ] && [ ! -L "$resolved_root/boot" ] || return 1
+	env_path=$(canonical_path "$env_file") || return 1
 	case "$env_path" in
-		"$inactive_root"/boot/*) ;;
-		*) die "inactive boot metadata is outside /boot: $env_file" ;;
+		"$resolved_root"/boot/*) ;;
+		*) return 1 ;;
 	esac
-	parsed=$(awk '
+	parsed=$(awk -v req_initrd="$require_initrd" '
 		{
 			if ($0 == "" || $0 ~ /^[[:space:]]*#/) { bad = 1; exit }
 			eq = index($0, "=")
@@ -668,33 +774,267 @@ validate_inactive_boot_env() {
 		}
 		END {
 			if (bad || !seen["albox_kernel"] || !seen["albox_fdt"] || !seen["albox_bootargs_tail"]) exit 1
+			if (req_initrd == "1" && !seen["albox_initrd"]) exit 1
 			print vals["albox_kernel"]
 			print vals["albox_fdt"]
 			print vals["albox_initrd"]
 		}
-	' "$env_file") || die "invalid inactive /boot/albox-slot-boot.env"
+	' "$env_file") || return 1
 	k_path=$(printf '%s\n' "$parsed" | sed -n '1p')
 	f_path=$(printf '%s\n' "$parsed" | sed -n '2p')
 	i_path=$(printf '%s\n' "$parsed" | sed -n '3p')
-	validate_boot_asset "$k_path" "$inactive_root"
-	validate_boot_asset "$f_path" "$inactive_root"
+	boot_asset_ok "$k_path" "$resolved_root" || return 1
+	boot_asset_ok "$f_path" "$resolved_root" || return 1
 	if [ -n "$i_path" ]; then
-		validate_boot_asset "$i_path" "$inactive_root"
+		boot_asset_ok "$i_path" "$resolved_root" || return 1
+	fi
+	return 0
+}
+
+validate_inactive_boot_env() {
+	env_file=$1
+	[ -f "$env_file" ] && [ ! -L "$env_file" ] && [ -r "$env_file" ] ||
+		die "inactive boot metadata is missing or not a readable regular file: $env_file"
+	if ! boot_env_ok "$env_file" "$INACTIVE_MNT" 0; then
+		for key in albox_kernel albox_fdt albox_initrd; do
+			ref=$(sed -n "s/^${key}=//p" "$env_file" 2>/dev/null | head -n 1)
+			if [ -n "$ref" ] && [ ! -f "$INACTIVE_MNT$ref" ]; then
+				die "missing or non-regular boot asset: $ref"
+			fi
+		done
+		die "invalid inactive /boot/albox-slot-boot.env"
+	fi
+}
+
+p1_tree_parent_chain_ok() {
+	slot=$1
+	stamp=$2
+	[ -d "$P1_MNT/slots" ] && [ ! -L "$P1_MNT/slots" ] &&
+		[ -d "$P1_MNT/slots/$slot" ] && [ ! -L "$P1_MNT/slots/$slot" ] &&
+		[ -d "$P1_MNT/slots/$slot/$stamp" ] && [ ! -L "$P1_MNT/slots/$slot/$stamp" ] &&
+		[ -d "$P1_MNT/slots/$slot/$stamp/boot" ] && [ ! -L "$P1_MNT/slots/$slot/$stamp/boot" ]
+}
+
+boot_tree_matches_root() {
+	slot=$1
+	stamp=$2
+	cmp_root=$3
+	p1_tree_parent_chain_ok "$slot" "$stamp" || return 1
+	p1_tree="$P1_MNT/slots/$slot/$stamp"
+	p1_env="$p1_tree/boot/albox-slot-boot.env"
+	root_env="$cmp_root/boot/albox-slot-boot.env"
+	boot_env_ok "$p1_env" "$p1_tree" 1 || return 1
+	boot_env_ok "$root_env" "$cmp_root" 1 || return 1
+	cmp -s "$p1_env" "$root_env" || return 1
+	for key in albox_kernel albox_fdt albox_initrd; do
+		ref=$(sed -n "s/^${key}=//p" "$root_env" | head -n 1)
+		[ -n "$ref" ] || return 1
+		cmp -s "$p1_tree$ref" "$cmp_root$ref" || return 1
+	done
+	return 0
+}
+
+read_p1_slot_stamp() {
+	slot_dir=$1
+	READ_STAMP=
+	[ -d "$P1_MNT/slots" ] && [ ! -L "$P1_MNT/slots" ] || return 1
+	[ -d "$slot_dir" ] && [ ! -L "$slot_dir" ] || return 1
+	stamp_file="$slot_dir/stamp"
+	[ -f "$stamp_file" ] && [ ! -L "$stamp_file" ] && [ -r "$stamp_file" ] || return 1
+	line_count=$(wc -l < "$stamp_file" 2>/dev/null | tr -d '[:space:]') || return 1
+	stamp_line=$(cat "$stamp_file" 2>/dev/null) || return 1
+	printf '%s\n' "$stamp_line" | grep -Eq '^albox_stamp=[0-9]{14}$' || return 1
+	[ "$line_count" -le 1 ] || return 1
+	READ_STAMP=${stamp_line#albox_stamp=}
+	return 0
+}
+
+read_pending_file() {
+	slot=$1
+	PENDING_PREV=
+	PENDING_NEW=
+	[ -d "$P1_MNT/slots" ] && [ ! -L "$P1_MNT/slots" ] || return 2
+	[ -d "$P1_MNT/slots/$slot" ] && [ ! -L "$P1_MNT/slots/$slot" ] || return 2
+	p="$P1_MNT/slots/$slot/.pending"
+	if [ ! -e "$p" ] && [ ! -L "$p" ]; then
+		return 0
+	fi
+	[ -f "$p" ] && [ ! -L "$p" ] && [ ! -d "$p" ] && [ -r "$p" ] || return 2
+	parsed_pending=$(awk '
+		NR == 1 { if ($0 !~ /^prev_stamp=(none|[0-9]{14})$/) { bad = 1; exit } l1 = $0; next }
+		NR == 2 { if ($0 !~ /^new_stamp=[0-9]{14}$/) { bad = 1; exit } l2 = $0; next }
+		{ bad = 1; exit }
+		END { if (bad || NR != 2) exit 1; print l1; print l2 }
+	' "$p" 2>/dev/null) || return 2
+	l1=$(printf '%s\n' "$parsed_pending" | sed -n '1p')
+	l2=$(printf '%s\n' "$parsed_pending" | sed -n '2p')
+	PENDING_PREV=${l1#prev_stamp=}
+	PENDING_NEW=${l2#new_stamp=}
+	return 1
+}
+
+reclaim_stale_temps() {
+	[ -d "$P1_MNT" ] && [ ! -L "$P1_MNT" ] || return 0
+	for f in "$P1_MNT"/.albox-slot.upgrade.*; do
+		[ -e "$f" ] || [ -L "$f" ] || continue
+		base=${f##*/}
+		printf '%s\n' "$base" | grep -Eq '^\.albox-slot\.upgrade\.[0-9]+$' || continue
+		[ -f "$f" ] && [ ! -L "$f" ] || continue
+		rm -f "$f" || die "failed to reclaim stale selector temp: $f"
+	done
+	[ -d "$P1_MNT/slots" ] && [ ! -L "$P1_MNT/slots" ] || return 0
+	for s in A B; do
+		sdir="$P1_MNT/slots/$s"
+		[ -d "$sdir" ] && [ ! -L "$sdir" ] || continue
+		for e in "$sdir"/.*.upgrade.*; do
+			[ -e "$e" ] || [ -L "$e" ] || continue
+			base=${e##*/}
+			if printf '%s\n' "$base" | grep -Eq '^\.[0-9]{14}\.upgrade\.[0-9]+$'; then
+				[ -d "$e" ] && [ ! -L "$e" ] || continue
+				rm -rf "$e" || die "failed to reclaim stale tree temp: $e"
+			elif printf '%s\n' "$base" | grep -Eq '^\.(stamp|pending)\.upgrade\.[0-9]+$'; then
+				[ -f "$e" ] && [ ! -L "$e" ] || continue
+				rm -f "$e" || die "failed to reclaim stale metadata temp: $e"
+			fi
+		done
+	done
+}
+
+check_p1_free_space() {
+	needed_kb=${1-}
+	printf '%s\n' "$needed_kb" | grep -Eq '^[1-9][0-9]*$' ||
+		die "invalid p1 free space requirement: ${needed_kb:-empty}"
+	df_out=$(df -Pk "$P1_MNT" 2>/dev/null) || die "df failed on p1: $P1_MNT"
+	avail_kb=$(printf '%s\n' "$df_out" | awk 'END { if (NR != 2) exit 1 } NR == 2 { if (NF < 6) exit 1; print $4 }') ||
+		die "cannot determine free space on p1: $P1_MNT"
+	case "$avail_kb" in
+		''|*[!0-9]*) die "cannot determine free space on p1: $P1_MNT" ;;
+	esac
+	required_kb=$((needed_kb + P1_RESERVE_KB))
+	[ "$avail_kb" -ge "$required_kb" ] ||
+		die "insufficient p1 free space: avail=${avail_kb}KiB required=${required_kb}KiB (new_tree=${needed_kb}KiB reserve=${P1_RESERVE_KB}KiB)"
+}
+
+boot_assets_size_kb() {
+	env_file=$1
+	root_dir=$2
+	MEASURED_BOOT_KB=
+	fbytes=$(wc -c < "$env_file" 2>/dev/null) || return 1
+	fbytes=$(printf '%s' "$fbytes" | tr -d '[:space:]')
+	printf '%s\n' "$fbytes" | grep -Eq '^[0-9]+$' || return 1
+	total_blocks=$(((fbytes + 4095) / 4096))
+	for key in albox_kernel albox_fdt albox_initrd; do
+		ref=$(sed -n "s/^${key}=//p" "$env_file" 2>/dev/null | head -n 1) || return 1
+		[ -n "$ref" ] || return 1
+		fbytes=$(wc -c < "$root_dir$ref" 2>/dev/null) || return 1
+		fbytes=$(printf '%s' "$fbytes" | tr -d '[:space:]')
+		printf '%s\n' "$fbytes" | grep -Eq '^[0-9]+$' || return 1
+		total_blocks=$((total_blocks + (fbytes + 4095) / 4096))
+	done
+	total_blocks=$((total_blocks + 256))
+	MEASURED_BOOT_KB=$((total_blocks * 4))
+	printf '%s\n' "$MEASURED_BOOT_KB" | grep -Eq '^[1-9][0-9]*$' || return 1
+	return 0
+}
+
+prune_slot_trees() {
+	slot_dir=$1
+	keep_stamp=$2
+	prev_stamp=${3:-none}
+	slot=${slot_dir##*/}
+	keep_prev=
+	if [ "$prev_stamp" != none ] && [ -n "$prev_stamp" ] && [ "$prev_stamp" != "$keep_stamp" ]; then
+		if p1_tree_parent_chain_ok "$slot" "$prev_stamp" &&
+			boot_env_ok "$slot_dir/$prev_stamp/boot/albox-slot-boot.env" "$slot_dir/$prev_stamp" 1; then
+			keep_prev=$prev_stamp
+		else
+			echo "UPGRADE: warning: recorded previous tree $slot/$prev_stamp is incomplete; pruning it" >&2
+		fi
+	fi
+	for d in $(ls -1 "$slot_dir" 2>/dev/null | grep -E '^[0-9]{14}$' | sort -r); do
+		[ -d "$slot_dir/$d" ] && [ ! -L "$slot_dir/$d" ] || continue
+		[ "$d" = "$keep_stamp" ] && continue
+		[ -n "$keep_prev" ] && [ "$d" = "$keep_prev" ] && continue
+		rm -rf "$slot_dir/$d" || die "failed to prune old p1 slot tree: $slot_dir/$d; selection may be armed"
+	done
+}
+
+stage_p1_boot_assets() {
+	slot=$1
+	stamp=$2
+	inactive_mnt=$3
+	env_file="$inactive_mnt/boot/albox-slot-boot.env"
+	slot_dir="$P1_MNT/slots/$slot"
+	target_dir="$slot_dir/$stamp"
+	if [ -e "$target_dir" ] || [ -L "$target_dir" ]; then
+		if [ -d "$target_dir" ] && [ ! -L "$target_dir" ] &&
+			boot_tree_matches_root "$slot" "$stamp" "$inactive_mnt"; then
+			:
+		else
+			die "conflicting or invalid existing p1 slot tree: $target_dir"
+		fi
+	else
+		boot_assets_size_kb "$env_file" "$inactive_mnt" || die "cannot measure inactive boot assets"
+		check_p1_free_space "$MEASURED_BOOT_KB"
+		tmp_dir="$slot_dir/.$stamp.upgrade.$$"
+		STAGED_SLOT_DIR=$tmp_dir
+		mkdir -p "$tmp_dir/boot" || die "cannot create p1 staging dir: $tmp_dir/boot"
+		for key in albox_kernel albox_fdt albox_initrd; do
+			ref=$(sed -n "s/^${key}=//p" "$env_file" | head -n 1)
+			if [ -n "$ref" ]; then
+				dest="$tmp_dir$ref"
+				mkdir -p "$(dirname "$dest")" || die "cannot create p1 asset dir for $ref"
+				cp "$inactive_mnt$ref" "$dest" || die "cannot stage boot asset $ref to p1"
+				cmp -s "$inactive_mnt$ref" "$dest" || die "staged boot asset mismatch: $ref"
+			fi
+		done
+		cp "$env_file" "$tmp_dir/boot/albox-slot-boot.env" || die "cannot stage albox-slot-boot.env to p1"
+		cmp -s "$env_file" "$tmp_dir/boot/albox-slot-boot.env" || die "staged albox-slot-boot.env mismatch"
+		sync || die "sync after p1 boot asset staging failed"
+		mv "$tmp_dir" "$target_dir" || die "cannot move staged p1 tree into place: $target_dir"
+		STAGED_SLOT_DIR=
+		sync || die "sync after p1 slot tree publish failed"
+	fi
+	[ ! -d "$slot_dir/stamp" ] && [ ! -L "$slot_dir/stamp" ] || die "slot stamp path is a directory or symlink: $slot_dir/stamp"
+	if read_p1_slot_stamp "$slot_dir" && [ "$READ_STAMP" = "$stamp" ]; then
+		sync || die "sync before selector commit failed"
+	else
+		NEW_SLOT_STAMP="$slot_dir/.stamp.upgrade.$$"
+		printf 'albox_stamp=%s\n' "$stamp" > "$NEW_SLOT_STAMP" || die "cannot stage slot stamp file"
+		sync || die "sync before slot stamp rename failed"
+		mv "$NEW_SLOT_STAMP" "$slot_dir/stamp" || die "slot stamp rename failed"
+		NEW_SLOT_STAMP=
+		EXPECTED_TMP="$WORK/albox-stamp.expected.$$"
+		printf 'albox_stamp=%s\n' "$stamp" > "$EXPECTED_TMP" || die "slot stamp readback setup failed"
+		cmp -s "$slot_dir/stamp" "$EXPECTED_TMP" || die "slot stamp readback mismatch"
+		rm -f "$EXPECTED_TMP"
+		EXPECTED_TMP=
+		sync || die "sync after slot stamp update failed"
 	fi
 }
 
 check_inactive() {
+	inactive_fstype=${1:-ext4}
 	mkdir -p "$INACTIVE_MNT" || die "cannot create inactive mount point"
-	mount -t ext4 -o ro "$INACTIVE" "$INACTIVE_MNT" || die "inactive ro mount failed"
+	mount -t "$inactive_fstype" -o ro "$INACTIVE" "$INACTIVE_MNT" || die "inactive ro mount failed"
 	INACTIVE_MOUNTED=1
 	validate_inactive_boot_env "$INACTIVE_MNT/boot/albox-slot-boot.env"
+	if [ "$inactive_fstype" = squashfs ]; then
+		grep -Eq '^albox_initrd=/boot/' "$INACTIVE_MNT/boot/albox-slot-boot.env" ||
+			die "squashfs boot metadata requires albox_initrd"
+	fi
 	layout=$(cat "$INACTIVE_MNT/etc/albox-platform/rootfs-layout" 2>/dev/null) || layout=
 	[ "$layout" = duo ] || die "inactive layout stamp is not duo: actual=${layout:-none}"
 	STAMP=$(cat "$INACTIVE_MNT/etc/albox-platform/build" 2>/dev/null) || STAMP=
 	printf '%s\n' "$STAMP" | grep -Eq '^[0-9]{14}$' || die "inactive /etc/albox-platform/build is missing or invalid: ${STAMP:-none}"
 	fstab=$(cat "$INACTIVE_MNT/etc/fstab" 2>/dev/null) || fstab=
-	printf '%s\n' "$fstab" | awk 'NR==1 { exit ($1 == "/dev/root" && $2 == "/" && $3 == "ext4") ? 0 : 1 }' ||
-		die "inactive fstab line 1 is not /dev/root / ext4"
+	if [ "$inactive_fstype" = ext4 ]; then
+		printf '%s\n' "$fstab" | awk 'NR==1 { exit ($1 == "/dev/root" && $2 == "/" && $3 == "ext4") ? 0 : 1 }' ||
+			die "inactive fstab line 1 is not /dev/root / ext4"
+	else
+		printf '%s\n' "$fstab" | awk 'NR==1 { exit ($1 == "/dev/root" && $2 == "/" && ($3 == "squashfs" || $3 == "ext4")) ? 0 : 1 }' ||
+			die "inactive fstab line 1 is not /dev/root / squashfs"
+	fi
 	case "$fstab" in
 		*abcd1234-02*|*abcd1234-03*) die "inactive fstab still references slot PARTUUID" ;;
 	esac
@@ -716,20 +1056,20 @@ check_inactive() {
 
 select_slot() {
 	selector="$P1_MNT/albox-slot"
+	[ ! -d "$selector" ] && [ ! -L "$selector" ] || die "selector path is a directory or symlink: $selector"
 	NEW_SELECTOR="$P1_MNT/.albox-slot.upgrade.$$"
 	printf 'albox_slot=%s\n' "$INACTIVE_SLOT" > "$NEW_SELECTOR" || die "cannot stage selector replace"
 	sync || die "sync before selector rename failed"
 	mv "$NEW_SELECTOR" "$selector" || die "selector rename failed"
 	NEW_SELECTOR=
 	SELECTED=1
-	expected_file="$WORK/albox-slot.expected.$$"
-	printf 'albox_slot=%s\n' "$INACTIVE_SLOT" > "$expected_file" || die "post-selection readback failed; selection may be armed"
-	cmp -s "$selector" "$expected_file" || {
-		rm -f "$expected_file"
-		die "post-selection readback failed; selection may be armed"
-	}
-	rm -f "$expected_file"
+	EXPECTED_TMP="$WORK/albox-slot.expected.$$"
+	printf 'albox_slot=%s\n' "$INACTIVE_SLOT" > "$EXPECTED_TMP" || die "post-selection readback failed; selection may be armed"
+	cmp -s "$selector" "$EXPECTED_TMP" || die "post-selection readback failed; selection may be armed"
+	rm -f "$EXPECTED_TMP"
+	EXPECTED_TMP=
 	sync || die "post-selection sync failed; selection may be armed"
+	SELECTOR_VERIFIED=1
 }
 
 status() {
@@ -769,14 +1109,20 @@ fi
 [ -n "$URL" ] || die "$USAGE"
 safe_url_ok "$URL" || die "unsafe HTTP URL: $URL"
 
+mkdir -p "$WORK" || die "cannot create work directory: $WORK"
+[ "$TEST_ONLY" = 1 ] || acquire_lock
+
 preflight
 mount_p1_ro_for_inspect
 inspect_p1_selector
-[ "$P1_SELECTED_SLOT" = "$ACTIVE_SLOT" ] || die "p1 selector ($P1_SELECTED_SLOT) does not match active slot ($ACTIVE_SLOT)"
+[ "$P1_SELECTED_SLOT" = "$ACTIVE_SLOT" ] || die "p1 selector ($P1_SELECTED_SLOT) does not match active slot ($ACTIVE_SLOT); pending reboot into slot $P1_SELECTED_SLOT (run albox-upgrade --status to confirm, reboot to activate, do not start another write)"
 release_p1_if_owned
 
-mkdir -p "$WORK" || die "cannot create work directory: $WORK"
 if is_squashfs_url "$URL"; then
+	IS_SQUASHFS_TARGET=1
+	if [ "$ACTIVE_TYPE" != squashfs ]; then
+		die "ext4-active to squashfs upgrade is not supported; full-card reflash required"
+	fi
 	fetch_manifest "$URL"
 	preflight
 	if [ "$TEST_ONLY" = 1 ]; then
@@ -784,8 +1130,109 @@ if is_squashfs_url "$URL"; then
 		echo "TEST active=$ACTIVE_SLOT inactive=$INACTIVE_SLOT url=$URL manifest=$MANIFEST_SHA256 bytes=$MANIFEST_BYTES stamp=$MANIFEST_STAMP cid=$CID"
 		exit 0
 	fi
-	die "compact squashfs live upgrade is not supported yet; use --test"
+	rc=0
+	existing_p1=$(find_p1_mount) || rc=$?
+	[ "$rc" -ne 2 ] || exit 1
+	if [ "$rc" -eq 0 ]; then
+		P1_MNT=$existing_p1
+		P1_MOUNTED=0
+	else
+		P1_MNT=${ALBOX_P1_MNT:-/run/albox-upgrade/boot}
+		mkdir -p "$P1_MNT" || die "cannot create p1 mount point"
+		mount -t ext4 -o rw "$P1" "$P1_MNT" || die "p1 rw mount failed"
+		P1_MOUNTED=1
+	fi
+	inspect_p1_selector
+	[ "$P1_SELECTED_SLOT" = "$ACTIVE_SLOT" ] || die "p1 selector ($P1_SELECTED_SLOT) does not match active slot ($ACTIVE_SLOT); pending reboot into slot $P1_SELECTED_SLOT"
+	active_root=${ACTIVE_ETC%/etc}
+	[ "$ROOT_IS_OVERLAY" = 1 ] && active_root=$LOWER_MNT
+	active_build=$(cat "$active_root/etc/albox-platform/build" 2>/dev/null) || active_build=
+	printf '%s\n' "$active_build" | grep -Eq '^[0-9]{14}$' || die "active build stamp is missing or invalid: ${active_build:-none}"
+	read_p1_slot_stamp "$P1_MNT/slots/$ACTIVE_SLOT" && [ "$READ_STAMP" = "$active_build" ] ||
+		die "active p1 slot stamp (${READ_STAMP:-none}) does not match active rootfs build ($active_build)"
+	boot_tree_matches_root "$ACTIVE_SLOT" "$active_build" "$active_root" ||
+		die "active p1 boot tree does not match active rootfs: slot=$ACTIVE_SLOT stamp=$active_build"
+	reclaim_stale_temps
+	pend_rc=0
+	read_pending_file "$ACTIVE_SLOT" || pend_rc=$?
+	[ "$pend_rc" -ne 2 ] || die "malformed or unreadable active pending file: $P1_MNT/slots/$ACTIVE_SLOT/.pending"
+	if [ "$pend_rc" -eq 1 ]; then
+		[ "$PENDING_NEW" = "$active_build" ] || die "active pending new_stamp ($PENDING_NEW) does not match active build ($active_build)"
+		prune_slot_trees "$P1_MNT/slots/$ACTIVE_SLOT" "$active_build" "$PENDING_PREV"
+		sync || die "sync after active pending prune failed"
+		rm -f "$P1_MNT/slots/$ACTIVE_SLOT/.pending" || die "failed to remove active pending file"
+		sync || die "sync after active pending removal failed"
+	fi
+	pend_rc=0
+	read_pending_file "$INACTIVE_SLOT" || pend_rc=$?
+	[ "$pend_rc" -ne 2 ] || die "malformed or unreadable inactive pending file: $P1_MNT/slots/$INACTIVE_SLOT/.pending"
+	if [ "$pend_rc" -eq 1 ]; then
+		if [ "$PENDING_PREV" != none ] &&
+			p1_tree_parent_chain_ok "$INACTIVE_SLOT" "$PENDING_PREV" &&
+			boot_env_ok "$P1_MNT/slots/$INACTIVE_SLOT/$PENDING_PREV/boot/albox-slot-boot.env" "$P1_MNT/slots/$INACTIVE_SLOT/$PENDING_PREV" 1; then
+			INACTIVE_PREV_STAMP=$PENDING_PREV
+		else
+			[ "$PENDING_PREV" = none ] || echo "UPGRADE: warning: pending prev_stamp $INACTIVE_SLOT/$PENDING_PREV is incomplete; setting none" >&2
+			INACTIVE_PREV_STAMP=none
+		fi
+	else
+		INACTIVE_PREV_STAMP=none
+		prev_inactive_type=$(blkid -p -s TYPE -o value "$INACTIVE" 2>/dev/null) || prev_inactive_type=
+		if [ "$prev_inactive_type" = squashfs ]; then
+			mkdir -p "$INACTIVE_MNT" || die "cannot create inactive mount point"
+			if mount -t squashfs -o ro "$INACTIVE" "$INACTIVE_MNT" >/dev/null 2>&1; then
+				INACTIVE_MOUNTED=1
+				prev_build_file="$INACTIVE_MNT/etc/albox-platform/build"
+				prev_build=
+				if [ -f "$prev_build_file" ] && [ ! -L "$prev_build_file" ] && [ -r "$prev_build_file" ]; then
+					prev_build=$(cat "$prev_build_file" 2>/dev/null) || prev_build=
+				fi
+				if printf '%s\n' "$prev_build" | grep -Eq '^[0-9]{14}$'; then
+					if boot_tree_matches_root "$INACTIVE_SLOT" "$prev_build" "$INACTIVE_MNT"; then
+						INACTIVE_PREV_STAMP=$prev_build
+					else
+						echo "UPGRADE: warning: pre-write inactive p1 tree $INACTIVE_SLOT/$prev_build does not match rootfs; setting prev_stamp=none" >&2
+					fi
+					if read_p1_slot_stamp "$P1_MNT/slots/$INACTIVE_SLOT" && [ "$READ_STAMP" != "$prev_build" ]; then
+						echo "UPGRADE: warning: stale /slots/$INACTIVE_SLOT/stamp ($READ_STAMP) does not match slot rootfs build ($prev_build)" >&2
+					fi
+				else
+					echo "UPGRADE: warning: pre-write inactive rootfs build stamp unreadable or invalid; setting prev_stamp=none" >&2
+				fi
+				umount "$INACTIVE_MNT" || die "pre-write inactive umount failed: $INACTIVE_MNT"
+				INACTIVE_MOUNTED=0
+			else
+				echo "UPGRADE: warning: pre-write inactive squashfs mount failed; setting prev_stamp=none" >&2
+			fi
+		fi
+	fi
+	boot_assets_size_kb "$P1_MNT/slots/$ACTIVE_SLOT/$active_build/boot/albox-slot-boot.env" "$P1_MNT/slots/$ACTIVE_SLOT/$active_build" ||
+		die "cannot measure active boot assets for pre-write gate"
+	coarse_kb=$MEASURED_BOOT_KB
+	if [ "$INACTIVE_PREV_STAMP" != none ]; then
+		boot_assets_size_kb "$P1_MNT/slots/$INACTIVE_SLOT/$INACTIVE_PREV_STAMP/boot/albox-slot-boot.env" "$P1_MNT/slots/$INACTIVE_SLOT/$INACTIVE_PREV_STAMP" ||
+			die "cannot measure previous inactive boot assets for pre-write gate"
+		[ "$MEASURED_BOOT_KB" -gt "$coarse_kb" ] && coarse_kb=$MEASURED_BOOT_KB
+	fi
+	check_p1_free_space "$coarse_kb"
+	pending_path="$P1_MNT/slots/$INACTIVE_SLOT/.pending"
+	[ ! -d "$pending_path" ] && [ ! -L "$pending_path" ] || die "pending path is a directory or symlink: $pending_path"
+	NEW_PENDING="$P1_MNT/slots/$INACTIVE_SLOT/.pending.upgrade.$$"
+	printf 'prev_stamp=%s\nnew_stamp=%s\n' "$INACTIVE_PREV_STAMP" "$MANIFEST_STAMP" > "$NEW_PENDING" || die "cannot stage pending file"
+	sync || die "sync before pending rename failed"
+	mv "$NEW_PENDING" "$pending_path" || die "pending rename failed"
+	NEW_PENDING=
+	EXPECTED_TMP="$WORK/albox-pending.expected.$$"
+	printf 'prev_stamp=%s\nnew_stamp=%s\n' "$INACTIVE_PREV_STAMP" "$MANIFEST_STAMP" > "$EXPECTED_TMP" || die "pending readback setup failed"
+	cmp -s "$pending_path" "$EXPECTED_TMP" || die "pending readback mismatch"
+	rm -f "$EXPECTED_TMP"
+	EXPECTED_TMP=
+	sync || die "sync after pending update failed"
+	release_p1_if_owned
 else
+	if [ "$ACTIVE_TYPE" = squashfs ]; then
+		die "squashfs-active to ext4 upgrade is not supported; full-card reflash required"
+	fi
 	fetch_bmap "$URL"
 	preflight
 	if [ "$TEST_ONLY" = 1 ]; then
@@ -794,18 +1241,33 @@ else
 	fi
 fi
 
-[ "$ACTIVE_TYPE" != squashfs ] || die "SquashFS-active upgrades require boot asset staging; only --test is supported"
+check_mounted "$INACTIVE" && die "inactive slot is mounted: $INACTIVE"
+if [ "$IS_SQUASHFS_TARGET" = 1 ]; then
+	echo "UPGRADE: writing $INACTIVE_SLOT squashfs slot $INACTIVE"
+	IN_WRITE=1
+	write_rc=0
+	write_compact_slot "$URL" "$INACTIVE" "$MANIFEST_BYTES" "$WORK" || write_rc=$?
+	IN_WRITE=0
+	[ "$write_rc" -eq 0 ] || die "write failed: $(cat "$WORK/write.step" 2>/dev/null) $(cat "$WORK/write.detail" 2>/dev/null)"
+	mkdir -p "$INACTIVE_MNT" || die "cannot create inactive mount point"
+	verify_compact_slot "$INACTIVE" "$MANIFEST_BYTES" "$MANIFEST_SHA256" "$WORK" "$INACTIVE_MNT" "$MANIFEST_STAMP" || die "read-back failed: $(cat "$WORK/write.step" 2>/dev/null) $(cat "$WORK/write.detail" 2>/dev/null)"
+	preflight postwrite || die "state changed before selection"
+	check_inactive squashfs
+else
+	SAVED_INACTIVE_UUID=$(blkid -p -s UUID -o value "$INACTIVE" 2>/dev/null | tr 'A-Z' 'a-z') || SAVED_INACTIVE_UUID=
+	SAVED_INACTIVE_LABEL=$(blkid -p -s LABEL -o value "$INACTIVE" 2>/dev/null) || SAVED_INACTIVE_LABEL=
 
-SAVED_INACTIVE_UUID=$(blkid -p -s UUID -o value "$INACTIVE" 2>/dev/null | tr 'A-Z' 'a-z') || SAVED_INACTIVE_UUID=
-SAVED_INACTIVE_LABEL=$(blkid -p -s LABEL -o value "$INACTIVE" 2>/dev/null) || SAVED_INACTIVE_LABEL=
-
-echo "UPGRADE: writing $INACTIVE_SLOT slot $INACTIVE"
-write_slot "$URL" "$INACTIVE" "$RANGES" "$WORK" || die "write failed: $(cat "$WORK/write.step" 2>/dev/null) $(cat "$WORK/write.detail" 2>/dev/null)"
-verify_slot "$INACTIVE" "$RANGES" "$WORK" "" "" || die "read-back failed: $(cat "$WORK/write.step" 2>/dev/null) $(cat "$WORK/write.detail" 2>/dev/null)"
-restore_inactive_identity
-preflight postwrite || die "state changed before selection"
-
-check_inactive
+	echo "UPGRADE: writing $INACTIVE_SLOT slot $INACTIVE"
+	IN_WRITE=1
+	write_rc=0
+	write_slot "$URL" "$INACTIVE" "$RANGES" "$WORK" || write_rc=$?
+	IN_WRITE=0
+	[ "$write_rc" -eq 0 ] || die "write failed: $(cat "$WORK/write.step" 2>/dev/null) $(cat "$WORK/write.detail" 2>/dev/null)"
+	verify_slot "$INACTIVE" "$RANGES" "$WORK" "" "" || die "read-back failed: $(cat "$WORK/write.step" 2>/dev/null) $(cat "$WORK/write.detail" 2>/dev/null)"
+	restore_inactive_identity
+	preflight postwrite || die "state changed before selection"
+	check_inactive ext4
+fi
 rc=0
 existing_p1=$(find_p1_mount) || rc=$?
 [ "$rc" -ne 2 ] || exit 1
@@ -820,14 +1282,27 @@ else
 fi
 inspect_p1_selector
 [ "$P1_SELECTED_SLOT" = "$ACTIVE_SLOT" ] || die "p1 selector ($P1_SELECTED_SLOT) does not match active slot ($ACTIVE_SLOT)"
+if [ "$IS_SQUASHFS_TARGET" = 1 ]; then
+	stage_p1_boot_assets "$INACTIVE_SLOT" "$STAMP" "$INACTIVE_MNT"
+fi
 preflight postwrite || die "state changed before selector replacement"
 select_slot
+if [ "$IS_SQUASHFS_TARGET" = 1 ] && [ "$SELECTOR_VERIFIED" = 1 ]; then
+	prune_slot_trees "$P1_MNT/slots/$INACTIVE_SLOT" "$STAMP" "$INACTIVE_PREV_STAMP"
+	sync || die "sync after post-selection prune failed; selection may be armed"
+	rm -f "$P1_MNT/slots/$INACTIVE_SLOT/.pending" || die "failed to remove inactive pending file; selection may be armed"
+	sync || die "sync after post-selection pending removal failed; selection may be armed"
+fi
 
 release_p1_if_owned
 umount "$INACTIVE_MNT" || die "post-selection inactive umount failed; selection may be armed"
 INACTIVE_MOUNTED=0
 sync || die "post-selection sync failed; selection may be armed"
-echo "UPGRADE-OK active=$ACTIVE_SLOT selected=$INACTIVE_SLOT stamp=$STAMP bmap=$CHECKSUM cid=$CID"
+if [ "$IS_SQUASHFS_TARGET" = 1 ]; then
+	echo "UPGRADE-OK active=$ACTIVE_SLOT selected=$INACTIVE_SLOT stamp=$STAMP manifest=$MANIFEST_SHA256 cid=$CID"
+else
+	echo "UPGRADE-OK active=$ACTIVE_SLOT selected=$INACTIVE_SLOT stamp=$STAMP bmap=$CHECKSUM cid=$CID"
+fi
 echo "REBOOT-REQUEST"
 reboot || die "reboot failed; selection may be armed"
 exit 0

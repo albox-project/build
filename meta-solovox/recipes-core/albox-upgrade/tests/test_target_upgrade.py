@@ -17,7 +17,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 FILES = ROOT / "meta-solovox/recipes-core/albox-upgrade/files"
 COMMON = ROOT / "meta-solovox/recipes-core/albox-common-writer/files"
-UPGRADE = FILES / "albox-upgrade"
+UPGRADE = pathlib.Path(os.environ.get("ALBOX_UPGRADE_UNDER_TEST", str(FILES / "albox-upgrade")))
 LIB = COMMON / "albox-writer-lib.sh"
 STREAM_SRC = COMMON / "albox-flash-stream.c"
 INITRAMFS = ROOT / "tmp/deploy/images/solovox-z8pro/albox-flash-initramfs-solovox-z8pro.cpio.gz"
@@ -51,8 +51,8 @@ PART_GEOMETRY = {
 GROWN_DISK_SECTORS = 67108864
 COMMANDS = (
     "awk", "cat", "cmp", "cp", "dd", "df", "du", "find", "grep", "gunzip",
-    "mkdir", "mv", "od", "readlink", "rm", "sed", "sha256sum", "stat",
-    "sync", "tr", "wget",
+    "head", "ln", "ls", "mkdir", "mv", "od", "readlink", "rm", "sed",
+    "sha256sum", "sort", "stat", "sync", "tr", "wc", "wget",
 )
 
 SELECTOR = """DEFAULT bsp-{active}
@@ -240,6 +240,17 @@ class TargetUpgradeTest(unittest.TestCase):
         for slot in ("A", "B"):
             name = cls.urls[slot].rsplit("/", 1)[1].replace(".rootfs.gz", ".rootfs.bmap")
             (cls.serve_root / name).write_text(bmap_text(checksums))
+        cls.squashfs_payload = (b"TARGET-SQUASHFS-" + STAMP.encode()).ljust(8192, b"Q")
+        cls.squashfs_sha = hashlib.sha256(cls.squashfs_payload).hexdigest()
+        cls.squashfs_urls = {}
+        for slot in ("A", "B"):
+            sq_name = "albox-image-simple-graphics-solovox-z8pro-duo-rootfs-%s-%s.rootfs.squashfs" % (slot, STAMP)
+            (cls.serve_root / sq_name).write_bytes(cls.squashfs_payload)
+            (cls.serve_root / (sq_name + ".manifest")).write_text(
+                "fstype=squashfs\nbytes=%d\nsha256=%s\nstamp=%s\nslot_bytes=%d\n"
+                % (len(cls.squashfs_payload), cls.squashfs_sha, STAMP, SLOT_BYTES)
+            )
+            cls.squashfs_urls[slot] = base + sq_name
 
     @classmethod
     def tearDownClass(cls):
@@ -375,7 +386,16 @@ for arg in "$@"; do
   case "$arg" in *mmcblk*p[1-4]) target=${arg##*/} ;; esac
 done
 case "$key:$target" in
-  TYPE:mmcblk0p1|TYPE:mmcblk0p2|TYPE:mmcblk0p3) printf 'ext4\\n' ;;
+  TYPE:mmcblk0p1) printf 'ext4\\n' ;;
+  TYPE:mmcblk0p2|TYPE:mmcblk0p3)
+    if [ "$target" = "mmcblk0p${T586_ROOT_PART}" ] && [ -n "${T586_ROOT_TYPE:-}" ]; then
+      printf '%s\\n' "$T586_ROOT_TYPE"
+    elif [ "$target" = "mmcblk0p${T586_INACTIVE_PART}" ] && [ -n "${T586_INACTIVE_TYPE:-}" ]; then
+      printf '%s\\n' "$T586_INACTIVE_TYPE"
+    else
+      printf 'ext4\\n'
+    fi
+    ;;
   TYPE:mmcblk0p4) [ "${T586_MISSING_P4:-0}" = 1 ] || printf 'ext4\\n' ;;
   PARTUUID:mmcblk0p1) printf 'abcd1234-01\\n' ;;
   PARTUUID:mmcblk0p2) printf 'abcd1234-02\\n' ;;
@@ -409,14 +429,23 @@ printf 'blockdev %s\\n' "$*" >> "$ALBOX_TRACE"
 esac
 exit 0
 """,
+            "df": """#!/bin/sh
+if [ -n "${T608_FREE_KIB:-}" ]; then
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'
+  printf 'fixture 100000 100000 %s 100%% %s\\n' "$T608_FREE_KIB" "$2"
+  exit 0
+fi
+exec %s -L %s %s df "$@"
+""" % (self.qemu, self.root, self.busybox),
             "mount": """#!/bin/sh
 printf 'mount %s\\n' "$*" >> "$ALBOX_TRACE"
 options=
+fstype=ext4
 src=
 dst=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    -t) shift 2 ;;
+    -t) fstype=$2; shift 2 ;;
     -o) options=$2; shift 2 ;;
     -*) shift ;;
     *)
@@ -440,7 +469,7 @@ case ",$options," in
       esac
     done < "$ALBOX_MOUNTS"
     if [ "$dst" = "$ALBOX_INACTIVE_MNT" ]; then
-      printf '%s %s ext4 %s 0 0\\n' "$ALBOX_DEV/mmcblk0p$T586_INACTIVE_PART" "$ALBOX_INACTIVE_MNT" "$options" >> "$ALBOX_MOUNTS"
+      printf '%s %s %s %s 0 0\\n' "$ALBOX_DEV/mmcblk0p$T586_INACTIVE_PART" "$ALBOX_INACTIVE_MNT" "$fstype" "$options" >> "$ALBOX_MOUNTS"
       [ -z "${T586_LATE_MOUNT:-}" ] || printf '%s /mnt/late ext4 ro 0 0\\n' "$T586_LATE_MOUNT" >> "$ALBOX_MOUNTS"
       [ -z "${T586_MOUNT_LINES:-}" ] || printf '%s\\n' "$T586_MOUNT_LINES" >> "$ALBOX_MOUNTS"
     fi
@@ -501,6 +530,9 @@ exec %s -L %s %s mv "$@"
             "ALBOX_PROGRESS_INTERVAL": "0.1",
             "T586_ROOT_PART": root_part,
             "T586_INACTIVE_PART": inactive_part,
+            "T586_ROOT_TYPE": options.get("active_type", ""),
+            "T586_INACTIVE_TYPE": options.get("inactive_type", ""),
+            "T608_FREE_KIB": str(options.get("free_kib", "")),
             "T586_BOOT_UUID": BOOT_UUID,
             "T586_A_UUID": A_UUID,
             "T586_B_UUID": B_UUID,
@@ -962,6 +994,78 @@ exec %s -L %s %s mv "$@"
                 self.assertNotIn("target-writer ", "\n".join(self.trace(fixture)))
                 self.assertEqual(self.state(fixture), before)
         print("TARGET-UPGRADE overlay A->B/B->A grown p4; wrong lower and bad p4 refuse under BusyBox")
+
+    def test_target_busybox_squashfs_live_upgrade_and_refusal(self):
+        env_text = (
+            "albox_kernel=/boot/vmlinuz-6.18.53-ophub\n"
+            "albox_fdt=/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb\n"
+            "albox_initrd=/boot/albox-overlay-initramfs.cpio.gz\n"
+            "albox_bootargs_tail=console=ttyS0,115200 rootwait\n"
+        )
+        for active in ("A", "B"):
+            with self.subTest(active=active):
+                inactive = "B" if active == "A" else "A"
+                fixture = self.make_case(
+                    "target-sq-live-" + active, active=active, url=self.squashfs_urls[inactive],
+                    overlay=True, grown_data=True, active_type="squashfs", inactive_type="squashfs",
+                    free_kib=300000,
+                )
+                case = fixture["case"]
+                # Update mountinfo to squashfs lower
+                mi = case / "proc/self/mountinfo"
+                mi.write_text(mi.read_text().replace(" - ext4 /dev/mmcblk0p", " - squashfs /dev/mmcblk0p"))
+                write(case / "lower/etc/albox-platform/build", PREV_STAMP + "\n")
+                for root_dir in (case / "lower", case / "p1/slots" / active / PREV_STAMP):
+                    write(root_dir / "boot/albox-slot-boot.env", env_text)
+                    write(root_dir / "boot/vmlinuz-6.18.53-ophub", "kernel-active-%s\n" % active)
+                    write(root_dir / "boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb", "dtb-active-%s\n" % active)
+                    write(root_dir / "boot/albox-overlay-initramfs.cpio.gz", "initrd-active-%s\n" % active)
+                write(case / "p1/slots" / active / "stamp", "albox_stamp=%s\n" % PREV_STAMP)
+                result = self.run_upgrade(fixture)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                self.assertIn("UPGRADE-OK active=%s selected=%s stamp=%s manifest=" % (active, inactive, STAMP), output)
+                self.assertIn("REBOOT-REQUEST", output)
+                self.assertEqual(fixture["selector"].read_text(), "albox_slot=%s\n" % inactive)
+                inactive_dev = case / ("dev/mmcblk0p" + ("3" if inactive == "B" else "2"))
+                self.assertEqual(inactive_dev.read_bytes(), self.squashfs_payload)
+                staged_boot = case / "p1/slots" / inactive / STAMP / "boot"
+                for rel in (
+                    "albox-slot-boot.env",
+                    "vmlinuz-6.18.53-ophub",
+                    "dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb",
+                    "albox-overlay-initramfs.cpio.gz",
+                ):
+                    self.assertTrue((staged_boot / rel).is_file(), rel)
+                self.assertFalse((case / "p1/slots" / inactive / ".pending").exists())
+                lines = self.trace(fixture)
+                self.assertTrue(
+                    any(l.startswith("target-writer ") and "--compact" in l for l in lines),
+                    lines,
+                )
+                self.assertFalse(any(l.startswith("tune2fs ") for l in lines))
+                i_tree = next((i for i, l in enumerate(lines) if l.startswith("mv ") and STAMP in l), -1)
+                i_stamp = next((i for i, l in enumerate(lines) if l.startswith("mv ") and l.endswith("/stamp")), -1)
+                i_sel = next((i for i, l in enumerate(lines) if l.startswith("mv ") and "albox-slot" in l), -1)
+                self.assertTrue(0 <= i_tree < i_stamp < i_sel, (i_tree, i_stamp, i_sel, lines))
+
+        # Refusal subcase: stale active pointer
+        ref = self.make_case(
+            "target-sq-refuse", active="A", url=self.squashfs_urls["B"],
+            overlay=True, grown_data=True, active_type="squashfs", inactive_type="squashfs",
+            free_kib=300000,
+        )
+        case = ref["case"]
+        mi = case / "proc/self/mountinfo"
+        mi.write_text(mi.read_text().replace(" - ext4 /dev/mmcblk0p", " - squashfs /dev/mmcblk0p"))
+        write(case / "lower/etc/albox-platform/build", PREV_STAMP + "\n")
+        write(case / "p1/slots/A/stamp", "albox_stamp=20250101000000\n")
+        before = self.state(ref)
+        res = self.run_upgrade(ref)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(self.state(ref), before)
+        self.assertNotIn("target-writer ", "\n".join(self.trace(ref)))
+        print("TARGET-UPGRADE squashfs A->B/B->A live and refusal under BusyBox")
 
 
 if __name__ == "__main__":

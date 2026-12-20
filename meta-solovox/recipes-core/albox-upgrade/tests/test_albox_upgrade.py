@@ -114,12 +114,44 @@ def bmap_text(ranges=RANGES, checksums=None):
 
 STUBS = {
     "df": """#!/bin/sh
+if [ "${T586_DF_EMPTY:-0}" = 1 ]; then
+  exit 0
+fi
+if [ -n "${T586_DF_RC:-}" ]; then
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'
+  printf 'fixture 100000 100000 %s 100%% %s\\n' "${T608_FREE_KIB:-200000}" "$2"
+  exit "$T586_DF_RC"
+fi
 if [ -n "${T608_FREE_KIB:-}" ]; then
   printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'
   printf 'fixture 100000 100000 %s 100%% %s\\n' "$T608_FREE_KIB" "$2"
 else
   exec /bin/df "$@"
 fi
+""",
+    "wc": """#!/bin/sh
+if [ "${1:-}" = -c ] && { [ -n "${T586_WC_EMPTY_CALL:-}" ] || [ -n "${T586_WC_FAIL_NUM_CALL:-}" ]; }; then
+  count=0
+  [ -f "${T586_WC_COUNT:-/dev/null}" ] && read count < "$T586_WC_COUNT"
+  count=$((count + 1))
+  [ -n "${T586_WC_COUNT:-}" ] && printf '%s\\n' "$count" > "$T586_WC_COUNT"
+  if [ -n "${T586_WC_EMPTY_CALL:-}" ] && [ "$count" -eq "$T586_WC_EMPTY_CALL" ]; then
+    exit 0
+  fi
+  if [ -n "${T586_WC_FAIL_NUM_CALL:-}" ] && [ "$count" -eq "$T586_WC_FAIL_NUM_CALL" ]; then
+    printf '1234\\n'
+    exit 1
+  fi
+fi
+exec /usr/bin/wc "$@"
+""",
+    "rm": """#!/bin/sh
+printf 'rm %s\\n' "$*" >> "$ALBOX_TRACE"
+exec /bin/rm "$@"
+""",
+    "mkdir": """#!/bin/sh
+printf 'mkdir %s\\n' "$*" >> "$ALBOX_TRACE"
+exec /bin/mkdir "$@"
 """,
     "blkid": """#!/bin/sh
 target=
@@ -131,7 +163,15 @@ done
 case "$*" in
   *TYPE*)
     case "$target" in
-      mmcblk0p1|mmcblk0p2|mmcblk0p3) [ "$target" != "${T586_ROOT_DEVICE:-mmcblk0p2}" ] || [ -z "${T586_ROOT_TYPE:-}" ] || { printf '%s\\n' "$T586_ROOT_TYPE"; exit 0; }; printf 'ext4\\n' ;;
+      mmcblk0p1|mmcblk0p2|mmcblk0p3)
+        if [ "$target" = "${T586_ROOT_DEVICE:-mmcblk0p2}" ] && [ -n "${T586_ROOT_TYPE:-}" ]; then
+          printf '%s\\n' "$T586_ROOT_TYPE"; exit 0
+        fi
+        if [ "$target" = "mmcblk0p${T586_INACTIVE_PART:-3}" ] && [ -n "${T586_INACTIVE_TYPE:-}" ]; then
+          printf '%s\\n' "$T586_INACTIVE_TYPE"; exit 0
+        fi
+        printf 'ext4\\n'
+        ;;
       mmcblk0p4) [ "${T586_MISSING_P4:-0}" = 1 ] || printf 'ext4\\n' ;;
     esac
     ;;
@@ -223,6 +263,7 @@ url=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -O) output=$2; shift 2 ;;
+    -O-*) output=-; shift ;;
     -q) shift ;;
     *) url=$1; shift ;;
   esac
@@ -230,6 +271,8 @@ done
 body=
 case "$url" in
   *.rootfs.bmap) body=$T586_BMAP ;;
+  *.rootfs.squashfs.manifest) body=${T586_MANIFEST:-} ;;
+  *.rootfs.squashfs) body=${T586_SQUASHFS_PAYLOAD:-} ;;
   *) body= ;;
 esac
 if [ -n "${T586_FLIP_LOWER_MOUNTINFO:-}" ]; then
@@ -262,11 +305,12 @@ exec /bin/dd "$@"
     "mount": """#!/bin/sh
 printf 'mount %s\\n' "$*" >> "$ALBOX_TRACE"
 options=
+fstype=ext4
 src=
 dst=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    -t) shift 2 ;;
+    -t) fstype=$2; shift 2 ;;
     -o) options=$2; shift 2 ;;
     -*) shift ;;
     *)
@@ -288,9 +332,9 @@ case ",$options," in
           ;;
       esac
     done < "$ALBOX_MOUNTS"
-    if [ "${T586_OWN_MOUNT:-0}" = 1 ] && [ "${4:-}" = "${ALBOX_INACTIVE_MNT:-}" ]; then
-      printf '%s %s ext4 %s 0 0\\n' \
-        "$ALBOX_DEV/mmcblk0p${T586_INACTIVE_PART:-3}" "$ALBOX_INACTIVE_MNT" "$options" >> "$ALBOX_MOUNTS"
+    if [ "${T586_OWN_MOUNT:-0}" = 1 ] && [ "$dst" = "${ALBOX_INACTIVE_MNT:-}" ]; then
+      printf '%s %s %s %s 0 0\\n' \
+        "$ALBOX_DEV/mmcblk0p${T586_INACTIVE_PART:-3}" "$ALBOX_INACTIVE_MNT" "$fstype" "$options" >> "$ALBOX_MOUNTS"
     fi
     if [ -n "${T586_LATE_MOUNT:-}" ]; then
       printf '%s /mnt/late ext4 ro 0 0\\n' "$T586_LATE_MOUNT" >> "$ALBOX_MOUNTS"
@@ -305,6 +349,17 @@ exit 0
     "umount": """#!/bin/sh
 printf 'umount %s\\n' "$*" >> "$ALBOX_TRACE"
 [ "${T586_FAIL_UMOUNT:-0}" = 0 ] || exit 1
+target=
+for arg in "$@"; do
+  case "$arg" in
+    -*) continue ;;
+    *) target=$arg ;;
+  esac
+done
+if [ -n "$target" ] && [ -f "${ALBOX_MOUNTS:-}" ]; then
+  tmp_m="${ALBOX_MOUNTS}.tmp.$$"
+  awk -v t="$target" '$2 != t' "$ALBOX_MOUNTS" > "$tmp_m" && mv "$tmp_m" "$ALBOX_MOUNTS"
+fi
 exit 0
 """,
     "sync": """#!/bin/sh
@@ -356,6 +411,7 @@ exec /bin/mv "$@"
 printf 'cmp %s\\n' "$*" >> "$ALBOX_TRACE"
 if [ "${T586_FAIL_POST_CMP:-0}" = 1 ]; then
   case "$*" in
+    *albox-slot-boot.env*) ;;
     *albox-slot*) exit 1 ;;
   esac
 fi
@@ -396,6 +452,25 @@ pathlib.Path(mapped_path).write_text("%%d\\n" %% written)
 
 WRITER_SH = """#!/bin/sh
 printf 'writer %s\\n' "$*" >> "$ALBOX_TRACE"
+if [ -n "${T586_BARRIER_READY:-}" ] && [ -n "${T586_BARRIER_RELEASE:-}" ]; then
+  printf 'ready\\n' > "$T586_BARRIER_READY"
+  while [ ! -e "$T586_BARRIER_RELEASE" ]; do :; done
+fi
+if [ "$2" = --compact ]; then
+  if [ "${T586_FAIL_WRITE:-0}" = 1 ]; then
+    printf '0\\n' > "$1"
+    printf '0\\n' > "$4"
+    exit 1
+  fi
+  cat > "$3"
+  if [ "${T586_WRITER_MODE:-ok}" = verify ]; then
+    python3 -c 'import sys; p=sys.argv[1]; d=bytearray(open(p,"rb").read()); d[0]^=1; open(p,"wb").write(d)' "$3"
+  fi
+  n=$(wc -c < "$3" | tr -d ' \\t\\n')
+  printf '%s\\n' "$n" > "$1"
+  printf '%s\\n' "$n" > "$4"
+  exit 0
+fi
 if [ "${T586_FAIL_WRITE:-0}" = 1 ]; then
   printf '%s\\n' @SLOT_BYTES@ > "$1"
   printf '0\\n' > "$4"
@@ -421,7 +496,7 @@ class UpgradeTest(unittest.TestCase):
             for p in sorted((fixture["path"] / "p1").rglob("*")) if p.is_file()
         }
         self.assertEqual(p1_hashes_before, p1_hashes_after)
-        self.assertFalse(any("stage" in line or "cp " in line or "prune" in line for line in self.trace(fixture)))
+        self.assertFalse(any(("stage" in line and ".lock.stage." not in line) or "cp " in line or "prune" in line for line in self.trace(fixture)))
 
     def test_legacy_p1_refused_before_write(self):
         fixture = self.make_case("legacy-p1", active="A", legacy_p1=True)
@@ -554,9 +629,10 @@ class UpgradeTest(unittest.TestCase):
                 continue
             write(directory / "start", "%d\n" % start)
             write(directory / "size", "%d\n" % size)
+        dev_size = 8192 if options.get("squashfs_live") else 4096
         for part in ("mmcblk0", "mmcblk0p1", "mmcblk0p2", "mmcblk0p3", "mmcblk0p4"):
             with open(case / "dev" / part, "wb") as target:
-                target.truncate(4096)
+                target.truncate(dev_size)
                 target.write(b"ACTIVE-SENTINEL" if part == "mmcblk0p2" else b"P4-SENTINEL" if part == "mmcblk0p4" else b"DEVICE-SENTINEL")
         with open(case / "dev/mmcblk0p3", "r+b") as target:
             target.seek(4096)
@@ -688,6 +764,16 @@ class UpgradeTest(unittest.TestCase):
             "T586_ROOT_PART": root_part,
             "T586_ROOT_DEVICE": "mmcblk0p" + root_part,
             "T586_ROOT_TYPE": options.get("active_type", ""),
+            "T586_INACTIVE_TYPE": options.get("inactive_type", ""),
+            "T586_MANIFEST": str(case / "image.rootfs.squashfs.manifest") if options.get("squashfs_live") else "",
+            "T586_SQUASHFS_PAYLOAD": str(case / "image.rootfs.squashfs") if options.get("squashfs_live") else "",
+            "T586_DF_RC": str(options.get("df_rc", "")),
+            "T586_DF_EMPTY": "1" if options.get("df_empty") else "0",
+            "T586_WC_COUNT": str(case / "wc-count"),
+            "T586_WC_EMPTY_CALL": str(options.get("wc_empty_call", "")),
+            "T586_WC_FAIL_NUM_CALL": str(options.get("wc_fail_num_call", "")),
+            "T586_BARRIER_READY": str(options.get("barrier_ready", "")),
+            "T586_BARRIER_RELEASE": str(options.get("barrier_release", "")),
             "T586_BOOT_UUID": BOOT_UUID,
             "T586_A_UUID": A_UUID,
             "T586_B_UUID": B_UUID,
@@ -885,7 +971,7 @@ class UpgradeTest(unittest.TestCase):
                     if p.is_file() and p.name != "albox-slot"
                 }
                 self.assertEqual(p1_other_before, p1_other_after)
-                self.assertFalse(any("stage" in line or "cp " in line or "prune" in line for line in self.trace(fixture)))
+                self.assertFalse(any(("stage" in line and ".lock.stage." not in line) or "cp " in line or "prune" in line for line in self.trace(fixture)))
                 self.assertIn("writer ", "\n".join(self.trace(fixture)))
                 print("PASS live %s->%s: albox-slot selects inactive, other p1 files unchanged, reboot after success" % (active, fixture["inactive"]))
 
@@ -1187,13 +1273,13 @@ class UpgradeTest(unittest.TestCase):
                                      active_type="squashfs", lower_type="squashfs")
             before = self.state(fixture)
             result = self.run_upgrade(fixture, "--test")
-            self.assertEqual(result.returncode, 0, self.output(result))
-            self.assertIn("TEST active=" + active, self.output(result))
+            self.assertNotEqual(result.returncode, 0, self.output(result))
+            self.assertIn("full-card reflash required", self.output(result))
             self.assertEqual(self.state(fixture), before)
             self.assertNotIn("writer ", "\n".join(self.trace(fixture)))
             result = self.run_upgrade(fixture)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("only --test is supported", self.output(result))
+            self.assertIn("full-card reflash required", self.output(result))
             self.assertEqual(self.state(fixture), before)
             self.assertNotIn("writer ", "\n".join(self.trace(fixture)))
             self.assertNotIn("tune2fs ", "\n".join(self.trace(fixture)))
@@ -1209,7 +1295,7 @@ class UpgradeTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, (name, self.output(result)))
             self.assertEqual(self.state(fixture), before)
             self.assertNotIn("writer ", "\n".join(self.trace(fixture)))
-        print("PASS squashfs --test on A/B; live write and bad lower types refused")
+        print("PASS squashfs crossing and bad lower types refused on A/B")
 
     def test_overlay_root_grown_p4_and_wrong_lower_refusals(self):
         for active in ("A", "B"):
@@ -1374,6 +1460,487 @@ class UpgradeTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(expected, self.output(result))
         print("PASS slot-neutral duo upgrade: same arbitrary-name URL A->B and B->A, inactive UUID/label preserved, content checks enforced")
+
+    def make_squashfs_case(self, name, active="A", active_stamp="20261201001348", target_stamp="20261201020000",
+                           prev_stamp=None, orphan_stamp=None, **options):
+        inactive = "B" if active == "A" else "A"
+        url = "http://127.0.0.1:8080/solovox/albox-image-simple-graphics-solovox-z8pro-duo-rootfs-%s-%s.rootfs.squashfs" % (inactive, target_stamp)
+        opts = {
+            "active": active,
+            "url": url,
+            "overlay": True,
+            "grown_data": True,
+            "own_mount": True,
+            "active_type": "squashfs",
+            "lower_type": "squashfs",
+            "inactive_type": options.pop("inactive_type", "squashfs"),
+            "squashfs_live": True,
+            "inactive_stamp": target_stamp,
+        }
+        opts.update(options)
+        fixture = self.make_case(name, **opts)
+        case = fixture["path"]
+        fixture["env"]["T608_FREE_KIB"] = str(options.get("free_kib", 300000))
+        payload = (b"SQUASHFS-PAYLOAD-" + inactive.encode() + b"-" + target_stamp.encode()).ljust(8192, b"S")
+        payload_sha = hashlib.sha256(payload).hexdigest()
+        write(case / "image.rootfs.squashfs", payload)
+        write(
+            case / "image.rootfs.squashfs.manifest",
+            "fstype=squashfs\nbytes=%d\nsha256=%s\nstamp=%s\nslot_bytes=%d\n"
+            % (len(payload), payload_sha, target_stamp, SLOT_BYTES),
+        )
+        fixture["payload"] = payload
+        fixture["active_stamp"] = active_stamp
+        fixture["target_stamp"] = target_stamp
+
+        def seed_boot_tree(root_dir, env_bytes, k_bytes, f_bytes, i_bytes):
+            write(root_dir / "boot/albox-slot-boot.env", env_bytes)
+            write(root_dir / "boot/vmlinuz-6.18.53-ophub", k_bytes)
+            write(root_dir / "boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb", f_bytes)
+            write(root_dir / "boot/albox-overlay-initramfs.cpio.gz", i_bytes)
+
+        active_env = (
+            "albox_kernel=/boot/vmlinuz-6.18.53-ophub\n"
+            "albox_fdt=/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb\n"
+            "albox_initrd=/boot/albox-overlay-initramfs.cpio.gz\n"
+            "albox_bootargs_tail=console=ttyS0,115200 rootwait\n"
+        )
+        ak = ("kernel-active-%s\n" % active).encode()
+        af = ("dtb-active-%s\n" % active).encode()
+        ai = ("initrd-active-%s\n" % active).encode()
+        write(case / "lower/etc/albox-platform/build", active_stamp + "\n")
+        seed_boot_tree(case / "lower", active_env, ak, af, ai)
+        active_slot_dir = case / "p1/slots" / active
+        (case / "p1/slots" / inactive).mkdir(parents=True, exist_ok=True)
+        seed_boot_tree(active_slot_dir / active_stamp, active_env, ak, af, ai)
+        write(active_slot_dir / "stamp", "albox_stamp=%s\n" % active_stamp)
+
+        if prev_stamp:
+            pk = ("kernel-prev-%s\n" % prev_stamp).encode()
+            pf = ("dtb-prev-%s\n" % prev_stamp).encode()
+            pi = ("initrd-prev-%s\n" % prev_stamp).encode()
+            seed_boot_tree(case / "p1/slots" / inactive / prev_stamp, active_env, pk, pf, pi)
+            write(case / "p1/slots" / inactive / "stamp", "albox_stamp=%s\n" % prev_stamp)
+        if orphan_stamp:
+            ok = ("kernel-orphan-%s\n" % orphan_stamp).encode()
+            of = ("dtb-orphan-%s\n" % orphan_stamp).encode()
+            oi = ("initrd-orphan-%s\n" % orphan_stamp).encode()
+            seed_boot_tree(case / "p1/slots" / inactive / orphan_stamp, active_env, ok, of, oi)
+        return fixture
+
+    def _index_trace(self, lines, predicate, start=0):
+        for i in range(start, len(lines)):
+            if predicate(lines[i]):
+                return i
+        return -1
+
+    def _snapshot_p1(self, case):
+        snap = {}
+        p1 = case / "p1"
+        for p in sorted(p1.rglob("*")):
+            rel = str(p.relative_to(p1))
+            if p.is_symlink():
+                snap[rel] = ("symlink", os.readlink(p))
+            elif p.is_file():
+                snap[rel] = ("file", sha256_file(p))
+            elif p.is_dir():
+                snap[rel] = ("dir",)
+        return snap
+
+    def test_squashfs_live_order_ab_and_ba(self):
+        for active in ("A", "B"):
+            with self.subTest(active=active):
+                inactive = "B" if active == "A" else "A"
+                orphan = "20261001000000"
+                fixture = self.make_squashfs_case("sq-live-" + active, active=active, orphan_stamp=orphan)
+                before = self.state(fixture)
+                result = self.run_upgrade(fixture)
+                output = self.output(result)
+                self.assertEqual(result.returncode, 0, output)
+                self.assertIn(
+                    "UPGRADE-OK active=%s selected=%s stamp=%s manifest=" % (active, inactive, fixture["target_stamp"]),
+                    output,
+                )
+                self.assertIn("REBOOT-REQUEST", output)
+                self.assertEqual(fixture["selector"].read_text(), "albox_slot=%s\n" % inactive)
+                self.assertEqual(fixture["inactive_dev"].read_bytes(), fixture["payload"])
+                self.assertEqual(self.state(fixture)["active"], before["active"])
+                self.assertEqual(self.state(fixture)["data"], before["data"])
+                self.assertFalse((fixture["path"] / "p1/slots" / inactive / ".pending").exists())
+                self.assertFalse((fixture["path"] / "p1/slots" / inactive / orphan).exists())
+                self.assertTrue((fixture["path"] / "p1/slots" / inactive / fixture["target_stamp"] / "boot/albox-slot-boot.env").is_file())
+                self.assertEqual(
+                    (fixture["path"] / "p1/slots" / inactive / "stamp").read_text(),
+                    "albox_stamp=%s\n" % fixture["target_stamp"],
+                )
+                leftovers = [p for p in (fixture["path"] / "p1").rglob("*.upgrade.*")]
+                self.assertEqual(leftovers, [])
+                trace = self.trace(fixture)
+                self.assertFalse(any(line.startswith("tune2fs ") for line in trace))
+                idx_pending_mv = self._index_trace(trace, lambda l: l.startswith("mv ") and ".pending" in l)
+                idx_pending_cmp = self._index_trace(trace, lambda l: l.startswith("cmp ") and ".pending" in l, idx_pending_mv + 1)
+                idx_pending_sync = self._index_trace(trace, lambda l: l.startswith("sync"), idx_pending_cmp + 1)
+                idx_writer = self._index_trace(trace, lambda l: l.startswith("writer ") and "--compact" in l, idx_pending_sync + 1)
+                idx_tree_cp = self._index_trace(trace, lambda l: l.startswith("cp ") and fixture["target_stamp"] in l, idx_writer + 1)
+                idx_tree_mv = self._index_trace(trace, lambda l: l.startswith("mv ") and fixture["target_stamp"] in l, idx_tree_cp + 1)
+                idx_tree_sync = self._index_trace(trace, lambda l: l.startswith("sync"), idx_tree_mv + 1)
+                idx_stamp_mv = self._index_trace(trace, lambda l: l.startswith("mv ") and l.endswith("/stamp"), idx_tree_sync + 1)
+                idx_stamp_cmp = self._index_trace(trace, lambda l: l.startswith("cmp ") and "/stamp" in l, idx_stamp_mv + 1)
+                idx_stamp_sync = self._index_trace(trace, lambda l: l.startswith("sync"), idx_stamp_cmp + 1)
+                idx_sel_mv = self._index_trace(trace, lambda l: l.startswith("mv ") and "albox-slot" in l, idx_stamp_sync + 1)
+                idx_sel_cmp = self._index_trace(trace, lambda l: l.startswith("cmp ") and "albox-slot" in l and "albox-slot-boot.env" not in l, idx_sel_mv + 1)
+                idx_sel_sync = self._index_trace(trace, lambda l: l.startswith("sync"), idx_sel_cmp + 1)
+                idx_prune_rm = self._index_trace(trace, lambda l: l.startswith("rm ") and orphan in l, idx_sel_sync + 1)
+                idx_prune_sync = self._index_trace(trace, lambda l: l.startswith("sync"), idx_prune_rm + 1)
+                idx_pend_rm = self._index_trace(trace, lambda l: l.startswith("rm ") and ".pending" in l, idx_prune_sync + 1)
+                idx_pend_sync = self._index_trace(trace, lambda l: l.startswith("sync"), idx_pend_rm + 1)
+                idx_post_umount = self._index_trace(trace, lambda l: l.startswith("umount "), idx_pend_sync + 1)
+                indices = (
+                    idx_pending_mv, idx_pending_cmp, idx_pending_sync,
+                    idx_writer,
+                    idx_tree_cp, idx_tree_mv, idx_tree_sync,
+                    idx_stamp_mv, idx_stamp_cmp, idx_stamp_sync,
+                    idx_sel_mv, idx_sel_cmp, idx_sel_sync,
+                    idx_prune_rm, idx_prune_sync, idx_pend_rm, idx_pend_sync,
+                    idx_post_umount,
+                )
+                self.assertTrue(all(i >= 0 for i in indices), (indices, trace))
+                # Distinct syncs between tree publish and stamp rename (tree-publish sync + stamp pre-rename sync)
+                # and between pending removal and post-selection umount (pending-removal sync).
+                self.assertGreaterEqual(
+                    sum(1 for l in trace[idx_tree_mv + 1:idx_stamp_mv] if l.startswith("sync")),
+                    2,
+                    trace[idx_tree_mv:idx_stamp_mv + 1],
+                )
+                self.assertTrue(
+                    any(l.startswith("sync") for l in trace[idx_pend_rm + 1:idx_post_umount]),
+                    trace[idx_pend_rm:idx_post_umount + 1],
+                )
+
+    def test_squashfs_cut_points_and_post_reboot_recovery(self):
+        orphan = "20261001000000"
+        # Pre-select: fail_stage_cp
+        f_cp = self.make_squashfs_case("sq-cut-stage-cp", orphan_stamp=orphan, fail_stage_cp=1)
+        sel_before = f_cp["selector"].read_bytes()
+        r_cp = self.run_upgrade(f_cp)
+        out_cp = self.output(r_cp)
+        self.assertNotEqual(r_cp.returncode, 0, out_cp)
+        self.assertIn("cannot stage boot asset", out_cp.lower())
+        self.assertEqual(f_cp["selector"].read_bytes(), sel_before)
+        self.assertNotIn("REBOOT-REQUEST", out_cp)
+        self.assertTrue((f_cp["path"] / "p1/slots/B/.pending").is_file())
+        self.assertFalse(any(l.startswith("rm ") and orphan in l for l in self.trace(f_cp)))
+
+        # Pre-select: fail_selector_mv
+        f_mv = self.make_squashfs_case("sq-cut-sel-mv", orphan_stamp=orphan, fail_selector_mv=1)
+        sel_before = f_mv["selector"].read_bytes()
+        r_mv = self.run_upgrade(f_mv)
+        out_mv = self.output(r_mv)
+        self.assertNotEqual(r_mv.returncode, 0, out_mv)
+        self.assertIn("selector", out_mv.lower())
+        self.assertEqual(f_mv["selector"].read_bytes(), sel_before)
+        self.assertNotIn("REBOOT-REQUEST", out_mv)
+        self.assertTrue((f_mv["path"] / "p1/slots/B/.pending").is_file())
+        self.assertFalse(any(l.startswith("rm ") and orphan in l for l in self.trace(f_mv)))
+
+        # Cut 5: pre-seed matching tree + pointer, fail the reused-pointer sync before select_slot
+        f_c5 = self.make_squashfs_case("sq-cut-5", orphan_stamp=orphan)
+        c5_slot = f_c5["path"] / "p1/slots/B"
+        shutil.copytree(f_c5["path"] / "inactive/boot", c5_slot / f_c5["target_stamp"] / "boot")
+        write(c5_slot / "stamp", "albox_stamp=%s\n" % f_c5["target_stamp"])
+        f_c5["env"]["T586_FAIL_SYNC_CALL"] = "4"
+        sel_before = f_c5["selector"].read_bytes()
+        r_c5 = self.run_upgrade(f_c5)
+        self.assertNotEqual(r_c5.returncode, 0, self.output(r_c5))
+        self.assertIn("sync before selector commit failed", self.output(r_c5))
+        self.assertEqual(f_c5["selector"].read_bytes(), sel_before)
+        self.assertNotIn("REBOOT-REQUEST", self.output(r_c5))
+        self.assertTrue((c5_slot / ".pending").is_file())
+        self.assertFalse(any(l.startswith("rm ") and orphan in l for l in self.trace(f_c5)))
+
+        # Cut 6: fail_post_cmp
+        f_c6 = self.make_squashfs_case("sq-cut-6", orphan_stamp=orphan, fail_post_cmp=1)
+        r_c6 = self.run_upgrade(f_c6)
+        out_c6 = self.output(r_c6)
+        self.assertNotEqual(r_c6.returncode, 0, out_c6)
+        self.assertIn("selection may be armed", out_c6)
+        self.assertEqual(f_c6["selector"].read_text(), "albox_slot=B\n")
+        self.assertNotIn("REBOOT-REQUEST", out_c6)
+        self.assertTrue((f_c6["path"] / "p1/slots/B/.pending").is_file())
+        self.assertFalse(any(l.startswith("rm ") and orphan in l for l in self.trace(f_c6)))
+
+        # Cut 7: fail sync after post-selection prune, then carry actual p1 forward into post-reboot recovery
+        f_c7 = self.make_squashfs_case("sq-cut-7", orphan_stamp=orphan)
+        f_ref = self.make_squashfs_case("sq-cut-7-ref", orphan_stamp=orphan)
+        self.assertEqual(self.run_upgrade(f_ref).returncode, 0)
+        ref_syncs = [l for l in self.trace(f_ref) if l.startswith("sync")]
+        f_c7["env"]["T586_FAIL_SYNC_CALL"] = str(len(ref_syncs) - 2)
+        r_c7 = self.run_upgrade(f_c7)
+        self.assertNotEqual(r_c7.returncode, 0, self.output(r_c7))
+        self.assertIn("selection may be armed", self.output(r_c7))
+        self.assertNotIn("REBOOT-REQUEST", self.output(r_c7))
+        self.assertTrue((f_c7["path"] / "p1/slots/B/.pending").is_file())
+
+        # Next-boot recovery: carry forward actual f_c7 p1 state with a remaining orphan simulating interrupted prune
+        f_rec = self.make_squashfs_case(
+            "sq-cut-7-rec", active="B", active_stamp=f_c7["target_stamp"], target_stamp="20261202000000",
+        )
+        shutil.rmtree(f_rec["path"] / "p1")
+        shutil.copytree(f_c7["path"] / "p1", f_rec["path"] / "p1")
+        # Copy newly booted B's active boot bytes to match p1/slots/B/<active_stamp>
+        rec_b = f_rec["path"] / "p1/slots/B"
+        shutil.rmtree(f_rec["path"] / "lower/boot")
+        shutil.copytree(rec_b / f_rec["active_stamp"] / "boot", f_rec["path"] / "lower/boot")
+        shutil.copytree(rec_b / f_rec["active_stamp"] / "boot", rec_b / orphan / "boot")
+        r_rec = self.run_upgrade(f_rec)
+        self.assertEqual(r_rec.returncode, 0, self.output(r_rec))
+        self.assertFalse((rec_b / orphan).exists())
+        self.assertFalse((rec_b / ".pending").exists())
+        rec_trace = self.trace(f_rec)
+        i_rm_orphan = self._index_trace(rec_trace, lambda l: l.startswith("rm ") and orphan in l)
+        i_sync_1 = self._index_trace(rec_trace, lambda l: l.startswith("sync"), i_rm_orphan + 1)
+        i_rm_pend = self._index_trace(
+            rec_trace,
+            lambda l: l.startswith("rm ") and f"slots/{f_rec['active']}/.pending" in l,
+            i_sync_1 + 1,
+        )
+        i_sync_2 = self._index_trace(rec_trace, lambda l: l.startswith("sync"), i_rm_pend + 1)
+        i_next_pend_mv = self._index_trace(rec_trace, lambda l: l.startswith("mv ") and ".pending" in l, i_sync_2 + 1)
+        i_writer = self._index_trace(rec_trace, lambda l: l.startswith("writer ") and "--compact" in l, i_sync_2 + 1)
+        self.assertTrue(
+            all(i >= 0 for i in (i_rm_orphan, i_sync_1, i_rm_pend, i_sync_2, i_next_pend_mv, i_writer)),
+            (i_rm_orphan, i_sync_1, i_rm_pend, i_sync_2, i_next_pend_mv, i_writer, rec_trace),
+        )
+        self.assertGreaterEqual(
+            sum(1 for l in rec_trace[i_rm_pend + 1:i_next_pend_mv] if l.startswith("sync")),
+            2,
+            rec_trace[i_rm_pend:i_next_pend_mv + 1],
+        )
+
+    def test_squashfs_pending_retry_and_malformed(self):
+        prior = "20261101000000"
+        orphan = "20261001000000"
+        f = self.make_squashfs_case("sq-pending-retry", prev_stamp=prior, orphan_stamp=orphan)
+        write(f["path"] / "p1/slots/B/.pending", "prev_stamp=%s\nnew_stamp=%s\n" % (prior, f["target_stamp"]))
+        r = self.run_upgrade(f)
+        self.assertEqual(r.returncode, 0, self.output(r))
+        self.assertTrue((f["path"] / "p1/slots/B" / prior).is_dir())
+        self.assertFalse((f["path"] / "p1/slots/B" / orphan).exists())
+        self.assertFalse((f["path"] / "p1/slots/B/.pending").exists())
+        retry_trace = self.trace(f)
+        i_sel = self._index_trace(retry_trace, lambda l: l.startswith("mv ") and "albox-slot" in l)
+        i_prune = self._index_trace(retry_trace, lambda l: l.startswith("rm ") and orphan in l, i_sel + 1)
+        self.assertTrue(i_sel >= 0 and i_prune > i_sel, (i_sel, i_prune, retry_trace))
+
+        # Malformed .pending with unterminated extra 3rd record
+        f_bad = self.make_squashfs_case("sq-pending-malformed", prev_stamp=prior, orphan_stamp=orphan)
+        write(f_bad["path"] / "p1/slots/B/.pending", "prev_stamp=none\nnew_stamp=%s\nextra=bad" % f_bad["target_stamp"])
+        before = self.state(f_bad)
+        p1_before = self._snapshot_p1(f_bad["path"])
+        r_bad = self.run_upgrade(f_bad)
+        self.assertNotEqual(r_bad.returncode, 0, self.output(r_bad))
+        self.assertEqual(self.state(f_bad), before)
+        self.assertEqual(self._snapshot_p1(f_bad["path"]), p1_before)
+        self.assertFalse(any(l.startswith("writer ") for l in self.trace(f_bad)))
+
+    def test_squashfs_same_stamp_reuse(self):
+        f = self.make_squashfs_case("sq-reuse")
+        slot_b = f["path"] / "p1/slots/B"
+        shutil.copytree(f["path"] / "inactive/boot", slot_b / f["target_stamp"] / "boot")
+        write(slot_b / "stamp", "albox_stamp=%s\n" % f["target_stamp"])
+        r = self.run_upgrade(f)
+        self.assertEqual(r.returncode, 0, self.output(r))
+        trace = self.trace(f)
+        self.assertFalse(any(l.startswith("cp ") for l in trace))
+        self.assertFalse(any(l.startswith("mv ") and f["target_stamp"] in l for l in trace))
+        self.assertFalse(any(l.startswith("mv ") and l.endswith("/stamp") for l in trace))
+        i_writer = self._index_trace(trace, lambda l: l.startswith("writer ") and "--compact" in l)
+        i_p1_rw = self._index_trace(trace, lambda l: l.startswith("mount ") and "rw" in l, i_writer + 1)
+        i_sel = self._index_trace(trace, lambda l: l.startswith("mv ") and "albox-slot" in l, i_p1_rw + 1)
+        self.assertTrue(all(i >= 0 for i in (i_writer, i_p1_rw, i_sel)), (i_writer, i_p1_rw, i_sel, trace))
+        # Must see BOTH the reused-pointer sync before selector commit AND the selector pre-rename sync
+        pre_sel_syncs = [l for l in trace[i_p1_rw + 1:i_sel] if l.startswith("sync")]
+        self.assertGreaterEqual(len(pre_sel_syncs), 2, (pre_sel_syncs, trace[i_p1_rw:i_sel + 1]))
+
+    def test_squashfs_conflicting_stamp_refusal(self):
+        for kind in ("mismatch", "symlink"):
+            with self.subTest(kind=kind):
+                f = self.make_squashfs_case("sq-conflict-" + kind)
+                target = f["path"] / "p1/slots/B" / f["target_stamp"]
+                if kind == "mismatch":
+                    shutil.copytree(f["path"] / "inactive/boot", target / "boot")
+                    write(target / "boot/vmlinuz-6.18.53-ophub", "WRONG-KERNEL\n")
+                else:
+                    outside = f["path"] / "outside-tree"
+                    outside.mkdir(parents=True)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.symlink_to(str(outside))
+                sel_before = f["selector"].read_bytes()
+                p1_before = self._snapshot_p1(f["path"])
+                r = self.run_upgrade(f)
+                out = self.output(r)
+                self.assertNotEqual(r.returncode, 0, out)
+                self.assertIn("conflicting or invalid existing p1 slot tree", out)
+                self.assertEqual(f["selector"].read_bytes(), sel_before)
+                after_snap = {k: v for k, v in self._snapshot_p1(f["path"]).items() if k != "slots/B/.pending"}
+                self.assertEqual(after_snap, p1_before)
+                self.assertNotIn("REBOOT-REQUEST", out)
+
+    def test_squashfs_active_pointer_refusals(self):
+        for kind in ("missing-stamp", "wrong-stamp", "tampered-kernel"):
+            with self.subTest(kind=kind):
+                f = self.make_squashfs_case("sq-active-ref-" + kind)
+                if kind == "missing-stamp":
+                    (f["path"] / "p1/slots/A/stamp").unlink()
+                elif kind == "wrong-stamp":
+                    write(f["path"] / "p1/slots/A/stamp", "albox_stamp=20250101000000\n")
+                else:
+                    write(f["path"] / "p1/slots/A" / f["active_stamp"] / "boot/vmlinuz-6.18.53-ophub", "TAMPERED\n")
+                before = self.state(f)
+                r = self.run_upgrade(f)
+                self.assertNotEqual(r.returncode, 0, self.output(r))
+                self.assertEqual(self.state(f), before)
+                self.assertFalse(any(l.startswith("writer ") for l in self.trace(f)))
+
+    def test_squashfs_size_guard_fails_closed(self):
+        prior = "20261101000000"
+        for kind, env_extra in (
+            ("wc-empty", {"T586_WC_EMPTY_CALL": "1"}),
+            ("wc-fail-num", {"T586_WC_FAIL_NUM_CALL": "1"}),
+            ("df-fail-num", {"T586_DF_RC": "1"}),
+            ("df-empty", {"T586_DF_EMPTY": "1"}),
+        ):
+            with self.subTest(kind=kind):
+                f = self.make_squashfs_case("sq-size-" + kind, prev_stamp=prior)
+                f["env"].update(env_extra)
+                before = self.state(f)
+                p1_before = self._snapshot_p1(f["path"])
+                r = self.run_upgrade(f)
+                self.assertNotEqual(r.returncode, 0, self.output(r))
+                if kind in ("wc-empty", "wc-fail-num"):
+                    self.assertIn("cannot measure active boot assets for pre-write gate", self.output(r))
+                self.assertEqual(self.state(f), before)
+                after_snap = {k: v for k, v in self._snapshot_p1(f["path"]).items() if k != "slots/B/.pending"}
+                self.assertEqual(after_snap, p1_before)
+                self.assertFalse(any(l.startswith("writer ") for l in self.trace(f)))
+
+    def test_squashfs_low_reserve_refusals(self):
+        prior = "20261101000000"
+        # Pre-write coarse shortage: 0 writer calls
+        f_pre = self.make_squashfs_case("sq-low-pre", prev_stamp=prior, free_kib=100000)
+        before = self.state(f_pre)
+        p1_before = self._snapshot_p1(f_pre["path"])
+        r_pre = self.run_upgrade(f_pre)
+        self.assertNotEqual(r_pre.returncode, 0, self.output(r_pre))
+        self.assertIn("insufficient p1 free space", self.output(r_pre))
+        self.assertEqual(self.state(f_pre), before)
+        self.assertEqual(self._snapshot_p1(f_pre["path"]), p1_before)
+        self.assertFalse(any(l.startswith("writer ") for l in self.trace(f_pre)))
+
+        # Post-write shortage: inactive kernel is larger (2 MiB -> 512+256 = 768+ KiB)
+        f_post = self.make_squashfs_case("sq-low-post", prev_stamp=prior, free_kib=132200)
+        write(f_post["path"] / "inactive/boot/vmlinuz-6.18.53-ophub", b"K" * (2 * 1024 * 1024))
+        sel_before = f_post["selector"].read_bytes()
+        prior_ptr_before = (f_post["path"] / "p1/slots/B/stamp").read_bytes()
+        prior_tree_before = {
+            str(p.relative_to(f_post["path"] / "p1/slots/B" / prior)): sha256_file(p)
+            for p in sorted((f_post["path"] / "p1/slots/B" / prior).rglob("*")) if p.is_file()
+        }
+        r_post = self.run_upgrade(f_post)
+        out = self.output(r_post)
+        self.assertNotEqual(r_post.returncode, 0, out)
+        self.assertIn("insufficient p1 free space", out)
+        self.assertEqual(f_post["selector"].read_bytes(), sel_before)
+        self.assertEqual((f_post["path"] / "p1/slots/B/stamp").read_bytes(), prior_ptr_before)
+        prior_tree_after = {
+            str(p.relative_to(f_post["path"] / "p1/slots/B" / prior)): sha256_file(p)
+            for p in sorted((f_post["path"] / "p1/slots/B" / prior).rglob("*")) if p.is_file()
+        }
+        self.assertEqual(prior_tree_after, prior_tree_before)
+        trace = self.trace(f_post)
+        self.assertTrue(any(l.startswith("writer ") and "--compact" in l for l in trace))
+        self.assertFalse(any(l.startswith("mkdir ") and ".upgrade." in l for l in trace))
+
+    def test_squashfs_sigterm_exit_143(self):
+        import signal
+        import time
+
+        # IN_WRITE=1: barrier inside writer --compact
+        f_in = self.make_squashfs_case("sq-term-in-write")
+        ready = f_in["path"] / "barrier.ready"
+        release = f_in["path"] / "barrier.release"
+        f_in["env"]["T586_BARRIER_READY"] = str(ready)
+        f_in["env"]["T586_BARRIER_RELEASE"] = str(release)
+        proc = subprocess.Popen(
+            ["/bin/sh", str(UPGRADE), f_in["url"]],
+            env=f_in["env"], cwd=str(f_in["path"]),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 10.0
+            while not ready.exists() and proc.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(ready.exists(), "writer barrier never fired")
+            proc.send_signal(signal.SIGTERM)
+            release.write_text("go\n")
+            proc.wait(timeout=10)
+        finally:
+            release.write_text("go\n")
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if proc.poll() is None:
+                proc.wait(timeout=5)
+        self.assertEqual(proc.returncode, 143)
+        lock_file = f_in["path"] / "work/.lock"
+        self.assertTrue(lock_file.is_file(), "lock must be retained when killed during IN_WRITE=1")
+        r2 = self.run_upgrade(f_in)
+        self.assertNotEqual(r2.returncode, 0)
+        self.assertIn("abandoned", self.output(r2))
+
+        # IN_WRITE=0: barrier on first sync (after .pending temp is written, IN_WRITE=0)
+        f_out = self.make_squashfs_case("sq-term-outside")
+        ready2 = f_out["path"] / "barrier2.ready"
+        release2 = f_out["path"] / "barrier2.release"
+        orig_sync = f_out["path"] / "bin/sync"
+        orig_sync.write_text(
+            "#!/bin/sh\n"
+            "if [ ! -e '%s' ]; then\n"
+            "  printf 'ready\\n' > '%s'\n"
+            "  while [ ! -e '%s' ]; do :; done\n"
+            "fi\n"
+            "exit 0\n" % (ready2, ready2, release2)
+        )
+        orig_sync.chmod(0o755)
+        proc2 = subprocess.Popen(
+            ["/bin/sh", str(UPGRADE), f_out["url"]],
+            env=f_out["env"], cwd=str(f_out["path"]),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 10.0
+            while not ready2.exists() and proc2.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(ready2.exists(), "IN_WRITE=0 sync barrier never fired")
+            temps_before = list((f_out["path"] / "p1/slots/B").glob(".pending.upgrade.*"))
+            self.assertTrue(temps_before, "expected pending temp file before SIGTERM")
+            proc2.send_signal(signal.SIGTERM)
+            release2.write_text("go\n")
+            proc2.wait(timeout=10)
+        finally:
+            release2.write_text("go\n")
+            try:
+                os.killpg(proc2.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if proc2.poll() is None:
+                proc2.wait(timeout=5)
+        self.assertEqual(proc2.returncode, 143)
+        self.assertFalse((f_out["path"] / "work/.lock").exists(), "lock must be removed when IN_WRITE=0")
+        self.assertEqual(list((f_out["path"] / "p1").rglob("*.upgrade.*")), [])
 
 
 if __name__ == "__main__":
