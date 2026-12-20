@@ -325,13 +325,43 @@ build_slot_payload() {
 	esac
 
 	if [ "$root_type" = squashfs ]; then
-		[ -n "$(read_file etc/albox-platform/build || true)" ] || fail "duo payload build stamp missing"
+		stamp=$(read_file etc/albox-platform/build || true)
+		printf '%s\n' "$stamp" | grep -Eq '^[0-9]{14}$' || fail "duo payload build stamp invalid: ${stamp:-missing}"
 	fi
 	if [ "$root_type" = ext4 ]; then
 		e2fsck -fn "$image" >/dev/null 2>&1 || fail "duo payload filesystem check failed"
 	fi
 
-	rm -f "$deploy/$base.rootfs.gz" "$deploy/$base.rootfs.bmap"
+	rm -f "$deploy/$base.rootfs.gz" "$deploy/$base.rootfs.bmap" \
+		"$deploy/$base.rootfs.squashfs" "$deploy/$base.rootfs.squashfs.manifest"
+	if [ "$root_type" = squashfs ]; then
+		bytes_used=$(unsquashfs -s "$image" | awk '/^Filesystem size / { print $3; exit }')
+		case "$bytes_used" in
+			''|*[!0-9]*) fail "cannot parse squashfs size from $image" ;;
+		esac
+		[ "$bytes_used" -gt 0 ] && [ "$bytes_used" -le "$slot_bytes" ] ||
+			fail "squashfs size $bytes_used out of range (1..$slot_bytes)"
+		dd if="$image" of="$deploy/$base.rootfs.squashfs" bs=1M count=$(( (bytes_used + 1048575) / 1048576 )) status=none
+		truncate -s "$bytes_used" "$deploy/$base.rootfs.squashfs"
+		[ "$(stat -c %s "$deploy/$base.rootfs.squashfs")" -eq "$bytes_used" ] ||
+			fail "compact squashfs size mismatch"
+		sha=$(sha256sum "$deploy/$base.rootfs.squashfs" | awk '{ print $1 }')
+		printf '%s\n' "$sha" | grep -Eq '^[0-9a-f]{64}$' || fail "invalid squashfs sha256: $sha"
+		cat > "$deploy/$base.rootfs.squashfs.manifest" <<EOF
+fstype=squashfs
+bytes=$bytes_used
+sha256=$sha
+stamp=$stamp
+slot_bytes=$slot_bytes
+EOF
+		ln -sfn "$base.rootfs.squashfs" "$deploy/$link.rootfs.squashfs"
+		ln -sfn "$base.rootfs.squashfs.manifest" "$deploy/$link.rootfs.squashfs.manifest"
+		if [ -n "$boot_profile" ]; then
+			printf 'duo-finalize: %s lower ID=%s\n' "$boot_profile" "$lower_id"
+		fi
+		printf 'duo-finalize: slot-neutral squashfs payload %d bytes, manifest deployed\n' "$bytes_used"
+		return 0
+	fi
 	gzip -f -9 -n -c --rsyncable "$image" > "$deploy/$base.rootfs.gz"
 	bmaptool create -o "$deploy/$base.rootfs.bmap" "$image"
 	ln -sfn "$base.rootfs.gz" "$deploy/$link.rootfs.gz"

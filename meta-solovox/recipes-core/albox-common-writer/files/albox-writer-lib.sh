@@ -20,7 +20,14 @@ valid_hex64() {
 }
 
 url_stamp() {
-	printf '%s\n' "${1-}" | sed -n 's/.*-\([0-9]\{14\}\)\.rootfs\.gz$/\1/p'
+	printf '%s\n' "${1-}" | sed -n -e 's/.*-\([0-9]\{14\}\)\.rootfs\.gz$/\1/p' -e 's/.*-\([0-9]\{14\}\)\.rootfs\.squashfs$/\1/p' | head -n 1
+}
+
+manifest_url_for() {
+	case "${1-}" in
+		*.rootfs.squashfs) printf '%s.manifest\n' "$1" ;;
+		*) return 1 ;;
+	esac
 }
 
 bmap_url_for() {

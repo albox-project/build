@@ -68,6 +68,8 @@ cleanup() {
 	[ "$INACTIVE_MOUNTED" = 0 ] || umount "$INACTIVE_MNT" >/dev/null 2>&1 || true
 	[ -z "$NEW_SELECTOR" ] || [ ! -e "$NEW_SELECTOR" ] || rm -f "$NEW_SELECTOR"
 	[ -z "$BMAP" ] || [ ! -e "$BMAP" ] || rm -f "$BMAP" "$BMAP_ZERO"
+	[ -z "${MANIFEST:-}" ] || [ ! -e "$MANIFEST" ] || rm -f "$MANIFEST"
+	[ -z "${SQUASHFS_TMP:-}" ] || [ ! -e "$SQUASHFS_TMP" ] || rm -f "$SQUASHFS_TMP"
 	[ -z "$RANGES" ] || [ ! -e "$RANGES" ] || rm -f "$RANGES"
 }
 trap cleanup EXIT INT TERM
@@ -84,6 +86,13 @@ upgrade_bmap_url_for() {
 	case "$1" in
 		*.gz) printf '%s.bmap\n' "${1%.gz}" ;;
 		*) printf '%s.bmap\n' "$1" ;;
+	esac
+}
+
+is_squashfs_url() {
+	case "${1-}" in
+		*.rootfs.squashfs) return 0 ;;
+		*) return 1 ;;
 	esac
 }
 
@@ -541,6 +550,62 @@ fetch_bmap() {
 	CHECKSUM=$checksum
 }
 
+manifest_validate() {
+	file=$1
+	expected_stamp=$2
+	expected_slot_bytes=$3
+	[ -f "$file" ] && [ -s "$file" ] || return 1
+	fstype=; bytes=; sha256=; stamp=; slot_bytes=; seen=0
+	while IFS= read -r line || [ -n "$line" ]; do
+		case "$line" in
+			fstype=*) [ -z "$fstype" ] || return 1; fstype=${line#fstype=} ;;
+			bytes=*) [ -z "$bytes" ] || return 1; bytes=${line#bytes=} ;;
+			sha256=*) [ -z "$sha256" ] || return 1; sha256=${line#sha256=} ;;
+			stamp=*) [ -z "$stamp" ] || return 1; stamp=${line#stamp=} ;;
+			slot_bytes=*) [ -z "$slot_bytes" ] || return 1; slot_bytes=${line#slot_bytes=} ;;
+			*) return 1 ;;
+		esac
+		seen=$((seen + 1))
+	done < "$file"
+	[ "$seen" -eq 5 ] || return 1
+	[ "$fstype" = squashfs ] || return 1
+	case "$bytes" in ''|*[!0-9]*) return 1 ;; esac
+	case "$slot_bytes" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$slot_bytes" -eq "$expected_slot_bytes" ] || return 1
+	[ "$bytes" -gt 0 ] && [ "$bytes" -le "$slot_bytes" ] || return 1
+	valid_hex64 "$sha256" || return 1
+	printf '%s\n' "$stamp" | grep -Eq '^[0-9]{14}$' || return 1
+	[ "$stamp" = "$expected_stamp" ] || return 1
+	MANIFEST_FSTYPE=$fstype
+	MANIFEST_BYTES=$bytes
+	MANIFEST_SHA256=$sha256
+	MANIFEST_STAMP=$stamp
+	MANIFEST_SLOT_BYTES=$slot_bytes
+	return 0
+}
+
+fetch_manifest() {
+	url=$1
+	expected_stamp=$(url_stamp "$url")
+	[ -n "$expected_stamp" ] || die "URL has no valid 14-digit stamp: $url"
+	manifest_url=$(manifest_url_for "$url") || die "not a squashfs artifact URL: $url"
+	MANIFEST="$WORK/albox-upgrade-$$.manifest"
+	wget -q -O "$MANIFEST" "$manifest_url" || die "manifest fetch failed: $manifest_url"
+	manifest_validate "$MANIFEST" "$expected_stamp" "$SLOT_SIZE_BYTES" || die "invalid manifest: $manifest_url"
+}
+
+verify_squashfs_payload() {
+	url=$1
+	SQUASHFS_TMP="$WORK/albox-upgrade-$$.squashfs"
+	wget -q -O "$SQUASHFS_TMP" "$url" || die "squashfs payload fetch failed: $url"
+	actual_bytes=$(wc -c < "$SQUASHFS_TMP" | tr -d '[:space:]')
+	[ "$actual_bytes" = "$MANIFEST_BYTES" ] || die "squashfs payload size mismatch: got $actual_bytes, manifest $MANIFEST_BYTES"
+	actual_sha=$(sha256sum "$SQUASHFS_TMP" | awk '{ print $1 }')
+	[ "$actual_sha" = "$MANIFEST_SHA256" ] || die "squashfs payload sha256 mismatch: got $actual_sha, manifest $MANIFEST_SHA256"
+	rm -f "$SQUASHFS_TMP"
+	SQUASHFS_TMP=
+}
+
 restore_inactive_identity() {
 	target_label=${SAVED_INACTIVE_LABEL:-rootfs-$INACTIVE_SLOT}
 	if [ -n "$SAVED_INACTIVE_UUID" ]; then
@@ -711,12 +776,22 @@ inspect_p1_selector
 release_p1_if_owned
 
 mkdir -p "$WORK" || die "cannot create work directory: $WORK"
-fetch_bmap "$URL"
-preflight
-
-if [ "$TEST_ONLY" = 1 ]; then
-	echo "TEST active=$ACTIVE_SLOT inactive=$INACTIVE_SLOT url=$URL bmap=$CHECKSUM cid=$CID"
-	exit 0
+if is_squashfs_url "$URL"; then
+	fetch_manifest "$URL"
+	preflight
+	if [ "$TEST_ONLY" = 1 ]; then
+		verify_squashfs_payload "$URL"
+		echo "TEST active=$ACTIVE_SLOT inactive=$INACTIVE_SLOT url=$URL manifest=$MANIFEST_SHA256 bytes=$MANIFEST_BYTES stamp=$MANIFEST_STAMP cid=$CID"
+		exit 0
+	fi
+	die "compact squashfs live upgrade is not supported yet; use --test"
+else
+	fetch_bmap "$URL"
+	preflight
+	if [ "$TEST_ONLY" = 1 ]; then
+		echo "TEST active=$ACTIVE_SLOT inactive=$INACTIVE_SLOT url=$URL bmap=$CHECKSUM cid=$CID"
+		exit 0
+	fi
 fi
 
 [ "$ACTIVE_TYPE" != squashfs ] || die "SquashFS-active upgrades require boot asset staging; only --test is supported"

@@ -501,7 +501,11 @@ def check_grow_data():
 
 def check_overlay_fstab():
     common_inc = (ROOT / "meta-albox/recipes-core/images/albox-image-common.inc").read_text()
-    match = re.search(r"\n\tawk '(.*?)' \"\$fstab\" > \"\$fstab\.overlay\"", common_inc, re.S)
+    match = re.search(
+        r"\n\tawk -v root_type=\"\$\{ALBOX_ROOTFS_FSTYPE\}\" '(.*?)' \"\$fstab\" > \"\$fstab\.overlay\"",
+        common_inc,
+        re.S,
+    )
     assert match is not None, "Overlay fstab awk block missing from albox-image-common.inc"
     expression = match.group(1)
     assert "ROOTFS_POSTPROCESS_COMMAND:append" in common_inc
@@ -509,17 +513,35 @@ def check_overlay_fstab():
     assert "albox_overlay_write_lower_id()" in common_inc
     assert "reproducible_final_image_task" in (ROOT / "poky/meta/classes-recipe/image.bbclass").read_text()
     cases = {
-        "single": ("LABEL=rootfs", "LABEL=rootfs / ext4 noatime,errors=remount-ro 0 1\nLABEL=data /mnt/data ext4 defaults,nodev,nosuid 0 2\n"),
-        "duo-A": ("PARTUUID=abcd1234-02", "PARTUUID=abcd1234-02 / ext4 noatime,errors=remount-ro 0 1\nLABEL=data /mnt/data ext4 defaults,nodev,nosuid 0 2\n"),
-        "duo-B": ("PARTUUID=abcd1234-03", "PARTUUID=abcd1234-03 / ext4 noatime,errors=remount-ro 0 1\nLABEL=data /mnt/data ext4 defaults,nodev,nosuid 0 2\n"),
-        "duo-slot-neutral": ("/dev/root", "/dev/root / ext4 noatime,errors=remount-ro 0 1\nLABEL=data /mnt/data ext4 defaults,nodev,nosuid 0 2\n"),
+        "single": ("ext4", "LABEL=rootfs", "LABEL=rootfs / ext4 noatime,errors=remount-ro 0 1\nLABEL=data /mnt/data ext4 defaults,nodev,nosuid 0 2\n"),
+        "duo-A": ("ext4", "PARTUUID=abcd1234-02", "PARTUUID=abcd1234-02 / ext4 noatime,errors=remount-ro 0 1\nLABEL=data /mnt/data ext4 defaults,nodev,nosuid 0 2\n"),
+        "duo-B": ("ext4", "PARTUUID=abcd1234-03", "PARTUUID=abcd1234-03 / ext4 noatime,errors=remount-ro 0 1\nLABEL=data /mnt/data ext4 defaults,nodev,nosuid 0 2\n"),
+        "duo-slot-neutral": ("ext4", "/dev/root", "/dev/root / ext4 noatime,errors=remount-ro 0 1\nLABEL=data /mnt/data ext4 defaults,nodev,nosuid 0 2\n"),
+        "squashfs": ("squashfs", "/dev/root", "/dev/root / squashfs ro 0 0\nLABEL=data /mnt/data ext4 defaults,nodev,nosuid 0 2\n"),
     }
-    for name, (expected_src, source) in cases.items():
-        result = subprocess.run(["awk", expression], input=source, text=True,
-                                 capture_output=True, check=True).stdout
+    for name, (root_type, expected_src, source) in cases.items():
+        result = subprocess.run(
+            ["awk", "-v", f"root_type={root_type}", expression],
+            input=source,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
         root_line, data_line = result.splitlines()[:2]
-        assert root_line == f"{expected_src} / ext4 noauto,ro 0 0", (name, root_line)
+        assert root_line == f"{expected_src} / {root_type} noauto,ro 0 0", (name, root_line)
         assert data_line == "LABEL=data /mnt/data ext4 defaults,noauto,nodev,nosuid 0 2", (name, data_line)
+    mismatches = (
+        ("squashfs", "/dev/root / ext4 noatime,errors=remount-ro 0 1\nLABEL=data /mnt/data ext4 defaults,nodev,nosuid 0 2\n"),
+        ("ext4", "/dev/root / squashfs ro 0 0\nLABEL=data /mnt/data ext4 defaults,nodev,nosuid 0 2\n"),
+    )
+    for root_type, source in mismatches:
+        bad = subprocess.run(
+            ["awk", "-v", f"root_type={root_type}", expression],
+            input=source,
+            text=True,
+            capture_output=True,
+        )
+        assert bad.returncode != 0, (root_type, source)
     print("PASS MP fstab keeps slot source, sets noauto,ro and derives the lower ID after mtimes")
 
 
@@ -578,6 +600,200 @@ def check_overlay_fixture_rejection():
     print("PASS MP finalizer rejects a missing or malformed A lower ID before publishing")
 
 
+def check_squashfs_payload_and_manifest():
+    assert shutil.which("mksquashfs") and shutil.which("unsquashfs"), (
+        "mksquashfs and unsquashfs are required for compact squashfs proof"
+    )
+    stamp = "20261220120000"
+    work = SCRATCH / "squashfs-work"
+    shutil.rmtree(work, ignore_errors=True)
+    tree = work / "rootfs"
+    (tree / "etc/albox-platform").mkdir(parents=True)
+    (tree / "etc/albox-platform/rootfs-layout").write_text("duo\n")
+    (tree / "etc/albox-platform/build").write_text(stamp + "\n")
+    (tree / "etc/fstab").write_text(
+        "/dev/root / squashfs ro 0 0\n"
+        "LABEL=data /mnt/data ext4 defaults 0 0\n"
+        "LABEL=boot /boot ext4 ro 0 0\n"
+    )
+    sqsh = work / "slot.squashfs"
+    subprocess.run(
+        ["mksquashfs", str(tree), str(sqsh), "-comp", "gzip", "-noappend", "-quiet"],
+        check=True,
+    )
+    raw_size = sqsh.stat().st_size
+    with open(sqsh, "r+b") as fh:
+        fh.truncate(SLOT_BYTES)
+
+    deploy = work / "deploy"
+    deploy.mkdir(parents=True)
+    layout_cls = (ROOT / "meta-solovox/classes/solovox-layout-image.bbclass").read_text()
+    link_match = re.search(r'^ALBOX_ROOTFS_PAYLOAD_LINK_NAME\s*=\s*"([^"]+)"', layout_cls, re.M)
+    assert link_match is not None, "ALBOX_ROOTFS_PAYLOAD_LINK_NAME missing from solovox-layout-image.bbclass"
+    fn_match = re.search(r"^albox_publish_duo_payloads\(\)\s*\{\n(.*?)\n\}", layout_cls, re.M | re.S)
+    assert fn_match is not None, "albox_publish_duo_payloads() missing from solovox-layout-image.bbclass"
+    fn_body = "\n".join(
+        line for line in fn_match.group(1).splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    fn_body = re.sub(r"\\\n\s*", " ", fn_body)
+    payload_calls = [
+        line.strip() for line in fn_body.splitlines()
+        if re.match(r'^sh\s+"\$script"\s+payload\s+', line.strip())
+    ]
+    assert len(payload_calls) == 1, f"expected one payload call in albox_publish_duo_payloads(), got {payload_calls}"
+    import shlex
+    call_args = shlex.split(payload_calls[0])
+    assert call_args[6:11] == [
+        "${ALBOX_ROOTFS_PAYLOAD_LINK_NAME}${IMAGE_VERSION_SUFFIX}",
+        "${ALBOX_ROOTFS_PAYLOAD_LINK_NAME}",
+        "${ALBOX_SLOT_SIZE_BYTES}",
+        "${ALBOX_OVERLAY_PAYLOAD_PROFILE}",
+        "${ALBOX_ROOTFS_FSTYPE}",
+    ], f"unexpected payload call args: {call_args}"
+    link_name = (
+        link_match.group(1)
+        .replace("${IMAGE_BASENAME}", "albox-image-graphics")
+        .replace("${MACHINE}", "solovox-z8pro")
+    )
+    assert link_name == "albox-image-graphics-solovox-z8pro-duo-rootfs", link_name
+    assert "-A-" not in link_name and "-B-" not in link_name, link_name
+    base = f"{link_name}-{stamp}"
+    import os
+    env = dict(os.environ)
+    env["PATH"] = "/usr/sbin:/sbin:" + env.get("PATH", "")
+    subprocess.run(
+        ["sh", str(HELPER), "payload", str(sqsh), str(deploy), str(work),
+         base, link_name, str(SLOT_BYTES), "", "squashfs"],
+        check=True,
+        env=env,
+    )
+
+    artifact = deploy / (base + ".rootfs.squashfs")
+    manifest = deploy / (base + ".rootfs.squashfs.manifest")
+    assert artifact.is_file() and manifest.is_file(), "missing squashfs artifact or manifest"
+    assert not (deploy / (base + ".rootfs.gz")).exists(), "unexpected .rootfs.gz"
+    assert not (deploy / (base + ".rootfs.bmap")).exists(), "unexpected .rootfs.bmap"
+
+    actual_size = artifact.stat().st_size
+    actual_sha = sha256(artifact)
+    fields = dict(line.split("=", 1) for line in manifest.read_text().strip().splitlines())
+    assert set(fields.keys()) == {"fstype", "bytes", "sha256", "stamp", "slot_bytes"}, fields
+    assert fields["fstype"] == "squashfs", fields
+    assert int(fields["bytes"]) == actual_size and 0 < actual_size <= raw_size, (fields["bytes"], actual_size, raw_size)
+    sqsh_info = subprocess.run(["unsquashfs", "-s", str(artifact)], text=True, capture_output=True, check=True).stdout
+    assert "Filesystem size %d bytes" % actual_size in sqsh_info, sqsh_info
+    assert fields["sha256"] == actual_sha, (fields["sha256"], actual_sha)
+    assert fields["stamp"] == stamp, fields
+    assert int(fields["slot_bytes"]) == SLOT_BYTES, fields
+    assert (deploy / (link_name + ".rootfs.squashfs")).resolve().name == artifact.name
+    assert (deploy / (link_name + ".rootfs.squashfs.manifest")).resolve().name == manifest.name
+
+    # Verify manifest_validate, url_stamp, manifest_url_for and safe_url_ok reject mutations.
+    writer_lib = ROOT / "meta-solovox/recipes-core/albox-common-writer/files/albox-writer-lib.sh"
+    upgrade_sh = ROOT / "meta-solovox/recipes-core/albox-upgrade/files/albox-upgrade"
+    good_text = manifest.read_text()
+    probe = (
+        ". '%s'\n"
+        "eval \"$(sed -n '/^safe_url_ok()/,/^}/p' '%s')\"\n"
+        "eval \"$(sed -n '/^manifest_validate()/,/^}/p' '%s')\"\n"
+        "case \"$1\" in\n"
+        "  manifest) manifest_validate \"$2\" \"$3\" \"$4\" ;;\n"
+        "  url) safe_url_ok \"$2\" ;;\n"
+        "  stamp) test \"$(url_stamp \"$2\")\" = \"$3\" ;;\n"
+        "esac\n"
+    ) % (writer_lib, upgrade_sh, upgrade_sh)
+
+    good_file = work / "good.manifest"
+    good_file.write_text(good_text)
+    ok = subprocess.run(["sh", "-c", probe, "probe", "manifest", str(good_file), stamp, str(SLOT_BYTES)])
+    assert ok.returncode == 0, "valid manifest rejected"
+
+    mutations = {
+        "bad-bytes-zero": good_text.replace("bytes=%d" % actual_size, "bytes=0"),
+        "bad-bytes-over": good_text.replace("bytes=%d" % actual_size, "bytes=%d" % (SLOT_BYTES + 1)),
+        "bad-sha": good_text.replace(actual_sha, "deadbeef"),
+        "bad-stamp": good_text.replace("stamp=%s" % stamp, "stamp=20261220120001"),
+        "bad-fstype": good_text.replace("fstype=squashfs", "fstype=ext4"),
+        "truncated": "\n".join(good_text.splitlines()[:3]) + "\n",
+    }
+    for name, content in mutations.items():
+        mut = work / (name + ".manifest")
+        mut.write_text(content)
+        res = subprocess.run(["sh", "-c", probe, "probe", "manifest", str(mut), stamp, str(SLOT_BYTES)])
+        assert res.returncode != 0, "mutation %s was accepted" % name
+
+    good_url = "http://192.0.2.1/%s.rootfs.squashfs" % base
+    assert subprocess.run(["sh", "-c", probe, "probe", "url", good_url]).returncode == 0
+    assert subprocess.run(["sh", "-c", probe, "probe", "stamp", good_url, stamp]).returncode == 0
+    for bad_url in (
+        "http://192.0.2.1/../%s.rootfs.squashfs" % base,
+        "https://192.0.2.1/%s.rootfs.squashfs" % base,
+        "http://192.0.2.1/%s.rootfs.squashfs?x=1" % base,
+    ):
+        assert subprocess.run(["sh", "-c", probe, "probe", "url", bad_url]).returncode != 0, bad_url
+
+    # Run the real albox-upgrade CLI against the disposable mocked-device fixture.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "test_albox_upgrade",
+        ROOT / "meta-solovox/recipes-core/albox-upgrade/tests/test_albox_upgrade.py",
+    )
+    upgrade_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(upgrade_mod)
+    tc = upgrade_mod.UpgradeTest("runTest")
+    sqsh_url = "http://127.0.0.1:8080/solovox/%s.rootfs.squashfs" % base
+
+    def run_cli_case(name, manifest_body, url=sqsh_url, test_only=True):
+        fixture = tc.make_case("c1-" + name, active="A", url=url)
+        selector_path = fixture["selector"]
+        before_selector = selector_path.read_bytes()
+        mock_manifest = fixture["path"] / "c1.manifest"
+        mock_manifest.write_text(manifest_body)
+        mock_wget = fixture["path"] / "bin/wget"
+        mock_wget.write_text(
+            "#!/bin/sh\n"
+            "out=; url=\n"
+            "while [ $# -gt 0 ]; do\n"
+            "  case \"$1\" in\n"
+            "    -O) out=$2; shift 2 ;;\n"
+            "    -q) shift ;;\n"
+            "    *) url=$1; shift ;;\n"
+            "  esac\n"
+            "done\n"
+            "case \"$url\" in\n"
+            "  '%s') cp '%s' \"$out\" ;;\n"
+            "  '%s') cp '%s' \"$out\" ;;\n"
+            "  *) exit 1 ;;\n"
+            "esac\n" % (sqsh_url + ".manifest", mock_manifest, sqsh_url, artifact)
+        )
+        mock_wget.chmod(0o755)
+        res = tc.run_upgrade(fixture, "--test") if test_only else tc.run_upgrade(fixture)
+        assert selector_path.read_bytes() == before_selector, "%s mutated selector" % name
+        out = (res.stdout or "") + (res.stderr or "")
+        assert "UPGRADE: writing" not in out, "%s invoked writer: %s" % (name, out)
+        leftovers = list((fixture["path"] / "work").glob("albox-upgrade-*")) if (fixture["path"] / "work").exists() else []
+        assert not leftovers, "%s left temp files: %s" % (name, leftovers)
+        return res, out
+
+    res, out = run_cli_case("valid-test", good_text)
+    assert res.returncode == 0 and out.startswith("TEST "), (res.returncode, out)
+    for name, body, expected in (
+        ("bad-size", good_text.replace("bytes=%d" % actual_size, "bytes=%d" % (actual_size + 1)), "size mismatch"),
+        ("bad-sha", good_text.replace(actual_sha, "0" * 64), "sha256 mismatch"),
+        ("bad-stamp", good_text.replace("stamp=%s" % stamp, "stamp=20261220120001"), "invalid manifest"),
+        ("bad-fstype", good_text.replace("fstype=squashfs", "fstype=ext4"), "invalid manifest"),
+        ("truncated", "\n".join(good_text.splitlines()[:3]) + "\n", "invalid manifest"),
+    ):
+        res, out = run_cli_case(name, body)
+        assert res.returncode != 0 and expected in out, (name, res.returncode, out)
+    res, out = run_cli_case("unsafe-url", good_text, url="http://127.0.0.1:8080/../%s.rootfs.squashfs" % base)
+    assert res.returncode != 0 and "unsafe HTTP URL" in out, (res.returncode, out)
+    res, out = run_cli_case("live-refused", good_text, test_only=False)
+    assert res.returncode != 0 and "compact squashfs live upgrade is not supported yet; use --test" in out, (res.returncode, out)
+    print("PASS squashfs payload: compact %d bytes, manifest/hash match, CLI --test/refusal/selector-invariance verified" % actual_size)
+
+
 def main():
     SCRATCH.mkdir(parents=True, exist_ok=True)
     check_geometry()
@@ -588,6 +804,7 @@ def main():
     check_grow_data()
     check_overlay_fstab()
     check_lower_id_hash()
+    check_squashfs_payload_and_manifest()
     return 0
 
 
