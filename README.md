@@ -254,14 +254,28 @@ URL timestamp and the p2 file is still present.
 
 The duo layout (`ALBOX_ROOTFS_LAYOUT = "duo"`, the Solovox default) installs
 `albox-upgrade` instead of `albox-flash`. It runs on the live system, not in the
-RAM initramfs, and uses the same `albox-common-writer` bmap-aware writer. Fetch the
-slot-neutral stamped payload (`<image>-solovox-z8pro-duo-rootfs-<14-digit-stamp>.rootfs.gz`,
-or any safe `http://` URL serving it with a matching `.bmap`); `albox-upgrade`
-detects the active slot automatically, writes the inactive slot, and preserves
-the inactive partition's existing ext4 UUID and label (falling back to a random
-UUID only if the partition had no readable ext4 UUID):
+RAM initramfs, and uses the same `albox-common-writer` bmap-aware writer. Two
+slot-neutral stamped payload pairs are published over safe `http://` URLs:
+
+- **Default duo `albox-image-graphics` (squashfs):** compact
+  `<image>-solovox-z8pro-duo-rootfs-<14-digit-stamp>.rootfs.squashfs` with a
+  matching `.manifest` (no outer gzip or `.bmap`, and no `tune2fs` UUID/label
+  restore).
+- **Ext4 duo images (`albox-image-essential`, `albox-image-simple-graphics`):**
+  `<image>-solovox-z8pro-duo-rootfs-<14-digit-stamp>.rootfs.gz` with a matching
+  `.bmap`; `albox-upgrade` preserves the inactive partition's existing ext4 UUID
+  and label (falling back to a random UUID only if the partition had no readable
+  ext4 UUID).
+
+Mixed ext4<->squashfs online upgrades are refused before any write and require a
+full-card reflash:
 
 ```sh
+# Default duo albox-image-graphics (squashfs)
+albox-upgrade http://10.21.50.2:8080/solovox-z8pro/albox-image-graphics-solovox-z8pro-duo-rootfs-<14-digit-stamp>.rootfs.squashfs
+albox-upgrade --test <same-url>
+
+# Ext4 duo images (albox-image-essential, albox-image-simple-graphics)
 albox-upgrade http://10.21.50.2:8080/solovox-z8pro/<stamped>-duo-rootfs-<14-digit-stamp>.rootfs.gz
 albox-upgrade --test <same-url>
 ```
@@ -287,16 +301,26 @@ missing CID, a wrong disk ID, a mounted target, wrong partition PARTUUIDs or
 geometry, invalid bmap ranges, and an inactive image whose layout, build stamp,
 `/dev/root` fstab, or MP lower ID (`duo-<hash>`) is invalid.
 
-After fetching and validating the bmap, the shared writer streams all 2 GiB of
-input but writes and hashes only mapped blocks on the inactive partition,
-verifies `ext4`, and restores the inactive partition's saved ext4 UUID and label
-via `tune2fs`. The inactive root is mounted `ro` to confirm its stamps and
-validate `/boot/albox-slot-boot.env` and its referenced boot assets inside the
-inactive rootfs. Only then is `/albox-slot` on p1 atomically replaced
-(`albox_slot=A` or `albox_slot=B`) and read back, followed by `sync` and a single
-`REBOOT-REQUEST`. No boot assets are copied or pruned on p1; p1 holds only
-`/boot.scr` and `/albox-slot`. An old extlinux-only p1 is refused before any
-write and requires a full-card reflash. The exact-size
+For **ext4 duo images**, after fetching and validating the bmap, the shared
+writer streams all 2 GiB of input but writes and hashes only mapped blocks on
+the inactive partition, verifies `ext4`, and restores the inactive partition's
+saved ext4 UUID and label via `tune2fs`. The inactive root is mounted `ro` to
+confirm its stamps and validate `/boot/albox-slot-boot.env` and its referenced
+boot assets inside the inactive rootfs. No boot assets are copied or pruned on
+p1 for ext4 upgrades; p1 holds only `/boot.scr` and `/albox-slot`.
+
+For **squashfs duo images** (default `albox-image-graphics`), the shared writer
+streams the compact `.rootfs.squashfs` payload using its validated `.manifest`
+(no bmap or `tune2fs` UUID/label restore), performs compact read-back and
+SHA-256 verification, mounts the inactive root `ro` to check its stamps, and
+stages `/slots/<slot>/<stamp>/boot` on p1 before replacing `/albox-slot`. After
+selector replacement is verified, old trees under `/slots/<slot>` are pruned
+and the `.pending` marker is removed.
+
+In both cases, `/albox-slot` on p1 is atomically replaced (`albox_slot=A` or
+`albox_slot=B`) and read back, followed by `sync` and a single
+`REBOOT-REQUEST`. An old extlinux-only p1 is refused before any write and
+requires a full-card reflash. The exact-size
 preflight still refuses any p1 that is not 512 MiB, so a 128 MiB card needs the
 full reflash described above before it can keep taking online upgrades.
 
@@ -395,6 +419,11 @@ duo and single stamps and their SHA-256 hashes).
    apply the slot-neutral payload (any safe `http://` URL works):
 
    ```sh
+   # Default duo albox-image-graphics (squashfs)
+   albox-upgrade --test http://10.21.50.2:8080/solovox-z8pro/albox-image-graphics-solovox-z8pro-duo-rootfs-<14-digit-stamp>.rootfs.squashfs
+   albox-upgrade http://10.21.50.2:8080/solovox-z8pro/albox-image-graphics-solovox-z8pro-duo-rootfs-<14-digit-stamp>.rootfs.squashfs
+
+   # Ext4 duo images (albox-image-essential, albox-image-simple-graphics)
    albox-upgrade --test http://10.21.50.2:8080/solovox-z8pro/<duo-rootfs-stamped>.rootfs.gz
    albox-upgrade http://10.21.50.2:8080/solovox-z8pro/<duo-rootfs-stamped>.rootfs.gz
    ```

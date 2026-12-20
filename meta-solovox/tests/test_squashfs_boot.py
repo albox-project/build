@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unprivileged stub checks for proof-only ext4 p1 boot staging."""
+"""Unprivileged stub checks for squashfs duo ext4 p1 boot staging."""
 import os
 import pathlib
 import struct

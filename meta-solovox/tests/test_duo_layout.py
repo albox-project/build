@@ -602,7 +602,7 @@ def check_overlay_fixture_rejection():
 
 def check_squashfs_payload_and_manifest():
     assert shutil.which("mksquashfs") and shutil.which("unsquashfs"), (
-        "mksquashfs and unsquashfs are required for compact squashfs proof"
+        "mksquashfs and unsquashfs are required for compact squashfs payload"
     )
     stamp = "20261220120000"
     work = SCRATCH / "squashfs-work"
@@ -744,8 +744,8 @@ def check_squashfs_payload_and_manifest():
     tc = upgrade_mod.UpgradeTest("runTest")
     sqsh_url = "http://127.0.0.1:8080/solovox/%s.rootfs.squashfs" % base
 
-    def run_cli_case(name, manifest_body, url=sqsh_url, test_only=True):
-        fixture = tc.make_case("c1-" + name, active="A", url=url)
+    def run_cli_case(name, manifest_body, url=sqsh_url, test_only=True, active_type="squashfs", overlay=True, lower_type="squashfs"):
+        fixture = tc.make_case("c1-" + name, active="A", url=url, overlay=overlay, active_type=active_type, lower_type=lower_type)
         selector_path = fixture["selector"]
         before_selector = selector_path.read_bytes()
         mock_manifest = fixture["path"] / "c1.manifest"
@@ -789,8 +789,8 @@ def check_squashfs_payload_and_manifest():
         assert res.returncode != 0 and expected in out, (name, res.returncode, out)
     res, out = run_cli_case("unsafe-url", good_text, url="http://127.0.0.1:8080/../%s.rootfs.squashfs" % base)
     assert res.returncode != 0 and "unsafe HTTP URL" in out, (res.returncode, out)
-    res, out = run_cli_case("live-refused", good_text, test_only=False)
-    assert res.returncode != 0 and "compact squashfs live upgrade is not supported yet; use --test" in out, (res.returncode, out)
+    res, out = run_cli_case("live-refused", good_text, test_only=False, active_type="ext4", overlay=False, lower_type="ext4")
+    assert res.returncode != 0 and "ext4-active to squashfs upgrade is not supported; full-card reflash required" in out, (res.returncode, out)
     print("PASS squashfs payload: compact %d bytes, manifest/hash match, CLI --test/refusal/selector-invariance verified" % actual_size)
 
 

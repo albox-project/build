@@ -76,6 +76,9 @@ def check_image_fstype_selection():
     assert "WKS_FILE:solovox-z8pro" not in simple
     assert 'ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"' in graphics
     assert 'IMAGE_FEATURES:remove:solovox-z8pro = "read-only-rootfs"' in graphics
+    assert "proof" not in graphics.lower()
+    assert 'bbfatal "SquashFS rootfs requires duo"' in IMAGE_COMMON.read_text()
+    assert "proof metadata lacks" not in HELPER.read_text()
     fstype_override = override("ALBOX_ROOTFS_FSTYPE:solovox-z8pro", graphics)
     wks_override = override("WKS_FILE:solovox-z8pro", graphics)
     for layout, expected_type, suffix in (
@@ -143,7 +146,7 @@ def check_duo_fstab_hook(append):
     print("duo fstab hook keeps one slot-neutral root/data/boot set; WIC fstab rewrite disabled")
 
 
-def check_proof_wic_parser(layout_inc):
+def check_squashfs_wic_parser(layout_inc):
     # Use the pinned parser that do_image_wic calls, without a build or devices.
     sys.path.insert(0, str(ROOT / "poky/scripts/lib"))
     from wic.ksparser import KickStart, KickStartError
@@ -151,15 +154,15 @@ def check_proof_wic_parser(layout_inc):
     values = {name: variable(name, layout_inc) for name in (
         "ALBOX_SLOT_SIZE_MIB", "ALBOX_DUO_BOOT_SIZE_MIB", "ALBOX_DUO_DATA_SIZE_MIB",
     )}
-    proof = (ROOT / "meta-solovox/wic/solovox-z8pro-duo-squashfs.wks.in").read_text()
+    squash = (ROOT / "meta-solovox/wic/solovox-z8pro-duo-squashfs.wks.in").read_text()
     def render(text):
         for name, value in values.items():
             text = text.replace("${%s}" % name, value)
         return text
 
     with tempfile.TemporaryDirectory() as temp:
-        path = pathlib.Path(temp) / "proof.wks"
-        path.write_text(render(proof))
+        path = pathlib.Path(temp) / "squash.wks"
+        path.write_text(render(squash))
         with patch("wic.ksparser.get_bitbake_var", return_value=None):
             parts = KickStart(str(path)).partitions
         assert len(parts) == 5, len(parts)  # raw-copy SPL is not tabled
@@ -176,7 +179,7 @@ def check_proof_wic_parser(layout_inc):
         with patch("wic.ksparser.get_bitbake_var", return_value=None):
             ext4_parts = KickStart(str(path)).partitions
         assert ext4_parts[2].fstype == "ext4" and ext4_parts[2].label == "rootfs-A"
-        path.write_text(render(proof).replace('--fstype=squashfs',
+        path.write_text(render(squash).replace('--fstype=squashfs',
                                                 '--fstype=squashfs --label rootfs-A', 1))
         try:
             with patch("wic.ksparser.get_bitbake_var", return_value=None):
@@ -307,8 +310,8 @@ def main():
     assert "part /rootfs-B --source rootfs --fstype=squashfs" in squash
     assert "part /boot --fstype=ext4" in squash and "part /mnt/data --fstype=ext4" in squash
     assert "--fstype=squashfs" not in duo_wks
-    check_proof_wic_parser(layout_inc)
-    print("PASS graphics-only proof selection and squashfs A/B WKS; both stamped slot trees, ext4 boot/data and standard WKS")
+    check_squashfs_wic_parser(layout_inc)
+    print("PASS duo graphics squashfs default and squashfs A/B WKS; both stamped slot trees, ext4 boot/data and standard WKS")
     print("duo selector, shared-writer updater, grow-data preflight and MP field-1 rule present")
     return 0
 

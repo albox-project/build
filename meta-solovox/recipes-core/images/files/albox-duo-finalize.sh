@@ -271,8 +271,8 @@ build_boot_partition() {
 	[ -n "$mkimage_bin" ] || fail "missing uboot-mkimage or mkimage"
 
 	if [ "$root_type" = squashfs ]; then
-		grep -Eq '^albox_bootargs_tail=ro rootfstype=squashfs ' "$meta" || fail "proof metadata lacks squashfs rootfstype"
-		grep -Eq '^albox_initrd=/boot/' "$meta" || fail "proof metadata lacks initrd"
+		grep -Eq '^albox_bootargs_tail=ro rootfstype=squashfs ' "$meta" || fail "squashfs metadata lacks squashfs rootfstype"
+		grep -Eq '^albox_initrd=/boot/' "$meta" || fail "squashfs metadata lacks initrd"
 		for slot in A B; do
 			mkdir -p "$stage/slots/$slot/$stamp/boot"
 			cp "$meta" "$stage/slots/$slot/$stamp/boot/albox-slot-boot.env"

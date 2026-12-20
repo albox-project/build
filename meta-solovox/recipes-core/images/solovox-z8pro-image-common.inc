@@ -43,7 +43,7 @@ albox_install_duo_selector() {
 	install -d ${IMAGE_ROOTFS}/boot/extlinux
 	install -m 0644 "${WORKDIR}/extlinux-duo.conf" ${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf
 	if [ "${ALBOX_ROOTFS_FSTYPE}" = squashfs ]; then
-		[ "${ALBOX_ROOTFS_LAYOUT}" = duo ] || bbfatal "SquashFS proof requires duo"
+		[ "${ALBOX_ROOTFS_LAYOUT}" = duo ] || bbfatal "SquashFS rootfs requires duo"
 		sed -i 's/rootfstype=ext4/rootfstype=squashfs/g' ${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf
 	fi
 }
