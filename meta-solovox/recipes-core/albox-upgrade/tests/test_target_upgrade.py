@@ -432,7 +432,7 @@ exit 0
             "df": """#!/bin/sh
 if [ -n "${T608_FREE_KIB:-}" ]; then
   printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'
-  printf 'fixture 100000 100000 %s 100%% %s\\n' "$T608_FREE_KIB" "$2"
+  printf 'fixture 100000 100000 %%s 100%%%% %%s\\n' "$T608_FREE_KIB" "$2"
   exit 0
 fi
 exec %s -L %s %s df "$@"
@@ -969,8 +969,8 @@ exec %s -L %s %s mv "$@"
         overrun_sectors = GROWN_DISK_SECTORS - DATA_START_SECTOR + 8
         scenarios = (
             ("lower-source", {"lower_part": "4"}, "root is not a duo slot"),
-            ("lower-rw", {"lower_opts": "rw,noatime"}, "MP overlay has no read-only ext4 lower mount"),
-            ("lower-duplicate", {"duplicate_lower": True}, "MP overlay has 2 read-only ext4 lower mounts"),
+            ("lower-rw", {"lower_opts": "rw,noatime"}, "MP overlay has no read-only ext4/squashfs lower mount"),
+            ("lower-duplicate", {"duplicate_lower": True}, "MP overlay has invalid read-only ext4/squashfs lower mounts"),
             ("root-lower-unrelated", {"root_lowerdir": "/unrelated"},
              "MP overlay root is not bound to the verified lower mount"),
             ("root-lower-foreign-device", {"root_lowerdir": "/unrelated", "foreign_lower_mount": True},
@@ -1021,6 +1021,7 @@ exec %s -L %s %s mv "$@"
                     write(root_dir / "boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb", "dtb-active-%s\n" % active)
                     write(root_dir / "boot/albox-overlay-initramfs.cpio.gz", "initrd-active-%s\n" % active)
                 write(case / "p1/slots" / active / "stamp", "albox_stamp=%s\n" % PREV_STAMP)
+                (case / "p1/slots" / inactive).mkdir(parents=True, exist_ok=True)
                 result = self.run_upgrade(fixture)
                 output = result.stdout + result.stderr
                 self.assertEqual(result.returncode, 0, output)
