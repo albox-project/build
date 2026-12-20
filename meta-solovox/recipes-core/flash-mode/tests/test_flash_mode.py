@@ -1008,6 +1008,7 @@ class FlashModeTest(unittest.TestCase):
             ("bad-url", ["http://10.21.50.2:8080/no-stamp.rootfs.gz"], {}, "unsafe or unstamped URL"),
             ("unsafe-url", ["http://10.21.50.2:8080/a b-20261201001348.rootfs.gz"], {}, "unsafe or unstamped URL"),
             ("old-suffix", ["http://10.21.50.2:8080/albox-image-simple-graphics-solovox-z8pro.rootfs-20261201001348.p1img.gz"], {}, "unsafe or unstamped URL"),
+            ("squashfs-url", ["http://10.21.50.2:8080/albox-image-graphics-solovox-z8pro.rootfs-20261201001348.rootfs.squashfs"], {}, "squashfs URL is not supported"),
             ("http-404", [URL], {"http": "404"}, None),
             ("bad-bmap", [URL], {"bmap": "badchecksum"}, None),
         ):

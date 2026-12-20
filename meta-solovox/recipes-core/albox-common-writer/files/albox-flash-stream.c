@@ -665,6 +665,110 @@ done:
 	return rc;
 }
 
+static int compact_stream(const char *bytes_path, const char *target_path,
+			  const char *mapped_path, uint64_t expected_size, double interval_sec)
+{
+	static unsigned char buf[STREAM_BUF_SIZE];
+	struct timespec start_ts, now_ts, next_report;
+	uint64_t total_bytes = 0;
+	uint64_t next_sync = 32ULL * 1024 * 1024;
+	int fd = -1;
+	int rc = 1;
+	int saved;
+
+	if (expected_size == 0) {
+		fprintf(stderr, "albox-flash-stream: compact size must be positive\n");
+		return 2;
+	}
+	fd = open(target_path, O_WRONLY);
+	if (fd < 0) {
+		perror("albox-flash-stream: target");
+		return 1;
+	}
+	if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+		perror("albox-flash-stream: signal");
+		goto done;
+	}
+	if (clock_gettime(CLOCK_MONOTONIC, &start_ts) != 0) {
+		perror("albox-flash-stream: clock_gettime");
+		goto done;
+	}
+	next_report = timespec_add(start_ts, interval_sec);
+
+	for (;;) {
+		ssize_t got = read(STDIN_FILENO, buf, sizeof(buf));
+
+		if (got < 0) {
+			if (errno == EINTR)
+				continue;
+			perror("albox-flash-stream: read");
+			goto done;
+		}
+		if (got == 0)
+			break;
+		if ((uint64_t)got > expected_size - total_bytes) {
+			fprintf(stderr, "albox-flash-stream: overlong stream at %llu expected=%llu\n",
+				(unsigned long long)(total_bytes + (uint64_t)got),
+				(unsigned long long)expected_size);
+			errno = EIO;
+			goto done;
+		}
+		if (write_all_at(fd, buf, (size_t)got, total_bytes) != 0) {
+			perror("albox-flash-stream: pwrite");
+			goto done;
+		}
+		total_bytes += (uint64_t)got;
+		if (total_bytes >= next_sync) {
+			if (fdatasync(fd) != 0) {
+				perror("albox-flash-stream: fdatasync");
+				goto done;
+			}
+			next_sync += 32ULL * 1024 * 1024;
+		}
+		if (clock_gettime(CLOCK_MONOTONIC, &now_ts) == 0 && timespec_ge(now_ts, next_report)) {
+			emit_progress(total_bytes, expected_size, &start_ts, &now_ts);
+			while (timespec_ge(now_ts, next_report))
+				next_report = timespec_add(next_report, interval_sec);
+		}
+	}
+	if (total_bytes != expected_size) {
+		fprintf(stderr, "albox-flash-stream: short stream input=%llu expected=%llu\n",
+			(unsigned long long)total_bytes, (unsigned long long)expected_size);
+		errno = EIO;
+		goto done;
+	}
+	if (fsync(fd) != 0) {
+		perror("albox-flash-stream: fsync");
+		goto done;
+	}
+	if (close(fd) != 0) {
+		perror("albox-flash-stream: close");
+		fd = -1;
+		goto done;
+	}
+	fd = -1;
+	if (write_bytes_file(bytes_path, total_bytes) != 0 ||
+	    write_bytes_file(mapped_path, total_bytes) != 0) {
+		perror("albox-flash-stream: byte counters");
+		goto done;
+	}
+	if (clock_gettime(CLOCK_MONOTONIC, &now_ts) != 0)
+		now_ts = start_ts;
+	emit_progress(total_bytes, expected_size, &start_ts, &now_ts);
+	rc = 0;
+
+done:
+	saved = errno;
+	if (rc != 0) {
+		(void)write_bytes_file(bytes_path, total_bytes);
+		(void)write_bytes_file(mapped_path, total_bytes);
+	}
+	if (fd >= 0)
+		(void)close(fd);
+	errno = saved;
+	return rc;
+}
+
 int main(int argc, char **argv)
 {
 	uint64_t expected_size = 0;
@@ -685,6 +789,8 @@ int main(int argc, char **argv)
 			fprintf(stderr, "albox-flash-stream: invalid configuration\n");
 			return 2;
 		}
+		if (strcmp(argv[2], "--compact") == 0)
+			return compact_stream(argv[1], argv[3], argv[4], expected_size, interval_sec);
 		if (getenv("ALBOX_MAPPED_BLOCKS")) {
 			if (parse_u64_env("ALBOX_MAPPED_BLOCKS", &want_mapped) != 0) {
 				fprintf(stderr, "albox-flash-stream: invalid ALBOX_MAPPED_BLOCKS\n");
@@ -694,7 +800,7 @@ int main(int argc, char **argv)
 		return mapped_stream(argv[1], argv[2], argv[3], argv[4],
 				     expected_size, want_mapped, interval_sec);
 	}
-	fprintf(stderr, "usage: %s <stream-bytes-file> [ranges target-device mapped-bytes-file]\n",
+	fprintf(stderr, "usage: %s <stream-bytes-file> [ranges|--compact target-device mapped-bytes-file]\n",
 		argc > 0 ? argv[0] : "albox-flash-stream");
 	return 2;
 }

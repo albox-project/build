@@ -144,6 +144,9 @@ verify_physical_p1_unarmed() {
 arm() {
 	url=$1
 	test_only=$2
+	case "$url" in
+		*.rootfs.squashfs) die "squashfs URL is not supported by single-layout flash-mode: $url" ;;
+	esac
 	url_ok "$url" || die "unsafe or unstamped URL: $url"
 	resolve_root_disk
 	mkdir -p "$WORK" || die "cannot create work directory: $WORK"

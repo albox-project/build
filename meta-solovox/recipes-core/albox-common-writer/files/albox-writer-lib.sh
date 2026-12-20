@@ -279,6 +279,7 @@ verify_slot() {
 	work=$3
 	expected_label=${4-rootfs}
 	expected_uuid=${5-$WRITER_UUID}
+	expected_fstype=${6-ext4}
 	: > "$work/write.detail"
 	while read -r first last chksum; do
 		[ -n "${first:-}" ] || continue
@@ -294,8 +295,8 @@ verify_slot() {
 	done < "$ranges"
 	if [ -z "$expected_label" ] && [ -z "$expected_uuid" ]; then
 		fstype=$(blkid -p -s TYPE -o value "$target" 2>/dev/null) || fstype=
-		if [ "$fstype" != ext4 ]; then
-			writer_step filesystem "$work" "type=${fstype:-none} expected_type=ext4"
+		if [ "$fstype" != "$expected_fstype" ]; then
+			writer_step filesystem "$work" "type=${fstype:-none} expected_type=$expected_fstype"
 			return 1
 		fi
 		return 0
@@ -304,6 +305,166 @@ verify_slot() {
 	uuid=$(blkid -p -s UUID -o value "$target" 2>/dev/null | tr 'A-Z' 'a-z') || uuid=
 	if [ "$label" != "$expected_label" ] || [ "$uuid" != "$expected_uuid" ]; then
 		writer_step filesystem "$work" "label=${label:-none} expected_label=$expected_label uuid=${uuid:-none} expected_uuid=$expected_uuid"
+		return 1
+	fi
+	return 0
+}
+
+write_compact_slot() {
+	url=$1
+	target=$2
+	expected_bytes=$3
+	work=$4
+	case "$expected_bytes" in
+		''|*[!0-9]*|0)
+			writer_step compact-size "$work" "invalid expected_bytes=${expected_bytes:-none}"
+			return 1
+			;;
+	esac
+	for stage in wget writer sync; do
+		printf 'pending\n' > "$work/$stage.status"
+	done
+	printf '0\n' > "$work/gunzip.status"
+	: > "$work/stream.bytes"
+	: > "$work/stream.mapped"
+	: > "$work/write.detail"
+	(
+		wget -q -O- "$url"
+		printf '%s\n' "$?" > "$work/wget.status"
+	) | (
+		ALBOX_IMAGE_SIZE="$expected_bytes" \
+			"$STREAM_HELPER" "$work/stream.bytes" --compact "$target" "$work/stream.mapped"
+		printf '%s\n' "$?" > "$work/writer.status"
+	)
+	stream_bytes=$(status_value "$work/stream.bytes")
+	case "$stream_bytes" in
+		''|*[!0-9]*) stream_bytes=unknown ;;
+	esac
+	writer_rc=$(status_value "$work/writer.status")
+	if [ "$writer_rc" != 0 ]; then
+		writer_step writer "$work" "$(pipeline_detail "$work") expected=$expected_bytes"
+		return 1
+	fi
+	wget_rc=$(status_value "$work/wget.status")
+	if [ "$wget_rc" != 0 ]; then
+		writer_step wget "$work" "$(pipeline_detail "$work") expected=$expected_bytes"
+		return 1
+	fi
+	if [ "$stream_bytes" = unknown ] || [ "$stream_bytes" -lt "$expected_bytes" ]; then
+		writer_step stream-size "$work" "$(pipeline_detail "$work") expected=$expected_bytes"
+		return 1
+	fi
+	if [ "$stream_bytes" -gt "$expected_bytes" ]; then
+		writer_step stream-overlong "$work" "$(pipeline_detail "$work") expected_stream=$expected_bytes"
+		return 1
+	fi
+	mapped_bytes=$(status_value "$work/stream.mapped")
+	if [ "$mapped_bytes" != "$expected_bytes" ]; then
+		writer_step mapped-size "$work" "$(pipeline_detail "$work") expected_mapped=$expected_bytes"
+		return 1
+	fi
+	if sync; then
+		printf '0\n' > "$work/sync.status"
+	else
+		rc=$?
+		printf '%s\n' "$rc" > "$work/sync.status"
+		writer_step sync "$work" "rc=$rc $(pipeline_detail "$work")"
+		return 1
+	fi
+	if blockdev --flushbufs "$target"; then
+		:
+	else
+		rc=$?
+		writer_step flushbufs "$work" "rc=$rc device=$target"
+		return 1
+	fi
+	return 0
+}
+
+verify_compact_slot() {
+	target=$1
+	expected_bytes=$2
+	expected_sha256=$3
+	work=$4
+	mountpoint=${5-}
+	expected_stamp=${6-}
+	: > "$work/write.detail"
+	case "$expected_bytes" in
+		''|*[!0-9]*|0)
+			writer_step compact-size "$work" "invalid expected_bytes=${expected_bytes:-none}"
+			return 1
+			;;
+	esac
+	valid_hex64 "$expected_sha256" || {
+		writer_step hash "$work" "invalid expected_sha256"
+		return 1
+	}
+	if [ -z "$mountpoint" ]; then
+		writer_step mount "$work" "missing mountpoint"
+		return 1
+	fi
+	expected_sha256=$(printf '%s\n' "$expected_sha256" | tr 'A-Z' 'a-z')
+	full_blocks=$((expected_bytes / WRITER_BLOCK_SIZE))
+	rem_bytes=$((expected_bytes % WRITER_BLOCK_SIZE))
+	: > "$work/range.log"
+	: > "$work/range.rem.log"
+	actual=$({
+		rc=0
+		if [ "$full_blocks" -gt 0 ]; then
+			LC_ALL=C dd if="$target" bs="$WRITER_BLOCK_SIZE" count="$full_blocks" 2>"$work/range.log" || rc=$?
+		fi
+		if [ "$rc" = 0 ] && [ "$rem_bytes" -gt 0 ]; then
+			LC_ALL=C dd if="$target" bs=1 skip=$((full_blocks * WRITER_BLOCK_SIZE)) count="$rem_bytes" 2>"$work/range.rem.log" || rc=$?
+		fi
+		printf '%s\n' "$rc" > "$work/range.rc"
+	} | sha256sum | awk '{print $1}')
+	rc=$(status_value "$work/range.rc")
+	if [ "$rc" != 0 ]; then
+		writer_step hash "$work" "bytes=$expected_bytes expected=$expected_sha256 actual=${actual:-none} read_error=yes"
+		return 1
+	fi
+	read_full=0
+	if [ "$full_blocks" -gt 0 ]; then
+		read_full=$(awk '/records in$/ { split($1, a, "+"); print a[1] " " a[2]; found=1 } END { if (!found) print "missing" }' "$work/range.log")
+		if [ "$read_full" != "$full_blocks 0" ]; then
+			writer_step read-size "$work" "expected_blocks=$full_blocks actual_blocks=$read_full"
+			return 1
+		fi
+	fi
+	if [ "$rem_bytes" -gt 0 ]; then
+		read_rem=$(awk '/records in$/ { split($1, a, "+"); print a[1] " " a[2]; found=1 } END { if (!found) print "missing" }' "$work/range.rem.log")
+		if [ "$read_rem" != "$rem_bytes 0" ]; then
+			writer_step read-size "$work" "expected_rem=$rem_bytes actual_rem=$read_rem"
+			return 1
+		fi
+	fi
+	if [ "$actual" != "$expected_sha256" ]; then
+		writer_step hash "$work" "bytes=$expected_bytes expected=$expected_sha256 actual=${actual:-none} read_error=no"
+		return 1
+	fi
+	fstype=$(blkid -p -s TYPE -o value "$target" 2>/dev/null) || fstype=
+	if [ "$fstype" != squashfs ]; then
+		writer_step filesystem "$work" "type=${fstype:-none} expected_type=squashfs"
+		return 1
+	fi
+	mount -t squashfs -o ro "$target" "$mountpoint" || {
+		writer_step mount "$work" "mount rc=$? target=$target"
+		return 1
+	}
+	meta_ok=1
+	build_val=$(cat "$mountpoint/etc/albox-platform/build" 2>/dev/null) || meta_ok=0
+	layout_val=$(cat "$mountpoint/etc/albox-platform/rootfs-layout" 2>/dev/null) || meta_ok=0
+	lower_val=$(cat "$mountpoint/etc/albox-platform/overlay-lower-id" 2>/dev/null) || meta_ok=0
+	umount "$mountpoint" || {
+		writer_step mount "$work" "umount rc=$? mountpoint=$mountpoint"
+		return 1
+	}
+	if [ "$meta_ok" != 1 ] || [ -z "$build_val" ] || [ -z "$layout_val" ] || [ -z "$lower_val" ]; then
+		writer_step metadata "$work" "build=${build_val:-none} layout=${layout_val:-none} lower_id=${lower_val:-none}"
+		return 1
+	fi
+	if [ -n "$expected_stamp" ] && [ "$build_val" != "$expected_stamp" ]; then
+		writer_step build-stamp "$work" "expected=$expected_stamp actual=$build_val"
 		return 1
 	fi
 	return 0
