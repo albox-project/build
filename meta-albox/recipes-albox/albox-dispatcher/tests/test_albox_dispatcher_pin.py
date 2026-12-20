@@ -6,7 +6,7 @@ RECIPE = ROOT / "meta-albox/recipes-albox/albox-dispatcher/albox-dispatcher_0.1.
 
 def test_dispatcher_recipe_pin_and_scope():
     text = RECIPE.read_text()
-    assert 'SRCREV = "056ae161e59839bb85fa515436b999964c51d8e2"' in text
+    assert 'SRCREV = "806346e4b883b7cc84e56116e6f5fa10d79030b3"' in text
     assert 'SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"' in text
     assert 'file://com.albox.system.dispatcher.toml' in text
     assert 'install -m 0644 ${WORKDIR}/com.albox.system.dispatcher.toml' in text

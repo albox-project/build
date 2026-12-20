@@ -14,17 +14,18 @@ SIMPLE = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics.bb"
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
-COMMIT = '1952c56ee77e67584fe1717074abe6e416947962'
+COMMIT = '2448b2fe9d7384ad74eb31036b135d3dfa9dda9b'
 IPC_REV = 'b1ad625239705bd519aaaf1ee21141a031398961'
 
 def test_graphics_image_composition():
 	text = IMAGE.read_text()
 	assert "require recipes-core/images/albox-image-essential.bb" in text
-	for package in ("albox-dispatcher", "albox-compositor", "albox-launcher-fixture", "albox-session-init"):
+	for package in ("albox-dispatcher", "albox-compositor", "albox-launcher", "albox-session-init"):
 		assert package in text
 	assert "albox-" + "man" + "aged-init" not in text
 	assert "inherit albox-spawn-table" in text
 	assert "albox-launcher-sgc" not in text
+	assert "albox-launcher-fixture" not in text
 	assert "fake-registry" not in text
 	print("NO_OLD_LAUNCHER_IN_GRAPHICS PASS")
 
@@ -223,7 +224,7 @@ def test_registry_only_in_graphics_and_build_time_check():
     text = IMAGE.read_text()
     assert 'do_rootfs[depends] += "albox-registry-native:do_populate_sysroot"' in text
     assert 'do_rootfs[vardeps] += "ALBOX_BOOT_LAUNCHER_APP_ID"' in text
-    assert 'ALBOX_BOOT_LAUNCHER_APP_ID ?= "com.albox.app.launcher-fixture"' in text
+    assert 'ALBOX_BOOT_LAUNCHER_APP_ID ?= "com.albox.app.launcher"' in text
     assert 'ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_generate_system_preference; albox_graphics_check_preferences; albox_graphics_check_identities; "' in text
     assert 'albox-registry check --allow-nonroot-owner --apps-root "${IMAGE_ROOTFS}/usr/apps" "${IMAGE_ROOTFS}${sysconfdir}/albox-preference"' in text
     for other in (ESSENTIAL, SIMPLE):
@@ -256,7 +257,7 @@ class HookFatal(Exception):
     pass
 
 
-def run_python_hook(name, root, app_id="com.albox.app.launcher-fixture"):
+def run_python_hook(name, root, app_id="com.albox.app.launcher"):
     from types import SimpleNamespace
     task = _python_hook(name)
     task.__globals__["bb"] = SimpleNamespace(fatal=lambda msg: (_ for _ in ()).throw(HookFatal(msg)))
@@ -274,7 +275,7 @@ def install_manifest(root, app_id, manifest_id=None):
 
 
 def test_system_preference_generation_and_invalid_launchers(tmp_path):
-    default = "com.albox.app.launcher-fixture"
+    default = "com.albox.app.launcher"
     alternate = "com.albox.app.alternate"
     install_manifest(tmp_path, default)
     install_manifest(tmp_path, alternate)
@@ -341,7 +342,7 @@ def test_preference_conflict_rejected_by_rootfs_hook(tmp_path):
     script = tmp_path / "check.sh"
     script.write_text(_check_preferences_function())
     root = tmp_path / "image"
-    install_manifest(root, "com.albox.app.launcher-fixture")
+    install_manifest(root, "com.albox.app.launcher")
     run_python_hook("albox_graphics_generate_system_preference", root)
     pref = root / "etc/albox-preference"
     (pref / "compositor.toml").write_text((COMPOSITOR.parent / "files/compositor-preference.toml").read_text())
@@ -353,3 +354,47 @@ def test_preference_conflict_rejected_by_rootfs_hook(tmp_path):
     result = subprocess.run(["/bin/sh", str(script)], env=env, capture_output=True, text=True)
     assert result.returncode != 0 and "preference declaration check failed" in result.stderr
     print("PREF_DECL_CONFLICT_REJECTED PASS")
+
+
+def test_real_launcher_archive_and_install():
+    import gzip
+    import hashlib
+    import io
+    import tarfile
+
+    directory = ROOT / "meta-albox/recipes-albox/albox-launcher"
+    recipe = (directory / "albox-launcher_0.1.0.bb").read_text()
+    crates = (directory / "albox-launcher-crates.inc").read_text()
+    manifest = tomllib.loads((directory / "files/app.toml").read_text())
+    archive = directory / "files/albox-launcher-0.1.0.tar.gz"
+    assert f'SRC_URI[sha256sum] = "{hashlib.sha256(archive.read_bytes()).hexdigest()}"' in recipe
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(archive.read_bytes()))) as tar:
+        names = tar.getnames()
+        assert "albox-launcher-0.1.0/assets/home-wallpaper.png" in names
+        assert "albox-launcher-0.1.0/data/tiles.toml" in names
+        wallpaper = tar.extractfile("albox-launcher-0.1.0/assets/home-wallpaper.png").read()
+        assert hashlib.sha256(wallpaper).hexdigest() == "54d3f3e8feaea4d2d303daf682b95ee3e2c99ac6217d1f484734be30088b6f16"
+        cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
+        assert 'rev = "7c6b16f751f3d85df135907db172adfd800efb09"' in cargo
+    assert "a0dc945fb85fc88aae085c281f1f33fee6d87487" in recipe
+    assert "file://app.toml" in recipe
+    assert 'SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"' in recipe
+    assert 'SRCREV_FORMAT = "albox-ipc_slint"' in recipe
+    assert 'destsuffix=albox-launcher-${PV}/crates/albox-ipc' in crates
+    assert 'path = "crates/albox-ipc"' in recipe
+    assert manifest["id"] == "com.albox.app.launcher"
+    assert manifest["command"] == "/usr/bin/albox-launcher"
+    assert set(manifest) == {"id", "name", "icon", "command"}
+    assert "${WORKDIR}/app.toml ${D}/usr/apps/com.albox.app.launcher/app.toml" in recipe
+    assert "${S}/assets/home-wallpaper.png ${D}${datadir}/albox-launcher/home-wallpaper.png" in recipe
+    assert "/usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.png" in recipe
+    assert "init.d/albox-launcher" not in recipe and "rc5.d/S91albox-launcher" not in recipe
+
+def test_simple_graphics_launcher_startup_remains_separate():
+    directory = ROOT / "meta-albox/recipes-albox/albox-launcher"
+    common = (directory / "albox-launcher-common.inc").read_text()
+    sgc = (directory / "albox-launcher-sgc_0.1.0.bb").read_text()
+    assert "${S}/data/tiles.toml" in common
+    assert "${sysconfdir}/rc5.d/S91albox-launcher" in sgc
+    assert "albox-launcher-sgc" in (ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics-common.inc").read_text()
+    assert "albox-launcher-fixture" not in IMAGE.read_text()

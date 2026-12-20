@@ -1,0 +1,4 @@
+id = "com.albox.app.launcher"
+name = "Albox Launcher"
+icon = "⌂"
+command = "/usr/bin/albox-launcher"
