@@ -401,6 +401,50 @@ def test_real_launcher_archive_and_install():
     assert "/usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.png" in recipe
     assert "init.d/albox-launcher" not in recipe and "rc5.d/S91albox-launcher" not in recipe
 
+def test_real_launcher_configure_strips_git_lock_sources(tmp_path):
+    import gzip
+    import io
+    import tarfile
+
+    directory = ROOT / "meta-albox/recipes-albox/albox-launcher"
+    archive = directory / "files/albox-launcher-0.1.0.tar.gz"
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(archive.read_bytes()))) as tar:
+        cargo_toml_orig = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
+        cargo_lock_orig = tar.extractfile("albox-launcher-0.1.0/Cargo.lock").read().decode()
+
+    (tmp_path / "Cargo.toml").write_text(cargo_toml_orig)
+    (tmp_path / "Cargo.lock").write_text(cargo_lock_orig)
+
+    def configure_body(path):
+        match = re.search(r"^do_configure:append\(\) \{\n(.*?)^\}", path.read_text(), re.M | re.S)
+        assert match, path
+        return match.group(1)
+
+    script = configure_body(directory / "albox-launcher-common.inc") + "\n" + configure_body(directory / "albox-launcher_0.1.0.bb")
+    env = dict(os.environ, S=str(tmp_path))
+    result = subprocess.run(["/bin/sh", "-ec", script], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+    cargo_toml_new = (tmp_path / "Cargo.toml").read_text()
+    cargo_lock_new = (tmp_path / "Cargo.lock").read_text()
+    assert 'albox-ipc = { path = "crates/albox-ipc" }' in cargo_toml_new
+    assert 'slint = { path = "../slint/api/rs/slint",' in cargo_toml_new
+    assert 'slint-build = { path = "../slint/api/rs/build" }' in cargo_toml_new
+    assert 'source = "git+' not in cargo_lock_new
+
+    orig_lines = cargo_lock_orig.splitlines()
+    new_lines = cargo_lock_new.splitlines()
+    expected_lines = [
+        line for line in orig_lines
+        if not (
+            line.startswith('source = "git+https://github.com/albox-project/albox-ipc?')
+            or line.startswith('source = "git+https://github.com/sg-project/slint?')
+        )
+    ]
+    assert len(new_lines) < len(orig_lines)
+    assert new_lines == expected_lines
+
+
 def test_simple_graphics_launcher_startup_remains_separate():
     directory = ROOT / "meta-albox/recipes-albox/albox-launcher"
     common = (directory / "albox-launcher-common.inc").read_text()

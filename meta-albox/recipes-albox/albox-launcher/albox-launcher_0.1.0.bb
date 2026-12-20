@@ -24,6 +24,7 @@ require albox-launcher-crates.inc
 # launcher's IPC dependency to the separately pinned local source as well.
 do_configure:append() {
     sed -i 's#albox-ipc = { git = "https://github.com/albox-project/albox-ipc", rev = "7c6b16f751f3d85df135907db172adfd800efb09" }#albox-ipc = { path = "crates/albox-ipc" }#' ${S}/Cargo.toml
+    sed -i '/^source = "git+https:\/\/github\.com\/albox-project\/albox-ipc?/d' ${S}/Cargo.lock
 }
 
 # The cargo install also ships the sample client; the board only needs the launcher.
