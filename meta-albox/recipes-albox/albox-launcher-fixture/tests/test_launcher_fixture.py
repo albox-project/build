@@ -402,3 +402,32 @@ def test_smoke_helper_compile_qa_flags_and_no_buildpaths(tmp_path: Path) -> None
     )
     assert red_c.returncode != 0
     print("SMOKE_HELPER_COMPILE_QA PASS")
+
+
+def test_uinput_helper_cli_validation(tmp_path: Path) -> None:
+    helper = tmp_path / "launcher-smoke-input"
+    compile_helper(RECIPE_DIR / "files/launcher-smoke-input.c", helper)
+
+    res = subprocess.run([str(helper), "--bogus"], capture_output=True, text=True)
+    assert res.returncode == 2 and "usage:" in res.stderr
+
+    res = subprocess.run([str(helper), "--hold"], capture_output=True, text=True)
+    assert res.returncode == 2 and "usage:" in res.stderr
+
+    res = subprocess.run([str(helper), "--hold", "relative/dir"], capture_output=True, text=True)
+    assert res.returncode == 2 and "must be an absolute path" in res.stderr
+
+    bad_mode = tmp_path / "cmd-bad-mode"
+    bad_mode.mkdir(mode=0o755)
+    bad_mode.chmod(0o755)
+    res = subprocess.run([str(helper), "--hold", str(bad_mode)], capture_output=True, text=True)
+    assert res.returncode == 2 and "mode must be 0700" in res.stderr
+
+    link_dir = tmp_path / "cmd-link"
+    good_dir = tmp_path / "cmd-good"
+    good_dir.mkdir(mode=0o700)
+    good_dir.chmod(0o700)
+    link_dir.symlink_to(good_dir)
+    res = subprocess.run([str(helper), "--hold", str(link_dir)], capture_output=True, text=True)
+    assert res.returncode == 2 and "must not contain symlinks" in res.stderr
+    print("UINPUT_HELPER_CLI_VALIDATION PASS")

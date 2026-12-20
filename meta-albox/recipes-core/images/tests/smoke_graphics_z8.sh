@@ -10,7 +10,7 @@ CRASH_LOOP_OBSERVE_S=${CRASH_LOOP_OBSERVE_S:-8} NO_START_OBSERVE_S=${NO_START_OB
 FIXTURE_UP_S=${FIXTURE_UP_S:-35} REASON_WAIT_S=${REASON_WAIT_S:-10}
 REAP_WAIT_S=${REAP_WAIT_S:-3} REAP_AFTER_KILL_S=${REAP_AFTER_KILL_S:-1}
 CHORD_WAIT_S=${CHORD_WAIT_S:-120} CONFIRM_WAIT_S=${CONFIRM_WAIT_S:-120}
-STOP_WAIT_S=${STOP_WAIT_S:-5} INPUT_WAIT_S=${INPUT_WAIT_S:-20}
+STOP_WAIT_S=${STOP_WAIT_S:-5} INPUT_WAIT_S=${INPUT_WAIT_S:-20} UINPUT_READY_WAIT_S=${UINPUT_READY_WAIT_S:-8}
 PROBE_CALL_S=${PROBE_CALL_S:-5} ACTIVATE_WAIT_S=${ACTIVATE_WAIT_S:-$FIXTURE_UP_S}
 RUN_ROOT=${RUN_ROOT:-/run} BIN_DIR=${BIN_DIR:-/usr/bin} ETC_DIR=${ETC_DIR:-/etc}
 LAUNCHER_ID=com.albox.app.launcher ALPHA_ID=com.albox.app.alpha-test SECOND_ID=com.albox.app.second-test
@@ -27,10 +27,11 @@ PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}
 RUN_TAG=${RUN_TAG:-graphics-smoke-$$} RUN_DIR=${RUN_DIR:-$RUN_ROOT/$RUN_TAG} DETAILS=${DETAILS:-$RUN_DIR/details}
 LAUNCHER_LOG=${LAUNCHER_LOG:-$RUN_DIR/launcher.log} SCRATCH_TABLE=${SCRATCH_TABLE:-$RUN_DIR/spawn.table}
 INPUT_RIGHT_FILE=$RUN_DIR/input-right INPUT_ENTER_FILE=$RUN_DIR/input-enter
+INPUT_CMD_DIR=$RUN_DIR/input-cmd
 CONFIRM_FILE=${CONFIRM_FILE:-$RUN_DIR/tty-confirm}
 CONTROL=$RUN_ROOT/albox-compositor/control.sock BROKER=$RUN_ROOT/albox/ipc-broker.sock
 SPAWN=$RUN_ROOT/albox-spawn/spawn.sock
-WITNESS_DIR=$RUN_DIR/witness FIXTURE_PID= probe_PID= LEFT=
+WITNESS_DIR=$RUN_DIR/witness FIXTURE_PID= probe_PID= input_PID= UINPUT_DEV= LEFT=
 REPORTED= PLANTED= SEATD_STOCK_WAS_RUNNING=0 RUNTIME_CREATED=0 RUN_DIR_CREATED=0 STACK_STARTED=0 SEAM_EXEC=${SEAM_EXEC:-}
 note(){ printf '%s\n' "$*"; }
 report(){ key=${1%% *}; case " $REPORTED " in *" $key "*) detail "$*" ;; *) REPORTED="$REPORTED $key"; note "$*" ;; esac; }
@@ -164,6 +165,7 @@ start_stack(){
   start_daemon spawn as_root "$BIN_DIR/albox-spawn" --socket "$SPAWN" --table "$SCRATCH_TABLE" --client-uid 1501
  make_db_dir "$RUN_DIR/reg-state/db"
  start_registry "$ETC_DIR/albox-preference" "$RUN_DIR/reg-state/db/registry.db"; wait_registry
+ if uinput_present; then start_uinput_helper; fi
  CONTENT_START_OFFSET=$(log_offset "$RUN_DIR/compositor.log")
  start_daemon compositor as_sys "ALBOX_COMPOSITOR_CONFIG=$ETC_DIR/albox-compositor/compositor-session.toml LIBSEAT_BACKEND=seatd XDG_RUNTIME_DIR=$XDG exec $BIN_DIR/albox-compositor"
  COMP_START=$(now_ms)
@@ -308,6 +310,12 @@ dump_input_diagnostics(){
  else
   note 'DIAG input.log: <missing>'
  fi
+ if [ -s "$RUN_DIR/input.err" ]; then
+  tail -n 40 "$RUN_DIR/input.err" | while IFS= read -r line || [ -n "$line" ]; do note "DIAG input.err: $line"; done
+ fi
+ if [ -s "$LAUNCHER_LOG" ]; then
+  head -n 10 "$LAUNCHER_LOG" | while IFS= read -r line || [ -n "$line" ]; do note "DIAG launcher.log head: $line"; done
+ fi
  if [ -f "$LAUNCHER_LOG" ]; then
   out=$(lines_after "$LAUNCHER_LOG" "${launcher_off:-0}" | tail -n 40)
   if [ -n "$out" ]; then
@@ -353,6 +361,47 @@ dump_input_diagnostics(){
 }
 wait_line_after(){ deadline=$(( $(now_ms) + ${4:-$FIXTURE_UP_S}*1000 )); while [ "$(now_ms)" -lt "$deadline" ]; do line=$(after "$1" "$2" "$3" | head -n1); [ -n "$line" ] && { printf '%s\n' "$line"; return 0; }; sleep .1; done; return 1; }
 uinput_present(){ [ -c /dev/uinput ]; }
+start_uinput_helper(){
+ mkdir -m 0700 "$INPUT_CMD_DIR" || { dump_input_diagnostics; fail 'uinput helper failed: cannot create command dir'; }
+ "$INPUT_PATH" --hold "$INPUT_CMD_DIR" </dev/null >"$RUN_DIR/input.log" 2>"$RUN_DIR/input.err" &
+ input_PID=$!
+ deadline=$(( $(now_ms) + UINPUT_READY_WAIT_S*1000 ))
+ while :; do
+  line=$(grep -E '^READY dev=(event[0-9]+) minor=([0-9]+)$' "$RUN_DIR/input.log" 2>/dev/null | head -n1 || :)
+  if [ -n "$line" ]; then
+   UINPUT_DEV=$(printf '%s\n' "$line" | sed -n 's/^READY dev=\(event[0-9][0-9]*\) minor=[0-9][0-9]*$/\1/p')
+   note "$line"
+   return 0
+  fi
+  if ! is_alive "$input_PID"; then
+   kill_daemon input
+   dump_input_diagnostics
+   fail 'uinput helper failed: exited before READY'
+  fi
+  if [ "$(now_ms)" -ge "$deadline" ]; then
+   kill_daemon input
+   dump_input_diagnostics
+   fail 'uinput helper failed: timed out waiting for READY'
+  fi
+  sleep .05
+ done
+}
+send_uinput_step(){
+ step=$1
+ : > "$INPUT_CMD_DIR/.tmp.$$" && mv "$INPUT_CMD_DIR/.tmp.$$" "$INPUT_CMD_DIR/$step" || { dump_input_diagnostics; fail "uinput helper failed: cannot write $step"; }
+}
+stop_uinput_helper(){
+ [ -n "${input_PID:-}" ] || return 0
+ send_uinput_step 3-quit
+ wait_until_gone "$input_PID" "$STOP_WAIT_S"
+ if is_alive "$input_PID"; then
+  kill_daemon input
+  dump_input_diagnostics
+  fail 'uinput helper did not stop cleanly'
+ fi
+ rc=0; wait "$input_PID" 2>/dev/null || rc=$?; input_PID=
+ [ "$rc" = 0 ] || { dump_input_diagnostics; fail "uinput helper exited nonzero rc=$rc"; }
+}
 send_board_input(){
  if uinput_present; then
   out=$("$INPUT_PATH" 2>&1) || fail "uinput helper failed: $out"
@@ -378,12 +427,39 @@ check_dispatcher_tiles_and_launch(){
  note "DISPATCHER_APP_LIST $ids"
  probe_dispatcher "$RUN_DIR/dispatcher-snapshot" snapshot
  grep -qF "\"$LAUNCHER_ID\"" "$RUN_DIR/dispatcher-snapshot" || fail 'dispatcher snapshot has no launcher'
- send_board_input
- selected=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_TILE_SELECTED id=$SECOND_ID$") || { dump_input_diagnostics; fail 'second tile selection missing'; }
- request=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_DISPATCH_REQUEST op=launch id=$SECOND_ID$") || { dump_input_diagnostics; fail 'launcher dispatch request missing'; }
- selected_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$selected" | head -n1); request_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$request" | head -n1)
- [ -n "$selected_line" ] && [ -n "$request_line" ] && [ "${selected_line%%:*}" -lt "${request_line%%:*}" ] || { dump_input_diagnostics; fail 'tile selection did not precede dispatch request'; }
- wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=$LAUNCHER_ID op=launch id=$SECOND_ID result=ok$" >/dev/null || { dump_input_diagnostics; fail 'dispatcher did not accept launcher launch'; }
+ if uinput_present; then
+  dev_line=$(wait_line_after "$RUN_DIR/compositor.log" 0 "^BOARD_INPUT_DEVICE_ADDED name=\"albox-smoke-keys\" sysname=$UINPUT_DEV keyboard=true$") || { dump_input_diagnostics; fail 'uinput device not discovered by compositor'; }
+  note "$dev_line"
+  comp_right_off=$(log_offset "$RUN_DIR/compositor.log")
+  send_uinput_step 1-right
+  in_right=$(wait_line_after "$RUN_DIR/input.log" 0 '^BOARD_INPUT_KEY key=RIGHT source=uinput$' "$STOP_WAIT_S") || { dump_input_diagnostics; fail 'uinput RIGHT event missing'; }
+  note "$in_right"
+  comp_right=$(wait_line_after "$RUN_DIR/compositor.log" "$comp_right_off" '^BOARD_INPUT_KEY .* evdev=106 ') || { dump_input_diagnostics; fail 'compositor did not receive RIGHT key'; }
+  note "$comp_right"
+  selected=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_TILE_SELECTED id=$SECOND_ID$") || { dump_input_diagnostics; fail 'second tile selection missing'; }
+  note "$selected"
+  comp_enter_off=$(log_offset "$RUN_DIR/compositor.log")
+  send_uinput_step 2-enter
+  in_enter=$(wait_line_after "$RUN_DIR/input.log" 0 '^BOARD_INPUT_KEY key=ENTER source=uinput$' "$STOP_WAIT_S") || { dump_input_diagnostics; fail 'uinput ENTER event missing'; }
+  note "$in_enter"
+  comp_enter=$(wait_line_after "$RUN_DIR/compositor.log" "$comp_enter_off" '^BOARD_INPUT_KEY .* evdev=28 ') || { dump_input_diagnostics; fail 'compositor did not receive ENTER key'; }
+  note "$comp_enter"
+  request=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_DISPATCH_REQUEST op=launch id=$SECOND_ID$") || { dump_input_diagnostics; fail 'launcher dispatch request missing'; }
+  note "$request"
+  selected_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$selected" | head -n1); request_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$request" | head -n1)
+  [ -n "$selected_line" ] && [ -n "$request_line" ] && [ "${selected_line%%:*}" -lt "${request_line%%:*}" ] || { dump_input_diagnostics; fail 'tile selection did not precede dispatch request'; }
+  stop_uinput_helper
+ else
+  send_board_input
+  selected=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_TILE_SELECTED id=$SECOND_ID$") || { dump_input_diagnostics; fail 'second tile selection missing'; }
+  request=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_DISPATCH_REQUEST op=launch id=$SECOND_ID$") || { dump_input_diagnostics; fail 'launcher dispatch request missing'; }
+  selected_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$selected" | head -n1); request_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$request" | head -n1)
+  [ -n "$selected_line" ] && [ -n "$request_line" ] && [ "${selected_line%%:*}" -lt "${request_line%%:*}" ] || { dump_input_diagnostics; fail 'tile selection did not precede dispatch request'; }
+  note "$selected"
+  note "$request"
+ fi
+ disp_launch=$(wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=$LAUNCHER_ID op=launch id=$SECOND_ID result=ok$") || { dump_input_diagnostics; fail 'dispatcher did not accept launcher launch'; }
+ note "$disp_launch"
  p=$(wait_app_pid "$SECOND_PATH") || { dump_input_diagnostics; fail 'second test app did not start'; }
  [ "$(printf '%s\n' "$p" | wc -l)" = 1 ] || { dump_input_diagnostics; fail 'second test app count is not one'; }
  SECOND_PID=$p
@@ -406,13 +482,17 @@ check_dispatcher_tiles_and_launch(){
   dump_input_diagnostics; fail "dispatcher probe failed: activate $SECOND_ID"
  done
  grep -qF '"kind":"reply"' "$RUN_DIR/activate-reply" || { dump_input_diagnostics; fail 'dispatcher activate was refused'; }
- wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=activate id=$SECOND_ID result=ok$" >/dev/null || { dump_input_diagnostics; fail 'dispatcher did not activate second app'; }
- wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_FOCUS.*label=$SECOND_ID" >/dev/null || { dump_input_diagnostics; fail 'compositor focus for second app missing'; }
- wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_PRESENTED.*label=$SECOND_ID" >/dev/null || { dump_input_diagnostics; fail 'compositor presentation for second app missing'; }
+ disp_act=$(wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=activate id=$SECOND_ID result=ok$") || { dump_input_diagnostics; fail 'dispatcher did not activate second app'; }
+ note "$disp_act"
+ comp_focus=$(wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_FOCUS.*label=$SECOND_ID") || { dump_input_diagnostics; fail 'compositor focus for second app missing'; }
+ note "$comp_focus"
+ comp_pres=$(wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_PRESENTED.*label=$SECOND_ID") || { dump_input_diagnostics; fail 'compositor presentation for second app missing'; }
+ note "$comp_pres"
  probe_dispatcher "$RUN_DIR/stop-reply" stop "$SECOND_ID"
  grep -qF '"kind":"reply"' "$RUN_DIR/stop-reply" || { dump_input_diagnostics; fail 'dispatcher stop was refused'; }
  wait_no_app "$SECOND_PATH" || { dump_input_diagnostics; fail 'second app survived dispatcher stop'; }
- wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=stop id=$SECOND_ID result=ok$" >/dev/null || { dump_input_diagnostics; fail 'dispatcher did not stop second app'; }
+ disp_stop=$(wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=stop id=$SECOND_ID result=ok$") || { dump_input_diagnostics; fail 'dispatcher did not stop second app'; }
+ note "$disp_stop"
  report 'APP_STOP_ACTIVATE PASS'; report 'LAUNCHER_DISPATCHER_ONLY PASS'; report 'SECOND_APP_TILE PASS'
 }
 stop_dispatcher_clean(){
@@ -761,7 +841,7 @@ check_clean_stop(){
 cleanup(){
  status=$?; trap - EXIT INT TERM
  if [ -n "${LOCK_PID:-}" ]; then kill_daemon "$LOCK_PID"; fi
- for n in probe probe_app probe_root supervisor dispatcher registry broker compositor spawn seatd; do kill_daemon "$n"; done
+ for n in input probe probe_app probe_root supervisor dispatcher registry broker compositor spawn seatd; do kill_daemon "$n"; done
  if [ "${isolate:-}" = "$RUN_DIR/supervisor" ] && [ -d "$isolate" ]; then
   for n in seatd albox-compositor albox-spawn albox-registry albox-dispatcher albox-ipc-broker; do
    if [ -r "$isolate/$n.pid" ]; then pid=$(cat "$isolate/$n.pid"); is_alive "$pid" && signal_process KILL "$pid" || :; fi

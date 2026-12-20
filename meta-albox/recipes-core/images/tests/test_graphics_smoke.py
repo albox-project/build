@@ -654,9 +654,27 @@ def role_compositor():
         listen(os.environ["XDG_RUNTIME_DIR"] + "/x.sock", 0o600)
     sess, error, buf = None, None, b""
     presented = False
+    uinput_right = False
+    uinput_enter = False
+    # Snapshot uinput device discovery once at compositor startup (models libinput udev_assign_seat).
+    if os.path.exists(os.path.join(STATE, "uinput-ready")) and MODE != "uinput_no_device_added":
+        if MODE == "uinput_wrong_event":
+            log('BOARD_INPUT_DEVICE_ADDED name="albox-smoke-keys" sysname=event10 keyboard=true')
+        elif MODE == "uinput_malformed_device_line":
+            log('prefix BOARD_INPUT_DEVICE_ADDED name="albox-smoke-keys" sysname=event9 keyboard=true suffix')
+        else:
+            log('BOARD_INPUT_DEVICE_ADDED name="albox-smoke-keys" sysname=event9 keyboard=true')
     while not STOP:
         # The real compositor accepts a connection only while it has no session.
         ready, _, _ = select.select([sess or s], [], [], 0.05)
+        if not uinput_right and os.path.exists(os.path.join(STATE, "input-right")):
+            uinput_right = True
+            if MODE != "uinput_no_comp_key":
+                log("BOARD_INPUT_KEY xkb=114 evdev=106 state=Pressed active=true focused=true routed=true")
+        if not uinput_enter and os.path.exists(os.path.join(STATE, "input-enter")):
+            uinput_enter = True
+            if MODE not in ("uinput_no_comp_key", "uinput_no_comp_enter"):
+                log("BOARD_INPUT_KEY xkb=36 evdev=28 state=Pressed active=true focused=true routed=true")
         if not presented and os.path.exists(os.path.join(STATE, "present-second")):
             presented = True
             if MODE != "no_present":
@@ -1066,7 +1084,7 @@ regular_file(){ [ -f "$1" ]; }
 file_mode(){ case "$STUB_MODE" in app_mode) echo 644 ;; *) echo 755 ;; esac; }
 exe_of(){ [ -r "/proc/$1/status" ] && "$PYTHON" -I -S "$STUB" exe "$1" || :; }
 fd3_target(){ [ -r "/proc/$1/status" ] && "$PYTHON" -I -S "$STUB" fd3 "$1" || :; }
-uinput_present(){ case "$STUB_MODE" in real_uinput|missing_right|missing_enter) return 0 ;; *) return 1 ;; esac; }
+uinput_present(){ [ "${STUB_REAL_UINPUT:-}" = 1 ] && return 0; case "$STUB_MODE" in real_uinput|missing_right|missing_enter|uinput_*) return 0 ;; *) return 1 ;; esac; }
 launcher_pid_list(){ "$PYTHON" -I -S "$STUB" pids launcher; }
 app_pid_list(){ "$PYTHON" -I -S "$STUB" pids "$1"; }
 now_ms(){ awk -v s="${STUB_TIME_SCALE:-1}" '{printf "%.0f\n",$1*1000*s}' /proc/uptime; }
@@ -1167,6 +1185,48 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
     input_helper = launch_dir / "launcher-smoke-input"
     input_helper.write_text(
         "#!/bin/sh\n"
+        f'STATE={state}\n'
+        'if [ "${1:-}" = "--hold" ]; then\n'
+        '  cmd_dir=$2\n'
+        '  echo $$ > "$STATE/input-helper.pid"\n'
+        '  if [ "$STUB_MODE" = uinput_start_failed ]; then\n'
+        '    echo "launcher-smoke-input: missing regular udev db file /run/udev/data/c13:99" >&2\n'
+        '    exit 2\n'
+        '  fi\n'
+        '  if [ "$STUB_MODE" = uinput_early_exit ]; then\n'
+        '    exit 1\n'
+        '  fi\n'
+        '  if [ "$STUB_MODE" = uinput_ready_stall ]; then\n'
+        '    while :; do sleep 0.1; done\n'
+        '  fi\n'
+        '  : > "$STATE/uinput-ready"\n'
+        '  echo "READY dev=event9 minor=99"\n'
+        '  while [ ! -f "$cmd_dir/1-right" ] && [ ! -f "$cmd_dir/3-quit" ]; do sleep 0.05; done\n'
+        '  if [ -f "$cmd_dir/3-quit" ]; then exit 0; fi\n'
+        '  if [ "$STUB_MODE" = uinput_right_stall ]; then\n'
+        '    while :; do sleep 0.1; done\n'
+        '  fi\n'
+        '  if [ "$STUB_MODE" != missing_right ]; then\n'
+        '    : > "$STATE/input-right"\n'
+        '    echo "BOARD_INPUT_KEY key=RIGHT source=uinput"\n'
+        '  fi\n'
+        '  while [ ! -f "$cmd_dir/2-enter" ] && [ ! -f "$cmd_dir/3-quit" ]; do sleep 0.05; done\n'
+        '  if [ -f "$cmd_dir/3-quit" ]; then exit 0; fi\n'
+        '  : > "$STATE/saw-2-enter"\n'
+        '  if [ "$STUB_MODE" = uinput_enter_stall ]; then\n'
+        '    while :; do sleep 0.1; done\n'
+        '  fi\n'
+        '  if [ "$STUB_MODE" != missing_enter ]; then\n'
+        '    : > "$STATE/input-enter"\n'
+        '    echo "BOARD_INPUT_KEY key=ENTER source=uinput"\n'
+        '  fi\n'
+        '  while [ ! -f "$cmd_dir/3-quit" ]; do sleep 0.05; done\n'
+        '  if [ "$STUB_MODE" = uinput_quit_stall ]; then\n'
+        '    while :; do sleep 0.1; done\n'
+        '  fi\n'
+        '  if [ "$STUB_MODE" = uinput_quit_nonzero ]; then exit 7; fi\n'
+        '  exit 0\n'
+        'fi\n'
         f'[ "$STUB_MODE" = missing_right ] || {{ : > {state}/input-right; echo "BOARD_INPUT_KEY key=RIGHT source=uinput"; }}\n'
         f'[ "$STUB_MODE" = missing_enter ] || {{ : > {state}/input-enter; echo "BOARD_INPUT_KEY key=ENTER source=uinput"; }}\n')
     (etc / "albox-dispatch/spawn.table").write_text(
@@ -1241,6 +1301,8 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
     leaks = alive_pids(lambda d: os.path.realpath(d / "exe") == py and
                        (d / "cmdline").read_bytes().split(b"\0")[0] in argv0s)
     for pidfile in state.glob("*.pid"):
+        if pidfile.name == "input-helper.pid":
+            continue
         pid = int(pidfile.stem.rsplit("-", 1)[1])
         leaks += alive_pids(lambda d, pid=pid: d.name == str(pid))
     try:
@@ -2017,8 +2079,151 @@ def test_real_uinput_branch_success(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "BOARD_INPUT_PROMPT" not in result.stdout
     assert "source=physical" not in result.stdout
+    expected_chain = [
+        "READY dev=event9",
+        'BOARD_INPUT_DEVICE_ADDED name="albox-smoke-keys" sysname=event9 keyboard=true',
+        "BOARD_INPUT_KEY key=RIGHT source=uinput",
+        "evdev=106",
+        "LAUNCHER_TILE_SELECTED id=com.albox.app.second-test",
+        "BOARD_INPUT_KEY key=ENTER source=uinput",
+        "evdev=28",
+        "LAUNCHER_DISPATCH_REQUEST op=launch id=com.albox.app.second-test",
+        "DISPATCHER_REQUEST from=com.albox.app.launcher op=launch",
+        "DISPATCHER_REQUEST from=root op=activate",
+        "CONTROL_APP_FOCUS",
+        "CONTROL_APP_PRESENTED",
+        "DISPATCHER_REQUEST from=root op=stop",
+        "APP_STOP_ACTIVATE PASS",
+        "LAUNCHER_DISPATCHER_ONLY PASS",
+        "SECOND_APP_TILE PASS",
+    ]
+    pos = -1
+    for marker in expected_chain:
+        nxt = result.stdout.find(marker, pos + 1)
+        assert nxt > pos, f"missing or out-of-order marker {marker!r} in:\n{result.stdout}"
+        pos = nxt
     assert out_has_once(result, "LAUNCHER_DISPATCHER_ONLY PASS")
     assert out_has_once(result, "SECOND_APP_TILE PASS")
+
+
+@needs_busybox
+def test_physical_branch_success(tmp_path):
+    result = run_smoke(tmp_path, "normal", tail=CORE + "; check_dispatcher_tiles_and_launch")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "READY dev=" not in result.stdout
+    assert "BOARD_INPUT_DEVICE_ADDED" not in result.stdout
+    assert "source=uinput" not in result.stdout
+    expected_chain = [
+        "BOARD_INPUT_KEY key=RIGHT source=physical",
+        "BOARD_INPUT_KEY key=ENTER source=physical",
+        "LAUNCHER_TILE_SELECTED id=com.albox.app.second-test",
+        "LAUNCHER_DISPATCH_REQUEST op=launch id=com.albox.app.second-test",
+        "DISPATCHER_REQUEST from=com.albox.app.launcher op=launch",
+        "DISPATCHER_REQUEST from=root op=activate",
+        "CONTROL_APP_FOCUS",
+        "CONTROL_APP_PRESENTED",
+        "DISPATCHER_REQUEST from=root op=stop",
+        "APP_STOP_ACTIVATE PASS",
+        "LAUNCHER_DISPATCHER_ONLY PASS",
+        "SECOND_APP_TILE PASS",
+    ]
+    pos = -1
+    for marker in expected_chain:
+        nxt = result.stdout.find(marker, pos + 1)
+        assert nxt > pos, f"missing or out-of-order marker {marker!r} in:\n{result.stdout}"
+        pos = nxt
+
+
+UINPUT_HOLD_ROWS = [
+    ("uinput_no_device_added", "uinput device not discovered by compositor", {"FIXTURE_UP_S": "1"}, None),
+    ("uinput_no_comp_key", "compositor did not receive RIGHT key", {"FIXTURE_UP_S": "1"}, None),
+    ("uinput_start_failed", "uinput helper failed: exited before READY", {}, "DIAG input.err:"),
+    ("uinput_early_exit", "uinput helper failed: exited before READY", {}, None),
+    ("uinput_ready_stall", "uinput helper failed: timed out waiting for READY", {"UINPUT_READY_WAIT_S": "1"}, None),
+    ("uinput_right_stall", "uinput RIGHT event missing", {"STOP_WAIT_S": "1"}, None),
+    ("uinput_enter_stall", "uinput ENTER event missing", {"STOP_WAIT_S": "1"}, None),
+    ("uinput_quit_stall", "uinput helper did not stop cleanly", {"STOP_WAIT_S": "1"}, None),
+    ("uinput_no_comp_enter", "compositor did not receive ENTER key", {"FIXTURE_UP_S": "1"}, "evdev=106"),
+    ("uinput_quit_nonzero", "uinput helper exited nonzero rc=7", {"STOP_WAIT_S": "1"}, None),
+]
+
+
+@needs_busybox
+@pytest.mark.parametrize("mode,message,env,diag_marker", UINPUT_HOLD_ROWS)
+def test_uinput_hold_lifecycle_and_stalls(tmp_path, mode, message, env, diag_marker):
+    run_env = {"STUB_REAL_UINPUT": "1", **env}
+    result = run_smoke(tmp_path, mode, env=run_env, tail=CORE + "; check_dispatcher_tiles_and_launch")
+    assert_fails_no_pass(result, message)
+    if diag_marker:
+        assert diag_marker in result.stdout, result.stdout
+    pid_file = result.state / "input-helper.pid"
+    assert pid_file.exists(), f"expected input-helper.pid to exist for mode={mode}"
+    pid = int(pid_file.read_text().strip())
+    assert not Path(f"/proc/{pid}").exists() or "State:\tZ" in Path(f"/proc/{pid}/status").read_text()
+
+
+@needs_busybox
+@pytest.mark.parametrize("mode", ["uinput_wrong_event", "uinput_malformed_device_line"])
+def test_uinput_device_line_anchoring(tmp_path, mode):
+    spy = (
+        'send_uinput_step(){ : > "$STUB_STATE/published-$1"; '
+        ': > "$INPUT_CMD_DIR/.tmp.$$" && mv "$INPUT_CMD_DIR/.tmp.$$" "$INPUT_CMD_DIR/$1"; }; '
+    )
+    result = run_smoke(
+        tmp_path,
+        mode,
+        env={"STUB_REAL_UINPUT": "1", "FIXTURE_UP_S": "1"},
+        tail=CORE + "; " + spy + "check_dispatcher_tiles_and_launch",
+    )
+    assert_fails_no_pass(result, "uinput device not discovered by compositor")
+    assert not (result.state / "published-1-right").exists(), "1-right must not be published on bad device line"
+    pid_file = result.state / "input-helper.pid"
+    assert pid_file.exists()
+    pid = int(pid_file.read_text().strip())
+    assert not Path(f"/proc/{pid}").exists() or "State:\tZ" in Path(f"/proc/{pid}/status").read_text()
+
+
+@needs_busybox
+def test_uinput_no_tile_after_right(tmp_path):
+    spy = (
+        'send_uinput_step(){ : > "$STUB_STATE/published-$1"; '
+        ': > "$INPUT_CMD_DIR/.tmp.$$" && mv "$INPUT_CMD_DIR/.tmp.$$" "$INPUT_CMD_DIR/$1"; }; '
+    )
+    result = run_smoke(
+        tmp_path,
+        "no_tile_selection",
+        env={"STUB_REAL_UINPUT": "1", "FIXTURE_UP_S": "1"},
+        tail=CORE + "; " + spy + "check_dispatcher_tiles_and_launch",
+    )
+    assert_fails_no_pass(result, "second tile selection missing")
+    assert "DIAG launcher.log head:" in result.stdout, result.stdout
+    assert (result.state / "published-1-right").exists(), "expected 1-right to be published"
+    assert not (result.state / "published-2-enter").exists(), "2-enter must never be published without tile selection"
+    assert not (result.state / "saw-2-enter").exists(), "2-enter should never be consumed without tile selection"
+    pid_file = result.state / "input-helper.pid"
+    assert pid_file.exists()
+    pid = int(pid_file.read_text().strip())
+    assert not Path(f"/proc/{pid}").exists() or "State:\tZ" in Path(f"/proc/{pid}/status").read_text()
+
+
+@needs_busybox
+def test_uinput_signal_cleanup(tmp_path):
+    result = run_smoke(
+        tmp_path,
+        "uinput_signal_cleanup",
+        env={"STUB_REAL_UINPUT": "1"},
+        tail=(
+            CORE
+            + '; [ -n "${input_PID:-}" ] || fail "input helper missing"; '
+            + 'sh -c "sleep 0.1; kill -TERM $$" >/dev/null 2>&1 & '
+            + 'wait "$!" || :; sleep 0.2; exit 99'
+        ),
+    )
+    assert result.returncode == 143, f"expected TERM exit status 143, got {result.returncode}: {result.stdout + result.stderr}"
+    pid_file = result.state / "input-helper.pid"
+    assert pid_file.exists()
+    pid = int(pid_file.read_text().strip())
+    assert not Path(f"/proc/{pid}").exists() or "State:\tZ" in Path(f"/proc/{pid}/status").read_text()
 
 
 @needs_busybox
@@ -2228,11 +2433,13 @@ NEW_DEFENSIVE = [
     "alpha test app started without input", "compositor presentation for second app missing",
     "uinput helper failed: $out", "physical key input timeout",
     "dispatcher activate was refused", "dispatcher did not activate second app",
+    "uinput helper failed: cannot create command dir",
+    "uinput helper failed: cannot write $step",
 ]
 
 
 def test_every_refusal_has_row():
-    rows = [r[2] for r in NEW_FAULTS] + [r[1] for r in LAUNCHER_ROWS] + ["scratch spawn table rewrite failed", "dispatcher stop was refused", "dispatcher probe timed out: $*", "dispatcher probe failed: $*", "dispatcher probe timed out: activate com.albox.app.second-test", "dispatcher probe failed: activate com.albox.app.second-test", "dispatcher activate timed out: com.albox.app.second-test"] + [r[-1] for r in C2_ROWS] + [r[2] for r in FAILURES] + [r[-1] for r in C3_ROWS] + [p[4] for p in PREFLIGHT] + [p[4] for p in PERMISSION] + [r[1] for r in STOCK_ROWS] + [x[2] for x in PERSISTENCE_FAILURES] + NEW_DEFENSIVE + [FIXTURE_RUNNING, "registry get succeeded without service", "corrupt registry bytes changed", "obsolete service socket present", "registry value changed without dispatcher", "unexpected production stop flag", "survived broker exit", "exited zero after broker loss", "compositor DRM fd remains after exit", "invalid SKIP_HUMAN_RECOVERY switch", "compositor not alive before SIGKILL"]
+    rows = [r[2] for r in NEW_FAULTS] + [r[1] for r in LAUNCHER_ROWS] + ["scratch spawn table rewrite failed", "dispatcher stop was refused", "dispatcher probe timed out: $*", "dispatcher probe failed: $*", "dispatcher probe timed out: activate com.albox.app.second-test", "dispatcher probe failed: activate com.albox.app.second-test", "dispatcher activate timed out: com.albox.app.second-test"] + [r[-1] for r in C2_ROWS] + [r[2] for r in FAILURES] + [r[-1] for r in C3_ROWS] + [p[4] for p in PREFLIGHT] + [p[4] for p in PERMISSION] + [r[1] for r in STOCK_ROWS] + [x[2] for x in PERSISTENCE_FAILURES] + NEW_DEFENSIVE + [FIXTURE_RUNNING, "registry get succeeded without service", "corrupt registry bytes changed", "obsolete service socket present", "registry value changed without dispatcher", "unexpected production stop flag", "survived broker exit", "exited zero after broker loss", "compositor DRM fd remains after exit", "invalid SKIP_HUMAN_RECOVERY switch", "compositor not alive before SIGKILL"] + [r[1] for r in UINPUT_HOLD_ROWS]
     texts = ["\0".join((r,) if isinstance(r, str) else r) for r in rows]
     unmatched = [t for t, frags in refusal_fragments() if frags and not any(all(f in x for f in frags) for x in texts)]
     # A supervisor returned nonzero with all owned children gone, or returned
