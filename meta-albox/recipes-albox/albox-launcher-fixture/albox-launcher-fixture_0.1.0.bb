@@ -21,9 +21,10 @@ require ../albox-dispatcher/albox-dispatcher-crates.inc
 CARGO_BUILD_FLAGS:append = " -p launcher-fixture"
 
 do_compile:append() {
-    ${CC} ${CFLAGS} -O2 -Wall -Wextra -o ${B}/launcher-smoke-wrapper ${WORKDIR}/launcher-smoke-wrapper.c
-    ${CC} ${CFLAGS} -O2 -Wall -Wextra -o ${B}/launcher-smoke-probe ${WORKDIR}/launcher-smoke-probe.c
-    ${CC} ${CFLAGS} -O2 -Wall -Wextra -o ${B}/launcher-smoke-input ${WORKDIR}/launcher-smoke-input.c
+    for tool in launcher-smoke-wrapper launcher-smoke-probe launcher-smoke-input; do
+        install -m 0644 ${WORKDIR}/${tool}.c ${B}/${tool}.c
+        ${CC} ${CFLAGS} ${LDFLAGS} -Wall -Wextra -o ${B}/${tool} ${B}/${tool}.c
+    done
 }
 
 do_install:append() {

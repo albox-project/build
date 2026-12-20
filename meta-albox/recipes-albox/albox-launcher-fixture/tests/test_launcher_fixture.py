@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -276,3 +277,101 @@ def test_observer_exec_preserves_fd3_and_logs_only_in_owned_path(tmp_path: Path)
     bad_mode.chmod(0o644)
     assert subprocess.run([str(observer), str(bad_mode)], capture_output=True).returncode == 2
     print("OBSERVER_EXEC_INTEGRATION PASS")
+
+
+def extract_do_compile_append() -> str:
+    recipe = RECIPE.read_text()
+    match = re.search(r"^do_compile:append\(\) \{\n(.*?)^\}", recipe, re.M | re.S)
+    assert match, "recipe must define do_compile:append()"
+    return textwrap.dedent(match.group(1))
+
+
+def run_helper_compile(
+    body: str, workdir: Path, builddir: Path, *, missing_source: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    workdir.mkdir(parents=True, exist_ok=True)
+    builddir.mkdir(parents=True, exist_ok=True)
+    sources = ("launcher-smoke-wrapper.c", "launcher-smoke-probe.c", "launcher-smoke-input.c")
+    for name in sources:
+        target = workdir / name
+        if name == missing_source:
+            target.unlink(missing_ok=True)
+            continue
+        shutil.copy2(RECIPE_DIR / "files" / name, target)
+    env = os.environ.copy()
+    env.update(
+        {
+            "WORKDIR": str(workdir),
+            "B": str(builddir),
+            "CC": "gcc -Wl,--hash-style=sysv -Wl,-z,norelro -Wl,-z,lazy",
+            "CFLAGS": (
+                "-O2 -g -fstack-protector-strong -D_FORTIFY_SOURCE=2 "
+                "-Wformat -Wformat-security -Werror=format-security "
+                f"-fdebug-prefix-map={builddir}=/usr/src/debug/albox-launcher-fixture/0.1.0 "
+                f"-fmacro-prefix-map={builddir}=/usr/src/debug/albox-launcher-fixture/0.1.0"
+            ),
+            "LDFLAGS": "-Wl,-O1 -Wl,--hash-style=gnu -Wl,--as-needed -Wl,-z,relro,-z,now",
+        }
+    )
+    return subprocess.run(
+        ["sh", "-eu", "-c", body],
+        cwd=builddir,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def inspect_helper_elf(elf: Path) -> tuple[str, str, bytes]:
+    dynamic = subprocess.run(["readelf", "-d", str(elf)], capture_output=True, text=True, check=True).stdout
+    segments = subprocess.run(["readelf", "-l", str(elf)], capture_output=True, text=True, check=True).stdout
+    return dynamic, segments, elf.read_bytes()
+
+
+def test_smoke_helper_compile_qa_flags_and_no_buildpaths(tmp_path: Path) -> None:
+    assert "INSANE_SKIP" not in RECIPE.read_text()
+    body = extract_do_compile_append()
+    helpers = ("launcher-smoke-wrapper", "launcher-smoke-probe", "launcher-smoke-input")
+
+    good_work = tmp_path / "good/work"
+    good_build = tmp_path / "good/build"
+    result = run_helper_compile(body, good_work, good_build)
+    assert result.returncode == 0, result.stderr
+    for name in helpers:
+        elf = good_build / name
+        assert elf.is_file(), f"missing compiled helper {elf}"
+        dynamic, segments, raw = inspect_helper_elf(elf)
+        assert "GNU_HASH" in dynamic, f"{name} missing GNU_HASH"
+        assert "BIND_NOW" in dynamic, f"{name} missing BIND_NOW"
+        assert "GNU_RELRO" in segments, f"{name} missing GNU_RELRO"
+        assert str(tmp_path).encode() not in raw, f"{name} embeds build path {tmp_path}"
+
+    # Red mutation (a): dropping ${LDFLAGS} must lose GNU_HASH, BIND_NOW, and GNU_RELRO.
+    no_ldflags_body = body.replace("${LDFLAGS} ", "")
+    assert no_ldflags_body != body
+    red_a_build = tmp_path / "red-ldflags/build"
+    red_a = run_helper_compile(no_ldflags_body, tmp_path / "red-ldflags/work", red_a_build)
+    assert red_a.returncode == 0, red_a.stderr
+    dynamic_a, segments_a, _ = inspect_helper_elf(red_a_build / "launcher-smoke-wrapper")
+    assert "GNU_HASH" not in dynamic_a
+    assert "BIND_NOW" not in dynamic_a
+    assert "GNU_RELRO" not in segments_a
+
+    # Red mutation (b): compiling directly from ${WORKDIR}/${tool}.c must embed tmp_path.
+    direct_src_body = body.replace("-o ${B}/${tool} ${B}/${tool}.c", "-o ${B}/${tool} ${WORKDIR}/${tool}.c")
+    assert direct_src_body != body
+    red_b_build = tmp_path / "red-buildpath/build"
+    red_b = run_helper_compile(direct_src_body, tmp_path / "red-buildpath/work", red_b_build)
+    assert red_b.returncode == 0, red_b.stderr
+    _, _, raw_b = inspect_helper_elf(red_b_build / "launcher-smoke-wrapper")
+    assert str(tmp_path).encode() in raw_b
+
+    # Red mutation (c): missing helper source must exit non-zero.
+    red_c = run_helper_compile(
+        body,
+        tmp_path / "red-missing/work",
+        tmp_path / "red-missing/build",
+        missing_source="launcher-smoke-input.c",
+    )
+    assert red_c.returncode != 0
+    print("SMOKE_HELPER_COMPILE_QA PASS")
