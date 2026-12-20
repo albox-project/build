@@ -1,3 +1,4 @@
+ALBOX_ROOTFS_FSTYPE ??= "ext4"
 inherit core-image
 
 CORE_IMAGE_BASE_INSTALL = "packagegroup-core-boot"
@@ -73,10 +74,10 @@ albox_overlay_rootfs() {
 	{ [ "$ro_count" -eq 1 ] && [ "$rw_count" -eq 0 ]; } || { [ "$ro_count" -eq 0 ] && [ "$rw_count" -eq 1 ]; } || bbfatal "Overlay BusyBox root remount anchor changed"
 	[ "$(grep -Fxc '::sysinit:/bin/mount -a' "$inittab")" -eq 1 ] || bbfatal "Overlay BusyBox mount -a anchor changed"
 	sed -i 's|^::sysinit:/bin/mount -o remount,r[ow] /$|::sysinit:/sbin/albox-root-mount-policy|' "$inittab"
-	awk '
+	awk -v root_type="${ALBOX_ROOTFS_FSTYPE}" '
 		BEGIN { root=0; data=0; tmp=0 }
 		/^[[:space:]]*#/ { print; next }
-		NF >= 6 && $2 == "/" { if ($3 != "ext4") exit 1; $4="noauto,ro"; $5=0; $6=0; root++ }
+		NF >= 6 && $2 == "/" { if ($3 != root_type) exit 1; $4="noauto,ro"; $5=0; $6=0; root++ }
 		NF >= 6 && $2 == "/mnt/data" { if ($3 != "ext4") exit 1; $4="defaults,noauto,nodev,nosuid"; data++ }
 		NF >= 6 && $2 == "/tmp" { if ($3 != "tmpfs") exit 1; tmp++ }
 		{ print }

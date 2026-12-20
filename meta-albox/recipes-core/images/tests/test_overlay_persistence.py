@@ -31,11 +31,11 @@ DROPBEAR_PATCH = ROOT / 'meta-albox/recipes-core/dropbear/files/dropbear-overlay
 FSTAB = ROOT / 'meta-solovox/recipes-core/base-files/files/fstab'
 
 
-def check_policy(mounts, expected):
+def check_policy(mounts, expected, policy=None):
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
         (path / 'mounts').write_text(mounts)
-        source = POLICY.read_text().replace('/proc/mounts', str(path / 'mounts'))
+        source = (policy if policy is not None else POLICY.read_text()).replace('/proc/mounts', str(path / 'mounts'))
         source = source.replace('>/dev/console', f'>>{path / "console"}')
         source = source.replace('while :; do sleep 60; done', 'exit 90')
         script = path / 'policy'
@@ -62,7 +62,7 @@ def check_fallback(case, reason, mutation=None, profile='mp', fallback_reason=No
         (fakebin / 'mount').write_text(f'#!/bin/sh\necho "$*" >> {path}/mount-log\nexit 0\n')
         (fakebin / 'umount').write_text(f'#!/bin/sh\necho "$*" >> {path}/umount-log\n')
         (fakebin / 'mdev').write_text('#!/bin/sh\nexit 0\n')
-        (fakebin / 'blkid').write_text(f'#!/bin/sh\necho {"vfat" if case == "unformatted" else "ext4"}\n')
+        (fakebin / 'blkid').write_text(f'#!/bin/sh\ncase "$*" in *fake-data*) echo {"vfat" if case == "unformatted" else "ext4"} ;; *) echo ext4 ;; esac\n')
         (fakebin / 'switch_root').write_text(f'#!/bin/sh\necho "$*" >> {path}/switch-log\n')
         dd_body = 'exit 1' if case == 'full' else 'for arg in "$@"; do case "$arg" in conv=*) exit 1 ;; esac; done\nexec /usr/bin/dd "$@"'
         (fakebin / 'dd').write_text(f'#!/bin/sh\n{dd_body}\n')
@@ -884,7 +884,7 @@ def check_overlay_mount_rewrite(source):
         original_init = INITTAB.read_text()
         original_fstab = FSTAB.read_text()
         duo_fstab = original_fstab + 'LABEL=boot /boot ext4 defaults 0 2\n'
-        script = 'bbfatal() { echo "$*" >&2; exit 90; }\nalbox_overlay_rootfs() {\n' + body + '\n}\nalbox_overlay_rootfs\n'
+        script = 'bbfatal() { echo "$*" >&2; exit 90; }\nALBOX_ROOTFS_FSTYPE=ext4\nalbox_overlay_rootfs() {\n' + body + '\n}\nalbox_overlay_rootfs\n'
 
         def run(layout, init_text=original_init, fstab_text=None):
             if fstab_text is None:
@@ -1001,9 +1001,21 @@ def main():
 
     overlay = 'overlay / overlay rw,relatime 0 0\n/dev/loop0 /mnt/albox-lower ext4 ro,relatime 0 0\n/dev/loop1 /mnt/data ext4 rw,nodev,nosuid 0 0\n'
     assert check_policy(overlay, 0) == ''
+    assert check_policy(overlay.replace(' ext4 ro,relatime', ' squashfs ro,relatime'), 0) == ''
+    assert 'overlay lower' in check_policy(overlay.replace(' ext4 ro,relatime', ' vfat ro,relatime'), 90)
     assert 'overlay lower' in check_policy(overlay.replace('ro,relatime', 'rw,relatime'), 90)
     assert 'overlay root' in check_policy(overlay.replace('rw,relatime', 'ro,relatime', 1), 90)
     assert check_policy('/dev/loop0 / ext4 ro,relatime 0 0\n', 0) == ''
+    # Plain fallback uses switch_root to the immutable lower (no overlay/data).
+    plain_squash = '/dev/mmcblk0p2 / squashfs ro,relatime 0 0\n'
+    assert check_policy(plain_squash, 0) == ''
+    assert 'plain squashfs root is not ro' in check_policy(
+        plain_squash.replace(' ro,', ' rw,'), 90)
+    assert 'unexpected root' in check_policy('tmpfs / tmpfs ro 0 0\n', 90)
+    squash_branch = POLICY.read_text().split('\tsquashfs)\n', 1)[1].split('\n\t*) fail', 1)[0]
+    mutation_killed('plain squashfs fallback accepted', lambda: (
+        check_policy(plain_squash, 0, POLICY.read_text().replace('\tsquashfs)\n' + squash_branch, ''))))
+    print('PASS plain squashfs fallback: ro accepted, rw refused; removal mutation killed')
     assert 'unexpected root' in check_policy('tmpfs / tmpfs rw 0 0\n', 90)
     print('PASS overlay policy: overlay rw with ro lower; plain ext4 ro; unknown roots halt')
 

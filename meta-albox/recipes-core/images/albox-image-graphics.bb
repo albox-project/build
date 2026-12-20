@@ -5,6 +5,10 @@ require recipes-core/images/albox-image-essential.bb
 ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"
 IMAGE_FEATURES:remove:solovox-z8pro = "read-only-rootfs"
 
+# One-board proof only: keep every other image and layout on ext4.
+ALBOX_ROOTFS_FSTYPE:solovox-z8pro = "${@'squashfs' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else 'ext4'}"
+WKS_FILE:solovox-z8pro = "solovox-z8pro-${ALBOX_ROOTFS_LAYOUT}${@'-squashfs' if d.getVar('ALBOX_ROOTFS_FSTYPE') == 'squashfs' else ''}.wks.in"
+
 IMAGE_INSTALL:append = " seatd wayland wayland-utils libinput libdrm libgbm mesa-megadriver libegl-mesa libgles2-mesa libxkbcommon xkeyboard-config ir-keytable solovox-ir-keymap ttf-dejavu-sans albox-dispatcher albox-compositor albox-launcher-fixture albox-session-init albox-registry"
 inherit albox-spawn-table
 

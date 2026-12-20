@@ -42,6 +42,10 @@ albox_install_duo_selector() {
 	[ -f "${WORKDIR}/extlinux-duo.conf" ] || bbfatal "Missing duo extlinux template"
 	install -d ${IMAGE_ROOTFS}/boot/extlinux
 	install -m 0644 "${WORKDIR}/extlinux-duo.conf" ${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf
+	if [ "${ALBOX_ROOTFS_FSTYPE}" = squashfs ]; then
+		[ "${ALBOX_ROOTFS_LAYOUT}" = duo ] || bbfatal "SquashFS proof requires duo"
+		sed -i 's/rootfstype=ext4/rootfstype=squashfs/g' ${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf
+	fi
 }
 
 albox_install_duo_boot_metadata() {
@@ -74,8 +78,9 @@ albox_install_duo_boot_metadata() {
 albox_set_duo_fstab() {
 	fstab="${IMAGE_ROOTFS}/etc/fstab"
 	[ -f "$fstab" ] || bbfatal "Missing rootfs fstab for duo selector"
+	case "${ALBOX_ROOTFS_FSTYPE}" in ext4|squashfs) ;; *) bbfatal "Unsupported root fstype" ;; esac
 	head -n 1 "$fstab" | grep -q ' / ext4 ' || bbfatal "Unexpected rootfs fstab for duo selector"
-	sed -i '1s|^[^ ]* |/dev/root |' "$fstab"
+	sed -i "1s|^[^ ]* / ext4 |/dev/root / ${ALBOX_ROOTFS_FSTYPE} |" "$fstab"
 	boot_count=$(awk '$2 == "/boot" { count++ } END { print count+0 }' "$fstab")
 	[ "$boot_count" -le 1 ] || bbfatal "Duplicate /boot fstab entries for duo selector"
 	if [ "$boot_count" -eq 0 ]; then

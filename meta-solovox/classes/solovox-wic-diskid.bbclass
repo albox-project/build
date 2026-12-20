@@ -14,7 +14,7 @@ IMAGE_CMD:wic:append () {
 		install -d "$work"
 		sh "$script" p1 "$out.wic" "${IMAGE_ROOTFS}" "$work/boot-stage" "$work" \
 			"${ALBOX_DUO_BOOT_SIZE_MIB}" \
-			"${ALBOX_SLOT_SIZE_MIB}" "${ALBOX_DUO_DATA_SIZE_MIB}"
+			"${ALBOX_SLOT_SIZE_MIB}" "${ALBOX_DUO_DATA_SIZE_MIB}" "${ALBOX_ROOTFS_FSTYPE}"
 	fi
 	fi
 }

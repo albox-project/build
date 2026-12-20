@@ -9,11 +9,15 @@ set -- $root
 case "$1" in
 	overlay)
 		case ",$2," in *,rw,*) ;; *) fail "overlay root is not rw" ;; esac
-		awk '$2 == "/mnt/albox-lower" && $3 == "ext4" && $4 ~ /(^|,)ro(,|$)/ { ok=1 } END { exit !ok }' /proc/mounts || fail "overlay lower is not ext4,ro"
+		awk '$2 == "/mnt/albox-lower" { count++; if (($3 == "ext4" || $3 == "squashfs") && $1 ~ /^\/dev\// && $4 ~ /(^|,)ro(,|$)/ && $4 !~ /(^|,)rw(,|$)/) ok++ } END { exit !(count == 1 && ok == 1) }' /proc/mounts || fail "overlay lower is not a read-only ext4/squashfs device"
 		;;
 	ext4)
 		case ",$2," in *,ro,*) ;; *) mount -o remount,ro / || fail "cannot remount plain root ro" ;; esac
 		awk '$2 == "/" && $3 == "ext4" && $4 ~ /(^|,)ro(,|$)/ { ok=1 } END { exit !ok }' /proc/mounts || fail "plain root is not ro"
+		;;
+	squashfs)
+		case ",$2," in *,ro,*) ;; *) fail "plain squashfs root is not ro" ;; esac
+		awk '$2 == "/" && $3 == "squashfs" && $4 ~ /(^|,)ro(,|$)/ && $4 !~ /(^|,)rw(,|$)/ { ok++ } END { exit !(ok == 1) }' /proc/mounts || fail "plain squashfs root is not ro"
 		;;
 	*) fail "unexpected root filesystem ${1:-none}" ;;
 esac

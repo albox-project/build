@@ -131,7 +131,7 @@ done
 case "$*" in
   *TYPE*)
     case "$target" in
-      mmcblk0p1|mmcblk0p2|mmcblk0p3) printf 'ext4\\n' ;;
+      mmcblk0p1|mmcblk0p2|mmcblk0p3) [ "$target" != "${T586_ROOT_DEVICE:-mmcblk0p2}" ] || [ -z "${T586_ROOT_TYPE:-}" ] || { printf '%s\\n' "$T586_ROOT_TYPE"; exit 0; }; printf 'ext4\\n' ;;
       mmcblk0p4) [ "${T586_MISSING_P4:-0}" = 1 ] || printf 'ext4\\n' ;;
     esac
     ;;
@@ -582,6 +582,7 @@ class UpgradeTest(unittest.TestCase):
             root_opts = options.get("overlay_root_opts", "rw,relatime")
             root_lowerdir = options.get("root_lowerdir", "/oldroot")
             lower_source = options.get("lower_part", root_part)
+            lower_type = options.get("lower_type", "ext4")
             lower_opts = options.get("lower_opts", "ro,noload,relatime")
             super_opts = options.get("lower_super_opts", "ro,data=ordered")
             mountinfo = (
@@ -591,8 +592,8 @@ class UpgradeTest(unittest.TestCase):
             if options.get("foreign_lower_mount"):
                 mountinfo += "39 25 0:34 / /unrelated ro,noload - ext4 /dev/mmcblk0p4 ro\n"
             if not options.get("no_lower"):
-                line = "37 25 0:32 / %s %s - ext4 /dev/mmcblk0p%s %s\n" % (
-                    lower, lower_opts, lower_source, super_opts)
+                line = "37 25 0:32 / %s %s - %s /dev/mmcblk0p%s %s\n" % (
+                    lower, lower_opts, lower_type, lower_source, super_opts)
                 mountinfo += line
                 if options.get("duplicate_lower"):
                     mountinfo += "38 25 0:33 / %s %s - ext4 /dev/mmcblk0p4 %s\n" % (
@@ -685,6 +686,8 @@ class UpgradeTest(unittest.TestCase):
             "ALBOX_SLOT_SIZE_FILE": str(case / "no-slot-size"),
             "T586_BMAP": str(case / "bmap.rootfs.bmap"),
             "T586_ROOT_PART": root_part,
+            "T586_ROOT_DEVICE": "mmcblk0p" + root_part,
+            "T586_ROOT_TYPE": options.get("active_type", ""),
             "T586_BOOT_UUID": BOOT_UUID,
             "T586_A_UUID": A_UUID,
             "T586_B_UUID": B_UUID,
@@ -1178,6 +1181,36 @@ class UpgradeTest(unittest.TestCase):
                 self.assert_no_cid_noise(output)
                 print("PASS grown p4 refusal %s: %s, no write or selector change" % (name, message))
 
+    def test_squashfs_active_test_only_and_type_refusals(self):
+        for active in ("A", "B"):
+            fixture = self.make_case("squash-test-" + active, active=active, overlay=True,
+                                     active_type="squashfs", lower_type="squashfs")
+            before = self.state(fixture)
+            result = self.run_upgrade(fixture, "--test")
+            self.assertEqual(result.returncode, 0, self.output(result))
+            self.assertIn("TEST active=" + active, self.output(result))
+            self.assertEqual(self.state(fixture), before)
+            self.assertNotIn("writer ", "\n".join(self.trace(fixture)))
+            result = self.run_upgrade(fixture)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("only --test is supported", self.output(result))
+            self.assertEqual(self.state(fixture), before)
+            self.assertNotIn("writer ", "\n".join(self.trace(fixture)))
+            self.assertNotIn("tune2fs ", "\n".join(self.trace(fixture)))
+        for name, options in (
+            ("foreign-type", dict(active_type="squashfs", lower_type="ext4")),
+            ("unsupported", dict(active_type="vfat", lower_type="vfat")),
+            ("rw-lower", dict(active_type="squashfs", lower_type="squashfs", lower_opts="rw,relatime")),
+            ("wrong-source", dict(active_type="squashfs", lower_type="squashfs", lower_part="4")),
+        ):
+            fixture = self.make_case("squash-refuse-" + name, overlay=True, **options)
+            before = self.state(fixture)
+            result = self.run_upgrade(fixture, "--test")
+            self.assertNotEqual(result.returncode, 0, (name, self.output(result)))
+            self.assertEqual(self.state(fixture), before)
+            self.assertNotIn("writer ", "\n".join(self.trace(fixture)))
+        print("PASS squashfs --test on A/B; live write and bad lower types refused")
+
     def test_overlay_root_grown_p4_and_wrong_lower_refusals(self):
         for active in ("A", "B"):
             with self.subTest(active=active, case="test"):
@@ -1225,10 +1258,10 @@ class UpgradeTest(unittest.TestCase):
 
         wrong_lower = (
             ("source-p4", {"lower_part": "4"}, "root is not a duo slot"),
-            ("mount-rw", {"lower_opts": "rw,noatime"}, "MP overlay has no read-only ext4 lower mount"),
-            ("super-rw", {"lower_super_opts": "rw,data=ordered"}, "MP overlay has no read-only ext4 lower mount"),
-            ("duplicate", {"duplicate_lower": True}, "MP overlay has 2 read-only ext4 lower mounts"),
-            ("absent", {"no_lower": True}, "MP overlay has no read-only ext4 lower mount"),
+            ("mount-rw", {"lower_opts": "rw,noatime"}, "MP overlay has no read-only ext4/squashfs lower mount"),
+            ("super-rw", {"lower_super_opts": "rw,data=ordered"}, "MP overlay has no read-only ext4/squashfs lower mount"),
+            ("duplicate", {"duplicate_lower": True}, "MP overlay has invalid read-only ext4/squashfs lower mounts"),
+            ("absent", {"no_lower": True}, "MP overlay has no read-only ext4/squashfs lower mount"),
             ("root-ro", {"overlay_root_opts": "ro,relatime"}, "MP overlay root is not a writable overlay"),
             ("root-lower-unrelated", {"root_lowerdir": "/unrelated"},
              "MP overlay root is not bound to the verified lower mount"),
@@ -1272,7 +1305,7 @@ class UpgradeTest(unittest.TestCase):
         result = self.run_upgrade(fixture)
         output = self.output(result)
         self.assertNotEqual(result.returncode, 0, output)
-        self.assertIn("MP overlay has 2 read-only ext4 lower mounts", output)
+        self.assertIn("MP overlay has invalid read-only ext4/squashfs lower mounts", output)
         self.assertNotIn("UPGRADE-OK", output)
         self.assertNotIn("writer ", "\n".join(self.trace(fixture)))
         self.assertEqual(self.state(fixture), before)

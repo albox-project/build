@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MACHINE = ROOT / "meta-solovox/conf/machine/solovox-z8pro.conf"
@@ -25,6 +26,9 @@ HELPER = ROOT / "meta-solovox/recipes-core/images/files/albox-duo-finalize.sh"
 DUO_SELECTOR = ROOT / "meta-solovox/recipes-core/images/files/extlinux-duo.conf"
 IMAGE_APPEND = ROOT / "meta-solovox/recipes-core/images/albox-image-%.bbappend"
 IMAGE_COMMON = ROOT / "meta-solovox/recipes-core/images/solovox-z8pro-image-common.inc"
+SIMPLE_GRAPHICS_RECIPE = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics.bb"
+GRAPHICS_RECIPE = ROOT / "meta-albox/recipes-core/images/albox-image-graphics.bb"
+ALBOX_IMAGE_COMMON = ROOT / "meta-albox/recipes-core/images/albox-image-common.inc"
 UPGRADE_RECIPE = ROOT / "meta-solovox/recipes-core/albox-upgrade/albox-upgrade_1.0.bb"
 GROW_DATA = ROOT / "meta-solovox/recipes-core/grow-data/files/grow-data"
 
@@ -36,6 +40,58 @@ def variable(name, text):
     if not match:
         raise AssertionError("missing variable %s" % name)
     return match.group(1)
+
+
+class MetadataVars:
+    def __init__(self, values):
+        self.values = values
+
+    def getVar(self, name):
+        return self.values[name]
+
+
+def override(name, text):
+    match = re.search(r"^%s\s*=\s*\"([^\"]+)\"" % re.escape(name), text, re.M)
+    assert match, "missing override %s" % name
+    return match.group(1)
+
+
+def expand_bitbake_value(value, variables):
+    def inline(match):
+        expression = match.group(1)
+        return str(eval(expression, {"__builtins__": {}}, {"d": MetadataVars(variables)}))
+
+    expanded = re.sub(r"\$\{@(.+?)\}", inline, value)
+    return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}",
+                  lambda match: str(variables[match.group(1)]), expanded)
+
+
+def check_image_fstype_selection():
+    simple = SIMPLE_GRAPHICS_RECIPE.read_text()
+    graphics = GRAPHICS_RECIPE.read_text()
+    common_fstype = variable("ALBOX_ROOTFS_FSTYPE", ALBOX_IMAGE_COMMON.read_text())
+    machine_wks = variable("WKS_FILE", MACHINE.read_text())
+    assert common_fstype == "ext4", common_fstype
+    assert "ALBOX_ROOTFS_FSTYPE:solovox-z8pro" not in simple
+    assert "WKS_FILE:solovox-z8pro" not in simple
+    assert 'ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"' in graphics
+    assert 'IMAGE_FEATURES:remove:solovox-z8pro = "read-only-rootfs"' in graphics
+    fstype_override = override("ALBOX_ROOTFS_FSTYPE:solovox-z8pro", graphics)
+    wks_override = override("WKS_FILE:solovox-z8pro", graphics)
+    for layout, expected_type, suffix in (
+        ("duo", "squashfs", "-squashfs"),
+        ("single", "ext4", ""),
+    ):
+        variables = {"ALBOX_ROOTFS_LAYOUT": layout}
+        fstype = expand_bitbake_value(fstype_override, variables)
+        assert fstype == expected_type, (layout, fstype)
+        variables["ALBOX_ROOTFS_FSTYPE"] = fstype
+        wks = expand_bitbake_value(wks_override, variables)
+        assert wks == "solovox-z8pro-%s%s.wks.in" % (layout, suffix), (layout, wks)
+        simple_wks = expand_bitbake_value(machine_wks, {"ALBOX_ROOTFS_LAYOUT": layout})
+        assert simple_wks == "solovox-z8pro-%s.wks.in" % layout, (layout, simple_wks)
+        print("PASS %s selection: graphics %s/%s, simple-graphics %s/%s" %
+              (layout, fstype, wks, common_fstype, simple_wks))
 
 
 def check_wicvars(layout_inc, wic_class):
@@ -61,7 +117,7 @@ def check_duo_fstab_hook(append):
         fstab = root / "etc/fstab"
         fstab.write_text("LABEL=rootfs / ext4 defaults 0 1\nLABEL=data /mnt/data ext4 defaults 0 2\n")
         script = (
-            'bbfatal() { echo "$*" >&2; exit 90; }\n'
+            'bbfatal() { echo "$*" >&2; exit 90; }\nALBOX_ROOTFS_FSTYPE=ext4\n'
             f'IMAGE_ROOTFS="{root}"\n'
             'albox_set_duo_fstab() {\n' + match.group(1) + '\n}\n'
             'albox_set_duo_fstab\n'
@@ -72,13 +128,64 @@ def check_duo_fstab_hook(append):
         assert contents.startswith("/dev/root / ext4 ")
         assert contents.count("LABEL=boot /boot ext4 defaults 0 2\n") == 1
         assert contents.count("LABEL=data /mnt/data ") == 1 and "/rootfs-B" not in contents
-        bad = fstab.read_text() + "LABEL=boot /boot ext4 defaults 0 2\n"
+        fstab.write_text("LABEL=rootfs / ext4 defaults 0 1\nLABEL=data /mnt/data ext4 defaults 0 2\n")
+        squash_script = script.replace('albox_set_duo_fstab\n', 'ALBOX_ROOTFS_FSTYPE=squashfs\nalbox_set_duo_fstab\n')
+        squash = subprocess.run(["sh", "-c", squash_script], capture_output=True, text=True)
+        assert squash.returncode == 0, squash.stderr
+        assert fstab.read_text().startswith("/dev/root / squashfs ")
+        assert fstab.read_text().count("LABEL=boot /boot ext4") == 1
+        bad = contents + "LABEL=boot /boot ext4 defaults 0 2\n"
         fstab.write_text(bad)
         result = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
         assert result.returncode != 0 and "Duplicate /boot" in result.stderr, result
     assert "WIC_CREATE_EXTRA_ARGS:append:solovox-z8pro" in append
     assert "--no-fstab-update" in append
     print("duo fstab hook keeps one slot-neutral root/data/boot set; WIC fstab rewrite disabled")
+
+
+def check_proof_wic_parser(layout_inc):
+    # Use the pinned parser that do_image_wic calls, without a build or devices.
+    sys.path.insert(0, str(ROOT / "poky/scripts/lib"))
+    from wic.ksparser import KickStart, KickStartError
+
+    values = {name: variable(name, layout_inc) for name in (
+        "ALBOX_SLOT_SIZE_MIB", "ALBOX_DUO_BOOT_SIZE_MIB", "ALBOX_DUO_DATA_SIZE_MIB",
+    )}
+    proof = (ROOT / "meta-solovox/wic/solovox-z8pro-duo-squashfs.wks.in").read_text()
+    def render(text):
+        for name, value in values.items():
+            text = text.replace("${%s}" % name, value)
+        return text
+
+    with tempfile.TemporaryDirectory() as temp:
+        path = pathlib.Path(temp) / "proof.wks"
+        path.write_text(render(proof))
+        with patch("wic.ksparser.get_bitbake_var", return_value=None):
+            parts = KickStart(str(path)).partitions
+        assert len(parts) == 5, len(parts)  # raw-copy SPL is not tabled
+        p1, p2, p3, p4 = parts[1:]
+        assert (p2.mountpoint, p2.source, p2.fstype) == ("/", "rootfs", "squashfs")
+        assert p2.label is None and p2.fsuuid is None and not p2.use_label and not p2.use_uuid
+        assert p2.mkfs_extraopts == "-noappend -comp gzip"
+        assert p2.fixed_size == 2048 * 1024 and p3.fixed_size == p2.fixed_size
+        assert [(part.mountpoint, part.fstype, part.label) for part in (p1, p3, p4)] == [
+            ("/boot", "ext4", "boot"), ("/rootfs-B", "ext4", "rootfs-B"),
+            ("/mnt/data", "ext4", "data"),
+        ]
+        path.write_text(render(DUO_WKS.read_text()))
+        with patch("wic.ksparser.get_bitbake_var", return_value=None):
+            ext4_parts = KickStart(str(path)).partitions
+        assert ext4_parts[2].fstype == "ext4" and ext4_parts[2].label == "rootfs-A"
+        path.write_text(render(proof).replace('--fstype=squashfs',
+                                                '--fstype=squashfs --label rootfs-A', 1))
+        try:
+            with patch("wic.ksparser.get_bitbake_var", return_value=None):
+                KickStart(str(path))
+        except KickStartError as error:
+            assert "SquashFS does not support LABEL" in str(error), error
+        else:
+            raise AssertionError("p2 LABEL mutant survived the pinned WIC parser")
+    print("PASS pinned WIC parser: squashfs A and ext4 default accepted; forbidden LABEL mutant rejected")
 
 
 def main():
@@ -192,7 +299,16 @@ def main():
     assert "ALBOX_OVERLAY_PAYLOAD_PROFILE" in layout_class and "ALBOX_BOOT_PROFILE" in layout_class
     assert 'case "$boot_profile" in mp|dev)' in HELPER.read_text()
     assert "duo payload has no valid duo-<digest> overlay lower ID" in HELPER.read_text()
-    assert "sed -i '1s|^[^ ]* |/dev/root |'" in image_common
+    assert '/dev/root / ${ALBOX_ROOTFS_FSTYPE}' in image_common
+    check_image_fstype_selection()
+    squash = (ROOT / "meta-solovox/wic/solovox-z8pro-duo-squashfs.wks.in").read_text()
+    assert squash.count("--fixed-size ${ALBOX_SLOT_SIZE_MIB}M") == 2
+    assert "--fstype=squashfs --mkfs-extraopts=\"-noappend -comp gzip\"" in squash
+    assert "part /rootfs-B --fstype=ext4" in squash
+    assert "part /boot --fstype=ext4" in squash and "part /mnt/data --fstype=ext4" in squash
+    assert "--fstype=squashfs" not in duo_wks
+    check_proof_wic_parser(layout_inc)
+    print("PASS graphics-only proof selection and squashfs A WKS; ext4 B, boot, data and standard WKS")
     print("duo selector, shared-writer updater, grow-data preflight and MP field-1 rule present")
     return 0
 

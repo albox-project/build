@@ -13,7 +13,7 @@ validate_boot_profile() {
 	export BOOT_PROFILE
 }
 plain_boot() {
-	reason "$*; booting plain ext4,ro"
+	reason "$*; booting plain ${ROOT_FSTYPE},ro"
 	umount /data 2>/dev/null || true
 	mkdir -p /oldroot/proc /oldroot/sys /oldroot/dev
 	mount --move /proc /oldroot/proc || halt_boot "cannot move proc"
@@ -72,7 +72,12 @@ mdev -s
 parse_boot_mode
 . /sbin/discover-root
 if ! discover_root; then halt_boot "root selector invalid"; fi
-mount -t ext4 -o ro,noload "$ROOT_DEV" /oldroot || halt_boot "lower mount failed: $ROOT_DEV"
+ROOT_FSTYPE=$(blkid -p -s TYPE -o value "$ROOT_DEV" 2>/dev/null) || halt_boot "cannot identify lower type: $ROOT_DEV"
+case "$ROOT_FSTYPE" in
+	ext4) mount -t ext4 -o ro,noload "$ROOT_DEV" /oldroot ;;
+	squashfs) mount -t squashfs -o ro "$ROOT_DEV" /oldroot ;;
+	*) halt_boot "unsupported lower type: $ROOT_FSTYPE" ;;
+esac || halt_boot "lower mount failed: $ROOT_DEV"
 [ -z "$OVERLAY_MODE_REASON" ] || plain_boot "$OVERLAY_MODE_REASON"
 validate_boot_profile || plain_boot "missing or invalid /etc/albox-platform/boot-profile"
 if [ "$BOOT_PROFILE" = dev ] && [ -n "$OVERLAY_RESET_OP$OVERLAY_RESET_CONFIRM" ]; then

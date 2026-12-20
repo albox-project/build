@@ -62,6 +62,10 @@ boot_files() {
 }
 
 write_boot_cmd() {
+	if [ "$2" = squashfs ]; then
+		write_squash_boot_cmd "$1"
+		return
+	fi
 	cat > "$1" <<'EOF'
 setenv albox_slot ""
 setenv albox_part ""
@@ -150,6 +154,51 @@ done
 EOF
 }
 
+# This proof script cannot select B: its boot assets still live in an empty ext4 slot.
+write_squash_boot_cmd() {
+	cat > "$1" <<'EOF'
+setenv albox_slot ""
+if load mmc 0:1 ${scriptaddr} /albox-slot && env import -t ${scriptaddr} ${filesize} albox_slot; then
+	true
+fi
+if test "${albox_slot}" != "A"; then
+	echo "albox-boot: SquashFS proof only supports A"
+	reset
+	while true; do sleep 1; done
+fi
+setenv albox_kernel ""
+setenv albox_fdt ""
+setenv albox_initrd ""
+setenv albox_bootargs_tail ""
+if load mmc 0:1 ${scriptaddr} /boot/albox-slot-boot.env && env import -t ${scriptaddr} ${filesize}; then
+	true
+else
+	reset
+	while true; do sleep 1; done
+fi
+if test -z "${albox_kernel}" || test -z "${albox_fdt}" || test -z "${albox_initrd}" || test -z "${albox_bootargs_tail}"; then
+	reset
+	while true; do sleep 1; done
+fi
+if load mmc 0:1 ${kernel_addr_r} ${albox_kernel} && load mmc 0:1 ${fdt_addr_r} ${albox_fdt}; then
+	true
+else
+	reset
+	while true; do sleep 1; done
+fi
+if load mmc 0:1 ${ramdisk_addr_r} ${albox_initrd}; then
+	setenv albox_ramdisk_arg "${ramdisk_addr_r}:${filesize}"
+else
+	reset
+	while true; do sleep 1; done
+fi
+setenv bootargs "root=PARTUUID=abcd1234-02 ${albox_bootargs_tail}"
+booti ${kernel_addr_r} ${albox_ramdisk_arg} ${fdt_addr_r}
+reset
+while true; do sleep 1; done
+EOF
+}
+
 build_boot_partition() {
 	wic=$1
 	boot_root=$2
@@ -158,6 +207,8 @@ build_boot_partition() {
 	boot_mib=$5
 	slot_mib=$6
 	data_mib=$7
+	root_type=${8:-ext4}
+	case "$root_type" in ext4|squashfs) ;; *) fail "unsupported p1 root type: $root_type" ;; esac
 
 	check_wic "$wic" "$boot_mib" "$slot_mib" "$data_mib"
 	meta="$boot_root/boot/albox-slot-boot.env"
@@ -165,20 +216,35 @@ build_boot_partition() {
 	for key in albox_kernel albox_fdt albox_bootargs_tail; do
 		grep -Eq "^${key}=.+" "$meta" || fail "missing $key in $meta"
 	done
+	rm -rf "$stage"
+	mkdir -p "$stage"
 	for key in albox_kernel albox_fdt albox_initrd; do
+		[ "$(grep -c "^${key}=" "$meta" || true)" -le 1 ] || fail "duplicate $key in metadata"
 		ref=$(sed -n "s/^${key}=//p" "$meta" | head -n 1)
 		if [ -n "$ref" ]; then
 			rel=${ref#/}
-			[ -f "$boot_root/$rel" ] || fail "slot metadata references missing $ref"
+			case "$ref" in /boot/*) ;; *) fail "unsafe boot asset path: $ref" ;; esac
+			case "$rel" in *..*|*//*|*' '*|*'	'*) fail "unsafe boot asset path: $ref" ;; esac
+			[ -f "$boot_root/$rel" ] && [ ! -L "$boot_root/$rel" ] || fail "slot metadata references missing $ref"
+			if [ "$root_type" = squashfs ]; then
+				mkdir -p "$stage/$(dirname "$rel")"
+				cp "$boot_root/$rel" "$stage/$rel"
+				cmp -s "$boot_root/$rel" "$stage/$rel" || fail "boot asset copy differs: $ref"
+			fi
 		fi
 	done
 
 	mkimage_bin=$(command -v uboot-mkimage || command -v mkimage || true)
 	[ -n "$mkimage_bin" ] || fail "missing uboot-mkimage or mkimage"
 
-	rm -rf "$stage"
-	mkdir -p "$stage"
-	write_boot_cmd "$work/boot.cmd"
+	if [ "$root_type" = squashfs ]; then
+		grep -Eq '^albox_bootargs_tail=ro rootfstype=squashfs ' "$meta" || fail "proof metadata lacks squashfs rootfstype"
+		grep -Eq '^albox_initrd=/boot/' "$meta" || fail "proof metadata lacks initrd"
+		mkdir -p "$stage/boot"
+		cp "$meta" "$stage/boot/albox-slot-boot.env"
+		cmp -s "$meta" "$stage/boot/albox-slot-boot.env" || fail "boot metadata copy differs"
+	fi
+	write_boot_cmd "$work/boot.cmd" "$root_type"
 	"$mkimage_bin" -C none -A arm64 -T script -d "$work/boot.cmd" "$stage/boot.scr" >/dev/null
 	printf 'albox_slot=A\n' > "$stage/albox-slot"
 
@@ -195,7 +261,11 @@ build_boot_partition() {
 		cmp -s "$stage/$file" "$work/boot-verify" || fail "p1 copy of /$file differs"
 		files=$((files + 1))
 	done
-	[ "$files" -eq 2 ] || fail "p1 has $files files, expected 2 (boot.scr and albox-slot)"
+	if [ "$root_type" = ext4 ]; then
+		[ "$files" -eq 2 ] || fail "p1 has $files files, expected 2"
+	else
+		[ "$files" -eq 6 ] || fail "p1 has $files files, expected 6"
+	fi
 
 	fallocate --punch-hole --offset $((2048 * 512)) --length $((boot_mib * 1048576)) "$wic" ||
 		fail "cannot punch p1 holes in WIC"
@@ -212,25 +282,41 @@ build_slot_payload() {
 	link=$5
 	slot_bytes=$6
 	boot_profile=${7:-}
+	root_type=${8:-ext4}
+	case "$root_type" in ext4|squashfs) ;; *) fail "unsupported payload type: $root_type" ;; esac
+	[ "$(blkid -p -s TYPE -o value "$image" 2>/dev/null)" = "$root_type" ] || fail "payload filesystem type mismatch"
 
 	[ -f "$image" ] || fail "missing duo rootfs payload: $image"
 	[ "$(stat -c %s "$image")" -eq "$slot_bytes" ] || fail "duo payload is not ${slot_bytes} bytes"
-	[ -n "$(fs_value "$image" 'Filesystem UUID')" ] || fail "duo payload UUID missing"
+	[ "$root_type" != ext4 ] || [ -n "$(fs_value "$image" 'Filesystem UUID')" ] || fail "duo payload UUID missing"
 
-	layout=$(debugfs -R 'cat /etc/albox-platform/rootfs-layout' "$image" 2>/dev/null || true)
+	if [ "$root_type" = squashfs ]; then
+		unsquashfs -s "$image" | grep -Fq 'Compression gzip' || fail "payload compression is not gzip"
+		read_file() { unsquashfs -cat "$image" "$1" 2>/dev/null; }
+	else
+		read_file() { debugfs -R "cat /$1" "$image" 2>/dev/null; }
+	fi
+	layout=$(read_file etc/albox-platform/rootfs-layout || true)
 	[ "$layout" = "duo" ] || fail "duo payload /etc/albox-platform/rootfs-layout is ${layout:-missing}, expected duo"
 
-	fstab=$(debugfs -R 'cat /etc/fstab' "$image" 2>/dev/null || true)
+	fstab=$(read_file etc/fstab || true)
 	[ -n "$fstab" ] || fail "duo payload has no /etc/fstab"
-	printf '%s\n' "$fstab" | awk 'NR==1 { exit ($1 == "/dev/root" && $2 == "/" && $3 == "ext4") ? 0 : 1 }' ||
-		fail "duo payload fstab line 1 is not /dev/root / ext4: $fstab"
+	printf '%s\n' "$fstab" | awk -v type="$root_type" 'NR==1 { exit ($1 == "/dev/root" && $2 == "/" && $3 == type) ? 0 : 1 }' ||
+		fail "duo payload fstab line 1 is not /dev/root / $root_type: $fstab"
+	if [ "$root_type" = squashfs ]; then
+		printf '%s\n' "$fstab" | awk '
+			$2 == "/mnt/data" { data++; if ($3 != "ext4" || $1 != "LABEL=data") exit 1 }
+			$2 == "/boot" { boot++; if ($3 != "ext4" || $1 != "LABEL=boot") exit 1 }
+			END { if (data != 1 || boot != 1) exit 1 }
+		' || fail "duo payload data/boot fstab entries are not unique ext4 labels"
+	fi
 	case "$fstab" in
 		*abcd1234-02*|*abcd1234-03*) fail "duo payload fstab still references slot PARTUUID: $fstab" ;;
 	esac
 
 	lower_id=
 	case "$boot_profile" in mp|dev)
-		lower_id=$(debugfs -R 'cat /etc/albox-platform/overlay-lower-id' "$image" 2>/dev/null || true)
+		lower_id=$(read_file etc/albox-platform/overlay-lower-id || true)
 		printf '%s\n' "$lower_id" | grep -Eq '^duo-[0-9a-f]{64}$' ||
 			fail "$boot_profile duo payload has no valid duo-<digest> overlay lower ID: ${lower_id:-missing}"
 		;;
@@ -238,7 +324,12 @@ build_slot_payload() {
 	*) fail "unknown overlay boot profile: $boot_profile" ;;
 	esac
 
-	e2fsck -fn "$image" >/dev/null 2>&1 || fail "duo payload filesystem check failed"
+	if [ "$root_type" = squashfs ]; then
+		[ -n "$(read_file etc/albox-platform/build || true)" ] || fail "duo payload build stamp missing"
+	fi
+	if [ "$root_type" = ext4 ]; then
+		e2fsck -fn "$image" >/dev/null 2>&1 || fail "duo payload filesystem check failed"
+	fi
 
 	rm -f "$deploy/$base.rootfs.gz" "$deploy/$base.rootfs.bmap"
 	gzip -f -9 -n -c --rsyncable "$image" > "$deploy/$base.rootfs.gz"
@@ -272,10 +363,10 @@ case ${1:-} in
 		check_wic "$2" "$3" "$4" "$5"
 		;;
 	p1)
-		build_boot_partition "$2" "$3" "$4" "$5" "$6" "$7" "$8"
+		build_boot_partition "$2" "$3" "$4" "$5" "$6" "$7" "$8" "${9:-ext4}"
 		;;
 	payload)
-		build_slot_payload "$2" "$3" "$4" "$5" "$6" "$7" "${8:-}"
+		build_slot_payload "$2" "$3" "$4" "$5" "$6" "$7" "${8:-}" "${9:-ext4}"
 		;;
 	*)
 		fail "usage: $0 check-wic|p1|payload ..."
