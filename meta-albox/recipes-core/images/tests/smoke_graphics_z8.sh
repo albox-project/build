@@ -13,7 +13,7 @@ CHORD_WAIT_S=${CHORD_WAIT_S:-120} CONFIRM_WAIT_S=${CONFIRM_WAIT_S:-120}
 STOP_WAIT_S=${STOP_WAIT_S:-5} INPUT_WAIT_S=${INPUT_WAIT_S:-20}
 RUN_ROOT=${RUN_ROOT:-/run} BIN_DIR=${BIN_DIR:-/usr/bin} ETC_DIR=${ETC_DIR:-/etc}
 LAUNCHER_ID=com.albox.app.launcher ALPHA_ID=com.albox.app.alpha-test SECOND_ID=com.albox.app.second-test
-LAUNCHER_PATH=${LAUNCHER_PATH:-/usr/bin/albox-launcher}
+LAUNCHER_PATH=${LAUNCHER_PATH:-/usr/apps/$LAUNCHER_ID/albox-launcher}
 FIXTURE_PATH=${FIXTURE_PATH:-$LAUNCHER_PATH}
 ALPHA_PATH=${ALPHA_PATH:-/usr/apps/$ALPHA_ID/alpha-test}
 SECOND_PATH=${SECOND_PATH:-/usr/apps/$SECOND_ID/second-test}
@@ -68,25 +68,26 @@ check_version(){
  [ "$("$BIN_DIR/albox-compositor" --version 2>&1)" = "albox-compositor 0.1.0 $COMPOSITOR_PIN" ] || fail 'compositor version mismatch'
 }
 check_app_bundle(){
- id=$1 exe=$2 dir=$3
+ id=$1 exe=$2 dir=$3 need_icon=${4:-1}
  regular_file "$exe" && [ -x "$exe" ] || fail "$id executable missing or not a regular file"
  [ "$(file_mode "$exe")" = 755 ] || fail "$id executable mode mismatch"
  regular_file "$dir/app.toml" && [ -r "$dir/app.toml" ] || fail "$id manifest missing"
  grep -qxF "id = \"$id\"" "$dir/app.toml" || fail "$id manifest id mismatch"
  grep -qxF "command = \"$exe\"" "$dir/app.toml" || fail "$id manifest command mismatch"
- [ -f "$dir/icon.svg" ] || fail "$id icon missing"
+ if [ "$need_icon" = 1 ]; then [ -f "$dir/icon.svg" ] || fail "$id icon missing"; fi
 }
 preflight(){
  [ "$(user_id)" = 0 ] || fail 'run as root'
  for p in albox-compositor albox-dispatcher albox-launcher albox-launcher-smoke-apps albox-launcher-smoke-tools albox-session-init albox-registry albox-ipc-broker seatd; do
   opkg status "$p" 2>/dev/null | grep -q '^Status: install ok installed$' || fail "package not installed: $p"
  done
- [ -x "$BIN_DIR/albox-compositor" ] && [ -x "$BIN_DIR/albox-dispatcher" ] && [ -x "$BIN_DIR/albox-launcher" ] && [ -x "$BIN_DIR/albox-registry" ] && [ -x "$BIN_DIR/albox-ipc-broker" ] && [ -x "$BIN_DIR/alboxregctl" ] && [ -x "$BIN_DIR/fcntl-lock" ] || fail 'missing compositor, dispatcher, launcher, registry, broker, cli, or lock helper'
+ [ -x "$BIN_DIR/albox-compositor" ] && [ -x "$BIN_DIR/albox-dispatcher" ] && [ -x "$BIN_DIR/albox-registry" ] && [ -x "$BIN_DIR/albox-ipc-broker" ] && [ -x "$BIN_DIR/alboxregctl" ] && [ -x "$BIN_DIR/fcntl-lock" ] || fail 'missing compositor, dispatcher, registry, broker, cli, or lock helper'
  [ -x "$WRAPPER_PATH" ] && [ -x "$PROBE_PATH" ] && [ -x "$INPUT_PATH" ] || fail 'smoke helper executable missing'
  [ -r "$ETC_DIR/albox-preference/system.toml" ] && [ -r "$ETC_DIR/albox-preference/compositor.toml" ] && [ ! -e "$ETC_DIR/albox-preference/ui.toml" ] && [ ! -e "$ETC_DIR/albox-preference/session.toml" ] || fail 'preference declarations missing'
  grep -qxF 'default = "com.albox.app.launcher"' "$ETC_DIR/albox-preference/system.toml" || fail 'system launcher preference mismatch'
  check_app_bundle "$ALPHA_ID" "$ALPHA_PATH" "$APPS_ROOT/$ALPHA_ID"
  check_app_bundle "$SECOND_ID" "$SECOND_PATH" "$APPS_ROOT/$SECOND_ID"
+ check_app_bundle "$LAUNCHER_ID" "$LAUNCHER_PATH" "$APPS_ROOT/$LAUNCHER_ID" 0
  for identity in com.albox.system.dispatcher com.albox.system.registry com.albox.system.alboxregctl; do [ -r "$ETC_DIR/albox-ipc-broker/identity.d/$identity.toml" ] || fail "identity missing: $identity"; done
  [ ! -e "$ETC_DIR/albox" ] || fail 'legacy /etc/albox exists'
  check_version

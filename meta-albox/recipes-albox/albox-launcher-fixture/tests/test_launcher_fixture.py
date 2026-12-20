@@ -181,6 +181,30 @@ def test_shipped_manifest_matches_dispatcher_schema() -> None:
     print("FIXTURE_MANIFEST_SCHEMA PASS")
 
 
+def test_spawn_generator_combined_graphics_layout(tmp_path: Path) -> None:
+    apps = tmp_path / "usr/apps"
+    write_app(apps, "com.albox.app.launcher", "com.albox.app.launcher", "/usr/apps/com.albox.app.launcher/albox-launcher")
+    write_app(apps, "com.albox.app.alpha-test", "com.albox.app.alpha-test", "/usr/apps/com.albox.app.alpha-test/alpha-test")
+    write_app(apps, "com.albox.app.second-test", "com.albox.app.second-test", "/usr/apps/com.albox.app.second-test/second-test")
+    launcher_dir = apps / "com.albox.app.launcher"
+    for helper in ("launcher-smoke-wrapper", "launcher-smoke-probe", "launcher-smoke-input"):
+        (launcher_dir / helper).write_text("")
+    (launcher_dir / ".debug").mkdir()
+    output = tmp_path / "etc/albox-dispatch/spawn.table"
+    result = subprocess.run([sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == (
+        "com.albox.app.alpha-test\t/usr/apps/com.albox.app.alpha-test/alpha-test\n"
+        "com.albox.app.launcher\t/usr/apps/com.albox.app.launcher/albox-launcher\n"
+        "com.albox.app.second-test\t/usr/apps/com.albox.app.second-test/second-test\n"
+    )
+    bad = apps / "com.albox.app.launcher-fixture/.debug"
+    bad.mkdir(parents=True)
+    (bad / "launcher-fixture").write_text("")
+    failed = subprocess.run([sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True)
+    assert failed.returncode != 0
+
+
 def test_spawn_generator_rejects_legacy_and_malformed_ids(tmp_path: Path) -> None:
     apps = tmp_path / "apps"
     for invalid in ("launcher-fixture", "com.albox.app.bad_name", "com.albox.app.", "com.albox.app.UPPER"):
@@ -195,7 +219,10 @@ def test_spawn_generator_rejects_legacy_and_malformed_ids(tmp_path: Path) -> Non
 
 def test_smoke_apps_and_helpers_are_packaged() -> None:
     recipe = RECIPE.read_text()
+    wrapper = (RECIPE_DIR / "files/launcher-smoke-wrapper.c").read_text()
     image = (LAYER / "recipes-core/images/albox-image-graphics.bb").read_text()
+    assert 'PACKAGE_DEBUG_SPLIT_STYLE = "debug-file-directory"' in recipe
+    assert '#define ALBOX_LAUNCHER_PATH "/usr/apps/com.albox.app.launcher/albox-launcher"' in wrapper
     for name in ("alpha-test.toml", "second-test.toml", "launcher-smoke-wrapper.c",
                  "launcher-smoke-probe.c", "launcher-smoke-input.c"):
         assert f"file://{name}" in recipe

@@ -204,11 +204,7 @@ def test_compositor_ships_roleless_default_config():
 
     cfg = tomllib.loads((COMPOSITOR.parent / 'files/compositor.toml').read_text())
 
-    assert len(cfg['apps']) == 1
-
-    assert 'role' not in cfg['apps'][0]
-
-    assert cfg['apps'][0]['command'] == '/usr/bin/albox-launcher'
+    assert cfg == {'apps': []}
 
 def test_essential_does_not_autostart_compositor():
 
@@ -394,12 +390,25 @@ def test_real_launcher_archive_and_install():
     assert 'destsuffix=albox-launcher-${PV}/crates/albox-ipc' in crates
     assert 'path = "crates/albox-ipc"' in recipe
     assert manifest["id"] == "com.albox.app.launcher"
-    assert manifest["command"] == "/usr/bin/albox-launcher"
+    assert manifest["command"] == "/usr/apps/com.albox.app.launcher/albox-launcher"
     assert set(manifest) == {"id", "name", "icon", "command"}
+    assert "mv ${D}${bindir}/albox-launcher ${D}/usr/apps/com.albox.app.launcher/albox-launcher" in recipe
+    assert "rmdir ${D}${bindir} 2>/dev/null || true" in recipe
     assert "${WORKDIR}/app.toml ${D}/usr/apps/com.albox.app.launcher/app.toml" in recipe
     assert "${S}/assets/home-wallpaper.png ${D}${datadir}/albox-launcher/home-wallpaper.png" in recipe
-    assert "/usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.png" in recipe
+    assert "/usr/apps/com.albox.app.launcher/albox-launcher /usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.png" in recipe
     assert "init.d/albox-launcher" not in recipe and "rc5.d/S91albox-launcher" not in recipe
+    import sys
+    generator = ROOT / "meta-albox/files/generate-spawn-table.py"
+    with tempfile.TemporaryDirectory() as tmp:
+        apps = Path(tmp) / "usr/apps"
+        bundle = apps / "com.albox.app.launcher"
+        bundle.mkdir(parents=True)
+        (bundle / "app.toml").write_text((directory / "files/app.toml").read_text())
+        table = Path(tmp) / "spawn.table"
+        result = subprocess.run([sys.executable, str(generator), str(apps), str(table)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        assert table.read_text() == "com.albox.app.launcher\t/usr/apps/com.albox.app.launcher/albox-launcher\n"
 
 def test_real_launcher_configure_strips_git_lock_sources(tmp_path):
     import gzip

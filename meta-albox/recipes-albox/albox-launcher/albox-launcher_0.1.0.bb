@@ -31,8 +31,11 @@ do_configure:append() {
 do_install:append() {
     rm -f ${D}${bindir}/albox-app
     install -d ${D}/usr/apps/com.albox.app.launcher
+    mv ${D}${bindir}/albox-launcher ${D}/usr/apps/com.albox.app.launcher/albox-launcher
+    chmod 0755 ${D}/usr/apps/com.albox.app.launcher/albox-launcher
+    rmdir ${D}${bindir} 2>/dev/null || true
     install -m 0644 ${WORKDIR}/app.toml ${D}/usr/apps/com.albox.app.launcher/app.toml
     install -D -m 0644 ${S}/assets/home-wallpaper.png ${D}${datadir}/albox-launcher/home-wallpaper.png
 }
 
-FILES:${PN} += "/usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.png"
+FILES:${PN} += "/usr/apps/com.albox.app.launcher/albox-launcher /usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.png"

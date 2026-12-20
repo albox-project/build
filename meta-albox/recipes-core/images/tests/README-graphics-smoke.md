@@ -27,7 +27,7 @@ observer at `/usr/apps/com.albox.app.launcher/launcher-smoke-wrapper`, followed
 by one absolute log path. The observer owns fd 3, redirects launcher stdout and
 stderr into the precreated albox-owned 0600 log, injects
 `WAYLAND_SOCKET=3` and `ALBOX_WAYLAND_SMOKE=1`, and execs the real
-`/usr/bin/albox-launcher` in the same PID. The smoke checks
+`/usr/apps/com.albox.app.launcher/albox-launcher` in the same PID. The smoke checks
 `/proc/<pid>/exe`, the Wayland fd, and that the production table and launcher
 binary are untouched. The observer is never used by the boot configuration.
 

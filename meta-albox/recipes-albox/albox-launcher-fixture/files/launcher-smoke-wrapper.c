@@ -12,7 +12,7 @@
 extern char **environ;
 
 #ifndef ALBOX_LAUNCHER_PATH
-#define ALBOX_LAUNCHER_PATH "/usr/bin/albox-launcher"
+#define ALBOX_LAUNCHER_PATH "/usr/apps/com.albox.app.launcher/albox-launcher"
 #endif
 
 static int reject(const char *problem)

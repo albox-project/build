@@ -1117,10 +1117,9 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
         (path.parent / "icon.svg").write_text("<svg/>\n")
 
     launch_dir = apps / "com.albox.app.launcher"
-    (launch_dir / "app.toml").write_text('id = "com.albox.app.launcher"\nname = "Launcher"\nicon = "icon.svg"\ncommand = "/usr/bin/albox-launcher"\n')
-    (launch_dir / "icon.svg").write_text("<svg/>\n")
+    launcher_bin = launch_dir / "albox-launcher"
+    (launch_dir / "app.toml").write_text(f'id = "com.albox.app.launcher"\nname = "Launcher"\nicon = "icon.svg"\ncommand = "{launcher_bin}"\n')
     spawn_socket = run / "albox-spawn/spawn.sock"
-    launcher_bin = binp / "albox-launcher"
     launcher_bin.write_text(
         f"#!{py}\nimport sys\nsys.argv = [{str(stub)!r}, 'launcher', '--spawn', {str(spawn_socket)!r}]\n"
         f"exec(open({str(stub)!r}).read(), {{'__name__': '__main__', '__file__': {str(stub)!r}}})\n")
@@ -1153,7 +1152,7 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
     for name, body in SHIMS.items():
         (shims / name).write_text(body)
     (etc / "init.d/seatd").write_text(INIT_SEATD)
-    for f in (*binp.iterdir(), *shims.iterdir(), etc / "init.d/seatd", probe, input_helper):
+    for f in (*binp.iterdir(), *shims.iterdir(), etc / "init.d/seatd", launcher_bin, probe, input_helper):
         f.chmod(0o755)
     if stock:
         (state / "stock_seatd").write_text("")
@@ -1285,7 +1284,7 @@ def test_smoke_syntax_and_pins():
     for key, value in expected.items():
         assert f"{key}=${{{key}:-{value}}}" in script
     for default in ('RUN_ROOT=${RUN_ROOT:-/run}', 'BIN_DIR=${BIN_DIR:-/usr/bin}', 'ETC_DIR=${ETC_DIR:-/etc}',
-                    'LAUNCHER_PATH=${LAUNCHER_PATH:-/usr/bin/albox-launcher}',
+                    'LAUNCHER_PATH=${LAUNCHER_PATH:-/usr/apps/$LAUNCHER_ID/albox-launcher}',
                     'WRAPPER_PATH=${WRAPPER_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-wrapper}',
                     'PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}', "SEAM_EXEC=${SEAM_EXEC:-}"):
         assert default in script
@@ -1760,9 +1759,14 @@ PREFLIGHT = [
     ("build_unset", "", {"EXPECTED_BUILD": ""}, None, "EXPECTED_BUILD is unset"),
     ("version_mismatch", "", {"STUB_VERSION": "albox-compositor 0.1.0 " + "0" * 40}, None,
      "compositor version mismatch"),
-    ("missing_binary", "", {}, no_dispatcher, "missing compositor, dispatcher, launcher, registry, broker, cli, or lock helper"),
-    ("missing_registry", "", {}, no_registry, "missing compositor, dispatcher, launcher, registry, broker, cli, or lock helper"),
-    ("missing_lock_helper", "", {}, no_lock_helper, "missing compositor, dispatcher, launcher, registry, broker, cli, or lock helper"),
+    ("missing_binary", "", {}, no_dispatcher, "missing compositor, dispatcher, registry, broker, cli, or lock helper"),
+    ("missing_registry", "", {}, no_registry, "missing compositor, dispatcher, registry, broker, cli, or lock helper"),
+    ("missing_lock_helper", "", {}, no_lock_helper, "missing compositor, dispatcher, registry, broker, cli, or lock helper"),
+    ("launcher_executable_missing", "", {}, lambda w: (w / "apps/com.albox.app.launcher/albox-launcher").unlink(),
+     "com.albox.app.launcher executable missing or not a regular file"),
+    ("launcher_manifest_bad_command", "", {}, lambda w: (w / "apps/com.albox.app.launcher/app.toml").write_text(
+        'id = "com.albox.app.launcher"\nname = "Launcher"\nicon = "icon.svg"\ncommand = "/usr/bin/albox-launcher"\n'),
+     "com.albox.app.launcher manifest command mismatch"),
     ("missing_preferences", "", {}, no_preferences, "preference declarations missing"),
     ("legacy_albox", "", {}, legacy_albox, "legacy /etc/albox exists"),
     ("smoke_helper_missing", "", {}, missing_smoke_helper, "smoke helper executable missing"),
@@ -1838,8 +1842,8 @@ def test_running_fixture_is_refused_and_survives(tmp_path):
 
     def setup(work):
         env = {**os.environ, "STUB_STATE": str(work / "state"), "STUB_MODE": "",
-               "FAKE_LAUNCHER_PATH": str(work / "bin/albox-launcher")}
-        procs.append(subprocess.Popen([str(work / "bin/albox-launcher")], env=env))
+               "FAKE_LAUNCHER_PATH": str(work / "apps/com.albox.app.launcher/albox-launcher")}
+        procs.append(subprocess.Popen([str(work / "apps/com.albox.app.launcher/albox-launcher")], env=env))
         pids.append(procs[0].pid)
     try:
         result = run_smoke(tmp_path, setup=setup, keep=pids)

@@ -19,6 +19,7 @@ inherit cargo
 require ../albox-dispatcher/albox-dispatcher-crates.inc
 
 CARGO_BUILD_FLAGS:append = " -p launcher-fixture"
+PACKAGE_DEBUG_SPLIT_STYLE = "debug-file-directory"
 
 do_compile:append() {
     for tool in launcher-smoke-wrapper launcher-smoke-probe launcher-smoke-input; do
