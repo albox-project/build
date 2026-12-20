@@ -154,15 +154,33 @@ done
 EOF
 }
 
-# This proof script cannot select B: its boot assets still live in an empty ext4 slot.
+# SquashFS duo boot script: loads stamped per-slot kernel, FDT, initrd and env from p1.
 write_squash_boot_cmd() {
 	cat > "$1" <<'EOF'
 setenv albox_slot ""
+setenv albox_root ""
 if load mmc 0:1 ${scriptaddr} /albox-slot && env import -t ${scriptaddr} ${filesize} albox_slot; then
 	true
 fi
-if test "${albox_slot}" != "A"; then
-	echo "albox-boot: SquashFS proof only supports A"
+if test "${albox_slot}" = "A"; then
+	setenv albox_root "PARTUUID=abcd1234-02"
+elif test "${albox_slot}" = "B"; then
+	setenv albox_root "PARTUUID=abcd1234-03"
+else
+	echo "albox-boot: invalid or missing /albox-slot"
+	reset
+	while true; do sleep 1; done
+fi
+setenv albox_stamp ""
+if load mmc 0:1 ${scriptaddr} /slots/${albox_slot}/stamp && env import -t ${scriptaddr} ${filesize} albox_stamp; then
+	true
+else
+	echo "albox-boot: missing /slots/${albox_slot}/stamp"
+	reset
+	while true; do sleep 1; done
+fi
+if test -z "${albox_stamp}"; then
+	echo "albox-boot: empty stamp for slot ${albox_slot}"
 	reset
 	while true; do sleep 1; done
 fi
@@ -170,30 +188,35 @@ setenv albox_kernel ""
 setenv albox_fdt ""
 setenv albox_initrd ""
 setenv albox_bootargs_tail ""
-if load mmc 0:1 ${scriptaddr} /boot/albox-slot-boot.env && env import -t ${scriptaddr} ${filesize}; then
+if load mmc 0:1 ${scriptaddr} /slots/${albox_slot}/${albox_stamp}/boot/albox-slot-boot.env && env import -t ${scriptaddr} ${filesize}; then
 	true
 else
+	echo "albox-boot: missing /slots/${albox_slot}/${albox_stamp}/boot/albox-slot-boot.env"
 	reset
 	while true; do sleep 1; done
 fi
 if test -z "${albox_kernel}" || test -z "${albox_fdt}" || test -z "${albox_initrd}" || test -z "${albox_bootargs_tail}"; then
+	echo "albox-boot: incomplete slot metadata for ${albox_slot}/${albox_stamp}"
 	reset
 	while true; do sleep 1; done
 fi
-if load mmc 0:1 ${kernel_addr_r} ${albox_kernel} && load mmc 0:1 ${fdt_addr_r} ${albox_fdt}; then
+if load mmc 0:1 ${kernel_addr_r} /slots/${albox_slot}/${albox_stamp}${albox_kernel} && load mmc 0:1 ${fdt_addr_r} /slots/${albox_slot}/${albox_stamp}${albox_fdt}; then
 	true
 else
+	echo "albox-boot: missing kernel or fdt for ${albox_slot}/${albox_stamp}"
 	reset
 	while true; do sleep 1; done
 fi
-if load mmc 0:1 ${ramdisk_addr_r} ${albox_initrd}; then
+if load mmc 0:1 ${ramdisk_addr_r} /slots/${albox_slot}/${albox_stamp}${albox_initrd}; then
 	setenv albox_ramdisk_arg "${ramdisk_addr_r}:${filesize}"
 else
+	echo "albox-boot: missing initrd for ${albox_slot}/${albox_stamp}"
 	reset
 	while true; do sleep 1; done
 fi
-setenv bootargs "root=PARTUUID=abcd1234-02 ${albox_bootargs_tail}"
+setenv bootargs "root=${albox_root} ${albox_bootargs_tail}"
 booti ${kernel_addr_r} ${albox_ramdisk_arg} ${fdt_addr_r}
+echo "albox-boot: booti failed for slot ${albox_slot}"
 reset
 while true; do sleep 1; done
 EOF
@@ -218,6 +241,13 @@ build_boot_partition() {
 	done
 	rm -rf "$stage"
 	mkdir -p "$stage"
+	stamp=""
+	if [ "$root_type" = squashfs ]; then
+		stamp_file="$boot_root/etc/albox-platform/build"
+		[ -f "$stamp_file" ] || fail "missing $stamp_file"
+		stamp=$(cat "$stamp_file")
+		printf '%s\n' "$stamp" | grep -Eq '^[0-9]{14}$' || fail "invalid build stamp: ${stamp:-missing}"
+	fi
 	for key in albox_kernel albox_fdt albox_initrd; do
 		[ "$(grep -c "^${key}=" "$meta" || true)" -le 1 ] || fail "duplicate $key in metadata"
 		ref=$(sed -n "s/^${key}=//p" "$meta" | head -n 1)
@@ -227,9 +257,12 @@ build_boot_partition() {
 			case "$rel" in *..*|*//*|*' '*|*'	'*) fail "unsafe boot asset path: $ref" ;; esac
 			[ -f "$boot_root/$rel" ] && [ ! -L "$boot_root/$rel" ] || fail "slot metadata references missing $ref"
 			if [ "$root_type" = squashfs ]; then
-				mkdir -p "$stage/$(dirname "$rel")"
-				cp "$boot_root/$rel" "$stage/$rel"
-				cmp -s "$boot_root/$rel" "$stage/$rel" || fail "boot asset copy differs: $ref"
+				for slot in A B; do
+					dest="$stage/slots/$slot/$stamp/$rel"
+					mkdir -p "$(dirname "$dest")"
+					cp "$boot_root/$rel" "$dest"
+					cmp -s "$boot_root/$rel" "$dest" || fail "boot asset copy differs: $slot/$stamp/$ref"
+				done
 			fi
 		fi
 	done
@@ -240,13 +273,21 @@ build_boot_partition() {
 	if [ "$root_type" = squashfs ]; then
 		grep -Eq '^albox_bootargs_tail=ro rootfstype=squashfs ' "$meta" || fail "proof metadata lacks squashfs rootfstype"
 		grep -Eq '^albox_initrd=/boot/' "$meta" || fail "proof metadata lacks initrd"
-		mkdir -p "$stage/boot"
-		cp "$meta" "$stage/boot/albox-slot-boot.env"
-		cmp -s "$meta" "$stage/boot/albox-slot-boot.env" || fail "boot metadata copy differs"
+		for slot in A B; do
+			mkdir -p "$stage/slots/$slot/$stamp/boot"
+			cp "$meta" "$stage/slots/$slot/$stamp/boot/albox-slot-boot.env"
+			cmp -s "$meta" "$stage/slots/$slot/$stamp/boot/albox-slot-boot.env" || fail "boot metadata copy differs for slot $slot"
+			printf 'albox_stamp=%s\n' "$stamp" > "$stage/slots/$slot/stamp"
+		done
 	fi
 	write_boot_cmd "$work/boot.cmd" "$root_type"
 	"$mkimage_bin" -C none -A arm64 -T script -d "$work/boot.cmd" "$stage/boot.scr" >/dev/null
 	printf 'albox_slot=A\n' > "$stage/albox-slot"
+
+	if [ "$root_type" = squashfs ]; then
+		staged_kib=$(du -sk "$stage" | awk '{ print $1 }')
+		[ "$((staged_kib + 131072))" -le 524288 ] || fail "p1 staged size ${staged_kib} KiB + 131072 KiB reserve exceeds 524288 KiB"
+	fi
 
 	image="$work/duo-boot.ext4"
 	rm -f "$image"
@@ -264,7 +305,7 @@ build_boot_partition() {
 	if [ "$root_type" = ext4 ]; then
 		[ "$files" -eq 2 ] || fail "p1 has $files files, expected 2"
 	else
-		[ "$files" -eq 6 ] || fail "p1 has $files files, expected 6"
+		[ "$files" -eq 12 ] || fail "p1 has $files files, expected 12"
 	fi
 
 	fallocate --punch-hole --offset $((2048 * 512)) --length $((boot_mib * 1048576)) "$wic" ||

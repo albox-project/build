@@ -169,7 +169,7 @@ def check_proof_wic_parser(layout_inc):
         assert p2.mkfs_extraopts == "-noappend -comp gzip"
         assert p2.fixed_size == 2048 * 1024 and p3.fixed_size == p2.fixed_size
         assert [(part.mountpoint, part.fstype, part.label) for part in (p1, p3, p4)] == [
-            ("/boot", "ext4", "boot"), ("/rootfs-B", "ext4", "rootfs-B"),
+            ("/boot", "ext4", "boot"), ("/rootfs-B", "squashfs", None),
             ("/mnt/data", "ext4", "data"),
         ]
         path.write_text(render(DUO_WKS.read_text()))
@@ -292,7 +292,7 @@ def main():
     assert "albox-common-writer" in FLASH_MODE_RECIPE.read_text()
     assert "albox-common-writer" in INITRAMFS.read_text()
     assert "write_slot" in lib and "verify_slot" in lib
-    assert "ranges target-device mapped-bytes-file" in stream
+    assert "[ranges|--compact target-device mapped-bytes-file]" in stream
     grow = GROW_DATA.read_text()
     assert "/etc/albox-platform/rootfs-layout" in grow and "/etc/albox-platform/slot-size-bytes" in grow
     assert "expected_partno=4" in grow and "expected_partno=2" in grow
@@ -304,11 +304,11 @@ def main():
     squash = (ROOT / "meta-solovox/wic/solovox-z8pro-duo-squashfs.wks.in").read_text()
     assert squash.count("--fixed-size ${ALBOX_SLOT_SIZE_MIB}M") == 2
     assert "--fstype=squashfs --mkfs-extraopts=\"-noappend -comp gzip\"" in squash
-    assert "part /rootfs-B --fstype=ext4" in squash
+    assert "part /rootfs-B --source rootfs --fstype=squashfs" in squash
     assert "part /boot --fstype=ext4" in squash and "part /mnt/data --fstype=ext4" in squash
     assert "--fstype=squashfs" not in duo_wks
     check_proof_wic_parser(layout_inc)
-    print("PASS graphics-only proof selection and squashfs A WKS; ext4 B, boot, data and standard WKS")
+    print("PASS graphics-only proof selection and squashfs A/B WKS; both stamped slot trees, ext4 boot/data and standard WKS")
     print("duo selector, shared-writer updater, grow-data preflight and MP field-1 rule present")
     return 0
 

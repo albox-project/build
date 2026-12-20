@@ -18,8 +18,10 @@ class BootProof(unittest.TestCase):
         self.work = self.base / 'work'
         self.stage = self.base / 'stage'
         self.bin = self.base / 'bin'
-        for folder in (self.root / 'boot/dtbs/allwinner', self.work, self.bin):
+        for folder in (self.root / 'boot/dtbs/allwinner', self.root / 'etc/albox-platform', self.work, self.bin):
             folder.mkdir(parents=True)
+        self.stamp = '20261220120000'
+        (self.root / 'etc/albox-platform/build').write_text(self.stamp + '\n')
         self.refs = ('/boot/vmlinuz', '/boot/dtbs/allwinner/board.dtb', '/boot/initrd')
         for ref in self.refs:
             (self.root / ref[1:]).write_bytes(('asset ' + ref).encode())
@@ -51,31 +53,44 @@ class BootProof(unittest.TestCase):
                                str(self.stage), str(self.work), '8', '8', '8', kind],
                               env=env, text=True, capture_output=True)
 
-    def test_stages_assets_and_a_only_script(self):
+    def test_stages_assets_and_stamped_slots(self):
         result = self.run_p1()
         self.assertIn('p1 copy', result.stderr)
-        for ref in self.refs:
-            self.assertEqual((self.root / ref[1:]).read_bytes(),
-                             (self.stage / ref[1:]).read_bytes())
-        self.assertEqual(self.meta.read_bytes(), (self.stage / 'boot/albox-slot-boot.env').read_bytes())
+        for slot in ('A', 'B'):
+            prefix = self.stage / 'slots' / slot / self.stamp
+            for ref in self.refs:
+                self.assertEqual((self.root / ref[1:]).read_bytes(),
+                                 (prefix / ref[1:]).read_bytes())
+            self.assertEqual(self.meta.read_bytes(), (prefix / 'boot/albox-slot-boot.env').read_bytes())
+            self.assertEqual((self.stage / 'slots' / slot / 'stamp').read_text(),
+                             'albox_stamp=%s\n' % self.stamp)
+        self.assertFalse(any(p.is_symlink() for p in self.stage.rglob('*')))
         boot = (self.work / 'boot.cmd').read_text()
-        self.assertIn('if test "${albox_slot}" != "A"', boot)
+        self.assertIn('PARTUUID=abcd1234-02', boot)
+        self.assertIn('PARTUUID=abcd1234-03', boot)
         self.assertNotIn('mmc 0:2', boot)
         self.assertNotIn('mmc 0:3', boot)
-        self.assertEqual(boot.count('load mmc 0:1'), 5)
-        self.assertIn('root=PARTUUID=abcd1234-02', boot)
+        self.assertEqual(boot.count('load mmc 0:1'), 6)
+        self.stub('du', 'echo "393217\t$2"')
+        oversize = self.run_p1()
+        self.assertNotEqual(oversize.returncode, 0)
+        self.assertIn('p1 staged size 393217 KiB + 131072 KiB reserve exceeds 524288 KiB', oversize.stderr)
+        (self.bin / 'du').unlink()
 
-    def test_script_stub_a_boots_and_b_or_missing_asset_resets(self):
+    def test_script_stub_a_and_b_boot_and_missing_or_mismatch_resets(self):
         self.run_p1()
         script = (self.work / 'boot.cmd').read_text()
-        def invoke(slot='A', missing=None):
+        def invoke(slot='A', stamp=None, missing=None):
+            stamp = self.stamp if stamp is None else stamp
             files = {
                 '/albox-slot': 'albox_slot=' + slot + '\n',
-                '/boot/albox-slot-boot.env': (
+                '/slots/%s/stamp' % slot: 'albox_stamp=' + stamp + '\n',
+                '/slots/%s/%s/boot/albox-slot-boot.env' % (slot, self.stamp): (
                     'albox_kernel=/boot/vmlinuz; albox_fdt=/boot/dtbs/allwinner/board.dtb; '
                     'albox_initrd=/boot/initrd; albox_bootargs_tail="ro rootfstype=squashfs rootwait"'),
-                '/boot/vmlinuz': 'K', '/boot/dtbs/allwinner/board.dtb': 'F',
-                '/boot/initrd': 'INITRD',
+                '/slots/%s/%s/boot/vmlinuz' % (slot, self.stamp): 'K',
+                '/slots/%s/%s/boot/dtbs/allwinner/board.dtb' % (slot, self.stamp): 'F',
+                '/slots/%s/%s/boot/initrd' % (slot, self.stamp): 'INITRD',
             }
             files.pop(missing, None)
             stub = """
@@ -93,12 +108,19 @@ reset() { echo RESET; exit 42; }
 """ % '\n'.join('"%s") STUB_BUF=%s; filesize=%d; return 0 ;;' %
                                      (path, repr(data.strip().replace("\n", "; ")), len(data)) for path, data in files.items())
             return subprocess.run(['sh', '-c', stub + '\n' + script], capture_output=True, text=True, timeout=3)
-        good = invoke()
-        self.assertEqual(good.returncode, 0, (good.stdout, good.stderr))
-        self.assertIn('BOOTI root=PARTUUID=abcd1234-02 ro rootfstype=squashfs', good.stdout)
-        for slot, missing in (('B', None), ('A', '/boot/initrd'), ('A', '/boot/albox-slot-boot.env')):
-            bad = invoke(slot, missing)
-            self.assertEqual(bad.returncode, 42, (slot, missing, bad.stdout, bad.stderr))
+        for slot, partuuid in (('A', 'abcd1234-02'), ('B', 'abcd1234-03')):
+            good = invoke(slot=slot)
+            self.assertEqual(good.returncode, 0, (slot, good.stdout, good.stderr))
+            self.assertIn('BOOTI root=PARTUUID=%s ro rootfstype=squashfs' % partuuid, good.stdout)
+        for slot, stamp, missing in (
+            ('C', None, None),
+            ('A', None, '/slots/A/stamp'),
+            ('A', '20261220120001', None),
+            ('A', None, '/slots/A/%s/boot/initrd' % self.stamp),
+            ('B', None, '/slots/B/%s/boot/albox-slot-boot.env' % self.stamp),
+        ):
+            bad = invoke(slot, stamp, missing)
+            self.assertEqual(bad.returncode, 42, (slot, stamp, missing, bad.stdout, bad.stderr))
             self.assertIn('RESET', bad.stdout)
             self.assertNotIn('BOOTI', bad.stdout)
 
