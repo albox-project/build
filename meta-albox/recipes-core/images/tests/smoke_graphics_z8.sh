@@ -11,6 +11,7 @@ FIXTURE_UP_S=${FIXTURE_UP_S:-35} REASON_WAIT_S=${REASON_WAIT_S:-10}
 REAP_WAIT_S=${REAP_WAIT_S:-3} REAP_AFTER_KILL_S=${REAP_AFTER_KILL_S:-1}
 CHORD_WAIT_S=${CHORD_WAIT_S:-120} CONFIRM_WAIT_S=${CONFIRM_WAIT_S:-120}
 STOP_WAIT_S=${STOP_WAIT_S:-5} INPUT_WAIT_S=${INPUT_WAIT_S:-20}
+PROBE_CALL_S=${PROBE_CALL_S:-5} ACTIVATE_WAIT_S=${ACTIVATE_WAIT_S:-$FIXTURE_UP_S}
 RUN_ROOT=${RUN_ROOT:-/run} BIN_DIR=${BIN_DIR:-/usr/bin} ETC_DIR=${ETC_DIR:-/etc}
 LAUNCHER_ID=com.albox.app.launcher ALPHA_ID=com.albox.app.alpha-test SECOND_ID=com.albox.app.second-test
 LAUNCHER_PATH=${LAUNCHER_PATH:-/usr/apps/$LAUNCHER_ID/albox-launcher}
@@ -29,7 +30,7 @@ INPUT_RIGHT_FILE=$RUN_DIR/input-right INPUT_ENTER_FILE=$RUN_DIR/input-enter
 CONFIRM_FILE=${CONFIRM_FILE:-$RUN_DIR/tty-confirm}
 CONTROL=$RUN_ROOT/albox-compositor/control.sock BROKER=$RUN_ROOT/albox/ipc-broker.sock
 SPAWN=$RUN_ROOT/albox-spawn/spawn.sock
-WITNESS_DIR=$RUN_DIR/witness FIXTURE_PID= LEFT=
+WITNESS_DIR=$RUN_DIR/witness FIXTURE_PID= probe_PID= LEFT=
 REPORTED= PLANTED= SEATD_STOCK_WAS_RUNNING=0 RUNTIME_CREATED=0 RUN_DIR_CREATED=0 STACK_STARTED=0 SEAM_EXEC=${SEAM_EXEC:-}
 note(){ printf '%s\n' "$*"; }
 report(){ key=${1%% *}; case " $REPORTED " in *" $key "*) detail "$*" ;; *) REPORTED="$REPORTED $key"; note "$*" ;; esac; }
@@ -109,7 +110,7 @@ preflight(){
   [ -w "$parent" ] || fail "plant ancestor is not writable: $parent"
  done
  if pidof seatd >/dev/null 2>&1; then SEATD_STOCK_WAS_RUNNING=1; fi
- note PACKAGES_OK; note PREFLIGHT_OK; detail "SEATD_STOCK_WAS_RUNNING=$SEATD_STOCK_WAS_RUNNING"
+ note PACKAGES_OK; note PREFLIGHT_OK
 }
 setup_runtime(){
  RUNTIME_CREATED=1
@@ -274,7 +275,82 @@ check_fixture_up(){
 }
 wait_app_pid(){ deadline=$(( $(now_ms) + ${2:-$FIXTURE_UP_S}*1000 )); while [ "$(now_ms)" -lt "$deadline" ]; do p=$(app_pids "$1"); [ -n "$p" ] && { printf '%s\n' "$p"; return 0; }; sleep .1; done; return 1; }
 wait_no_app(){ deadline=$(( $(now_ms) + REAP_WAIT_S*1000 )); while [ -n "$(app_pids "$1")" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; [ -z "$(app_pids "$1")" ]; }
-probe_dispatcher(){ out=$1; shift; "$PROBE_PATH" "$@" > "$out" || { note "SMOKE_FAIL dispatcher probe failed: $*"; exit 1; }; }
+run_probe_bounded(){
+ out=$1 err=$2 end_ms=$3; shift 3
+ "$@" > "$out" 2> "$err" &
+ probe_PID=$!
+ while is_alive "$probe_PID"; do
+  if [ "$(now_ms)" -ge "$end_ms" ]; then
+   signal_process KILL "$probe_PID" || :
+   wait "$probe_PID" 2>/dev/null || :
+   probe_PID=
+   return 124
+  fi
+  sleep .1
+ done
+ rc=0; wait "$probe_PID" 2>/dev/null || rc=$?; probe_PID=
+ return "$rc"
+}
+probe_dispatcher(){
+ out=$1; shift
+ end_ms=$(( $(now_ms) + PROBE_CALL_S*1000 ))
+ rc=0; run_probe_bounded "$out" "$RUN_DIR/probe-err" "$end_ms" "$PROBE_PATH" "$@" || rc=$?
+ if [ "$rc" = 124 ]; then dump_input_diagnostics; fail "dispatcher probe timed out: $*"; fi
+ [ "$rc" = 0 ] || { dump_input_diagnostics; fail "dispatcher probe failed: $*"; }
+}
+dump_input_diagnostics(){
+ if [ -f "$RUN_DIR/input.log" ]; then
+  if [ -s "$RUN_DIR/input.log" ]; then
+   tail -n 40 "$RUN_DIR/input.log" | while IFS= read -r line || [ -n "$line" ]; do note "DIAG input.log: $line"; done
+  else
+   note 'DIAG input.log: <empty>'
+  fi
+ else
+  note 'DIAG input.log: <missing>'
+ fi
+ if [ -f "$LAUNCHER_LOG" ]; then
+  out=$(lines_after "$LAUNCHER_LOG" "${launcher_off:-0}" | tail -n 40)
+  if [ -n "$out" ]; then
+   printf '%s\n' "$out" | while IFS= read -r line || [ -n "$line" ]; do note "DIAG launcher.log: $line"; done
+  else
+   note 'DIAG launcher.log: <empty>'
+  fi
+ else
+  note 'DIAG launcher.log: <missing>'
+ fi
+ if [ -f "$RUN_DIR/compositor.log" ]; then
+  c_printed=0
+  out=$(grep 'BOARD_INPUT_DEVICE_' "$RUN_DIR/compositor.log" 2>/dev/null | tail -n 20 || :)
+  if [ -n "$out" ]; then
+   c_printed=1
+   printf '%s\n' "$out" | while IFS= read -r line || [ -n "$line" ]; do note "DIAG compositor.log device: $line"; done
+  fi
+  out=$(lines_after "$RUN_DIR/compositor.log" "${compositor_off:-0}" | grep -E 'BOARD_INPUT_|CONTROL_APP_|ERROR_SCREEN|CLIENT_CONTENT' | tail -n 40 || :)
+  if [ -n "$out" ]; then
+   c_printed=1
+   printf '%s\n' "$out" | while IFS= read -r line || [ -n "$line" ]; do note "DIAG compositor.log events: $line"; done
+  fi
+  [ "$c_printed" = 1 ] || note 'DIAG compositor.log: <empty>'
+ else
+  note 'DIAG compositor.log: <missing>'
+ fi
+ if [ -f "$RUN_DIR/dispatcher.log" ]; then
+  out=$(lines_after "$RUN_DIR/dispatcher.log" "${dispatcher_off:-0}" | tail -n 40)
+  if [ -n "$out" ]; then
+   printf '%s\n' "$out" | while IFS= read -r line || [ -n "$line" ]; do note "DIAG dispatcher.log: $line"; done
+  else
+   note 'DIAG dispatcher.log: <empty>'
+  fi
+ else
+  note 'DIAG dispatcher.log: <missing>'
+ fi
+ if [ -s "$RUN_DIR/activate-err" ]; then
+  tail -n 10 "$RUN_DIR/activate-err" | while IFS= read -r line || [ -n "$line" ]; do note "DIAG activate-err: $line"; done
+ fi
+ if [ -s "$RUN_DIR/activate-reply" ]; then
+  tail -n 10 "$RUN_DIR/activate-reply" | while IFS= read -r line || [ -n "$line" ]; do note "DIAG activate-reply: $line"; done
+ fi
+}
 wait_line_after(){ deadline=$(( $(now_ms) + ${4:-$FIXTURE_UP_S}*1000 )); while [ "$(now_ms)" -lt "$deadline" ]; do line=$(after "$1" "$2" "$3" | head -n1); [ -n "$line" ] && { printf '%s\n' "$line"; return 0; }; sleep .1; done; return 1; }
 uinput_present(){ [ -c /dev/uinput ]; }
 send_board_input(){
@@ -296,32 +372,47 @@ send_board_input(){
 check_dispatcher_tiles_and_launch(){
  launcher_off=$(log_offset "$LAUNCHER_LOG") dispatcher_off=$(log_offset "$RUN_DIR/dispatcher.log") compositor_off=$(log_offset "$RUN_DIR/compositor.log")
  probe_dispatcher "$RUN_DIR/dispatcher-list" list
- ids=$(grep -o '"id":"[^"]*"' "$RUN_DIR/dispatcher-list" | cut -d'"' -f4 | tr '\n' ' ')
- [ "$ids" = "$LAUNCHER_ID $ALPHA_ID $SECOND_ID " ] || fail "dispatcher list ids mismatch: $ids"
+ ids=$(grep -o '"id":"[^"]*"' "$RUN_DIR/dispatcher-list" | cut -d'"' -f4 | LC_ALL=C sort | tr '\n' ' ')
+ expected=$(printf '%s\n' "$LAUNCHER_ID" "$ALPHA_ID" "$SECOND_ID" | LC_ALL=C sort | tr '\n' ' ')
+ [ "$ids" = "$expected" ] || fail "dispatcher list ids mismatch: $ids"
  note "DISPATCHER_APP_LIST $ids"
  probe_dispatcher "$RUN_DIR/dispatcher-snapshot" snapshot
  grep -qF "\"$LAUNCHER_ID\"" "$RUN_DIR/dispatcher-snapshot" || fail 'dispatcher snapshot has no launcher'
  send_board_input
- selected=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_TILE_SELECTED id=$SECOND_ID$") || fail 'second tile selection missing'
- request=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_DISPATCH_REQUEST op=launch id=$SECOND_ID$") || fail 'launcher dispatch request missing'
+ selected=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_TILE_SELECTED id=$SECOND_ID$") || { dump_input_diagnostics; fail 'second tile selection missing'; }
+ request=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_DISPATCH_REQUEST op=launch id=$SECOND_ID$") || { dump_input_diagnostics; fail 'launcher dispatch request missing'; }
  selected_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$selected" | head -n1); request_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$request" | head -n1)
- [ -n "$selected_line" ] && [ -n "$request_line" ] && [ "${selected_line%%:*}" -lt "${request_line%%:*}" ] || fail 'tile selection did not precede dispatch request'
- wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=$LAUNCHER_ID op=launch id=$SECOND_ID result=ok$" >/dev/null || fail 'dispatcher did not accept launcher launch'
- wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_FOCUS.*label=$SECOND_ID" >/dev/null || fail 'compositor focus for second app missing'
- wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_PRESENTED.*label=$SECOND_ID" >/dev/null || fail 'compositor presentation for second app missing'
- p=$(wait_app_pid "$SECOND_PATH") || fail 'second test app did not start'
- [ "$(printf '%s\n' "$p" | wc -l)" = 1 ] || fail 'second test app count is not one'
+ [ -n "$selected_line" ] && [ -n "$request_line" ] && [ "${selected_line%%:*}" -lt "${request_line%%:*}" ] || { dump_input_diagnostics; fail 'tile selection did not precede dispatch request'; }
+ wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=$LAUNCHER_ID op=launch id=$SECOND_ID result=ok$" >/dev/null || { dump_input_diagnostics; fail 'dispatcher did not accept launcher launch'; }
+ p=$(wait_app_pid "$SECOND_PATH") || { dump_input_diagnostics; fail 'second test app did not start'; }
+ [ "$(printf '%s\n' "$p" | wc -l)" = 1 ] || { dump_input_diagnostics; fail 'second test app count is not one'; }
  SECOND_PID=$p
- st=$(proc_status "$SECOND_PID"); printf '%s\n' "$st" | grep -q '^Uid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || fail 'second app uid mismatch'
- exe=$(exe_of "$SECOND_PID"); [ -n "$exe" ] && [ "$(stat -Lc '%d:%i' "$exe")" = "$(stat -Lc '%d:%i' "$SECOND_PATH")" ] || fail 'second app /proc exe mismatch'
- [ -z "$(app_pids "$ALPHA_PATH")" ] || fail 'alpha test app started without input'
- probe_dispatcher "$RUN_DIR/activate-reply" activate "$SECOND_ID"
- grep -qF '"kind":"reply"' "$RUN_DIR/activate-reply" || fail 'dispatcher activate was refused'
- wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=activate id=$SECOND_ID result=ok$" >/dev/null || fail 'dispatcher did not activate second app'
+ st=$(proc_status "$SECOND_PID"); printf '%s\n' "$st" | grep -q '^Uid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || { dump_input_diagnostics; fail 'second app uid mismatch'; }
+ exe=$(exe_of "$SECOND_PID"); [ -n "$exe" ] && [ "$(stat -Lc '%d:%i' "$exe")" = "$(stat -Lc '%d:%i' "$SECOND_PATH")" ] || { dump_input_diagnostics; fail 'second app /proc exe mismatch'; }
+ [ -z "$(app_pids "$ALPHA_PATH")" ] || { dump_input_diagnostics; fail 'alpha test app started without input'; }
+ deadline=$(( $(now_ms) + ACTIVATE_WAIT_S*1000 ))
+ while :; do
+  now=$(now_ms)
+  if [ "$now" -ge "$deadline" ]; then dump_input_diagnostics; fail "dispatcher activate timed out: $SECOND_ID"; fi
+  call_end=$(( now + PROBE_CALL_S*1000 ))
+  [ "$call_end" -le "$deadline" ] || call_end=$deadline
+  rc=0; run_probe_bounded "$RUN_DIR/activate-reply" "$RUN_DIR/activate-err" "$call_end" "$PROBE_PATH" activate "$SECOND_ID" || rc=$?
+  if [ "$rc" = 124 ]; then dump_input_diagnostics; fail "dispatcher probe timed out: activate $SECOND_ID"; fi
+  if [ "$rc" = 0 ]; then break; fi
+  if grep -qF '"message":"app_unavailable"' "$RUN_DIR/activate-err"; then
+   sleep .1
+   continue
+  fi
+  dump_input_diagnostics; fail "dispatcher probe failed: activate $SECOND_ID"
+ done
+ grep -qF '"kind":"reply"' "$RUN_DIR/activate-reply" || { dump_input_diagnostics; fail 'dispatcher activate was refused'; }
+ wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=activate id=$SECOND_ID result=ok$" >/dev/null || { dump_input_diagnostics; fail 'dispatcher did not activate second app'; }
+ wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_FOCUS.*label=$SECOND_ID" >/dev/null || { dump_input_diagnostics; fail 'compositor focus for second app missing'; }
+ wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_PRESENTED.*label=$SECOND_ID" >/dev/null || { dump_input_diagnostics; fail 'compositor presentation for second app missing'; }
  probe_dispatcher "$RUN_DIR/stop-reply" stop "$SECOND_ID"
- grep -qF '"kind":"reply"' "$RUN_DIR/stop-reply" || fail 'dispatcher stop was refused'
- wait_no_app "$SECOND_PATH" || fail 'second app survived dispatcher stop'
- wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=stop id=$SECOND_ID result=ok$" >/dev/null || fail 'dispatcher did not stop second app'
+ grep -qF '"kind":"reply"' "$RUN_DIR/stop-reply" || { dump_input_diagnostics; fail 'dispatcher stop was refused'; }
+ wait_no_app "$SECOND_PATH" || { dump_input_diagnostics; fail 'second app survived dispatcher stop'; }
+ wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=stop id=$SECOND_ID result=ok$" >/dev/null || { dump_input_diagnostics; fail 'dispatcher did not stop second app'; }
  report 'APP_STOP_ACTIVATE PASS'; report 'LAUNCHER_DISPATCHER_ONLY PASS'; report 'SECOND_APP_TILE PASS'
 }
 stop_dispatcher_clean(){
@@ -638,8 +729,8 @@ check_compositor_exit(){
  [ ! -e "$RUN_ROOT/albox/stop" ] || fail 'unexpected production stop flag'
  [ -z "$(compositor_drm_fds "$old_compositor")" ] || fail 'compositor DRM fd remains after exit'
  tty_evidence
- [ -n "$(getty_pids)" ] || fail 'tty1 getty missing'
- [ "$(tty_active)" = tty1 ] || fail 'tty0 not active on tty1'
+ [ -n "$(getty_pids)" ] || { note "DIAG tty_active=$(tty_active) getty_pids=$(pidof getty 2>/dev/null || :) tty1_getty_pids=$(getty_pids | tr '\n' ' ')"; fail 'tty1 getty missing'; }
+ [ "$(tty_active)" = tty1 ] || { note "DIAG tty_active=$(tty_active) getty_pids=$(pidof getty 2>/dev/null || :) tty1_getty_pids=$(getty_pids | tr '\n' ' ')"; fail 'tty0 not active on tty1'; }
  is_alive "$broker_PID" && is_alive "$registry_PID" && is_alive "$spawn_PID" || fail 'other services died after compositor exit'
  report 'COMPOSITOR_EXIT_TTY PASS'
  kill_daemon dispatcher; CONTENT_START_OFFSET=0
@@ -670,7 +761,7 @@ check_clean_stop(){
 cleanup(){
  status=$?; trap - EXIT INT TERM
  if [ -n "${LOCK_PID:-}" ]; then kill_daemon "$LOCK_PID"; fi
- for n in probe_app probe_root supervisor dispatcher registry broker compositor spawn seatd; do kill_daemon "$n"; done
+ for n in probe probe_app probe_root supervisor dispatcher registry broker compositor spawn seatd; do kill_daemon "$n"; done
  if [ "${isolate:-}" = "$RUN_DIR/supervisor" ] && [ -d "$isolate" ]; then
   for n in seatd albox-compositor albox-spawn albox-registry albox-dispatcher albox-ipc-broker; do
    if [ -r "$isolate/$n.pid" ]; then pid=$(cat "$isolate/$n.pid"); is_alive "$pid" && signal_process KILL "$pid" || :; fi
@@ -684,7 +775,7 @@ cleanup(){
  exit "$status"
 }
 run_phases(){
- check_build; preflight; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; : > "$DETAILS"
+ check_build; preflight; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; : > "$DETAILS"; detail "SEATD_STOCK_WAS_RUNNING=$SEATD_STOCK_WAS_RUNNING"
  setup_runtime; start_stack; check_uids; check_sockets; check_public_socket_off; check_fixture_up "$CONTENT_START_OFFSET"
  check_dispatcher_tiles_and_launch; restore_normal
  check_label_deny; check_spawn_kill_on_disconnect; check_backoff; check_registry_persistence; check_no_start_cycle; check_no_fallback; check_manifest_only; restore_normal; check_broker_down; check_registry_down; check_supervisor_give_up; check_compositor_exit

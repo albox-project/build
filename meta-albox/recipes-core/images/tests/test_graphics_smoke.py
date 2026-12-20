@@ -40,7 +40,7 @@ STATE = os.environ.get("STUB_STATE", "")
 FIXTURE = os.environ.get("FIXTURE_PATH", "")
 LAUNCHER_ID = "com.albox.app.launcher"
 SECOND_ID = "com.albox.app.second-test"
-IDS = [LAUNCHER_ID, "com.albox.app.alpha-test", SECOND_ID]
+IDS = ["com.albox.app.alpha-test", LAUNCHER_ID, SECOND_ID]
 UID = int(os.environ.get("STUB_UID", "1501"))
 PLANT_ROOT = os.environ.get("PLANT_ROOTS", "").split()[0] if os.environ.get("PLANT_ROOTS") else ""
 # Case -> the reason code the dispatcher logs for it.
@@ -372,8 +372,6 @@ def role_launcher():
             if MODE != "no_launch_ack":
                 with open(os.path.join(STATE, "probe-ops"), "a") as stream:
                     stream.write(f"DISPATCHER_REQUEST from={LAUNCHER_ID} op=launch id={SECOND_ID} result=ok\n")
-            if MODE != "no_present":
-                open(os.path.join(STATE, "present-second"), "w").close()
 
     while not STOP:
         try:
@@ -414,7 +412,16 @@ def role_probe():
     op = sys.argv[2] if len(sys.argv) > 2 else ""
     app_id = sys.argv[3] if len(sys.argv) > 3 else ""
     if op == "list":
-        order = [SECOND_ID, "com.albox.app.alpha-test", LAUNCHER_ID] if MODE == "wrong_list" else IDS
+        if MODE == "wrong_list":
+            order = ["com.albox.app.alpha-test", LAUNCHER_ID]
+        elif MODE == "extra_list_id":
+            order = IDS + ["com.albox.app.extra-test"]
+        elif MODE == "dup_list_id":
+            order = IDS + [SECOND_ID]
+        elif MODE == "permuted_list":
+            order = [SECOND_ID, LAUNCHER_ID, "com.albox.app.alpha-test"]
+        else:
+            order = IDS
         print(json.dumps({"apps": [{"id": item, "name": item, "icon": "icon.svg"} for item in order]}, separators=(",", ":")))
     elif op == "snapshot":
         running = [LAUNCHER_ID]
@@ -422,9 +429,38 @@ def role_probe():
             running.append(SECOND_ID)
         print(json.dumps({"running": running}, separators=(",", ":")))
     elif op in ("stop", "activate"):
+        if MODE == "activate_hang" and op == "activate":
+            with open(os.path.join(STATE, f"activate-hang-{os.getpid()}.pid"), "w") as stream:
+                stream.write(f"{os.getpid()}\n")
+            time.sleep(30)
+            sys.exit(2)
+        if MODE == "stop_hang" and op == "stop":
+            with open(os.path.join(STATE, f"stop-hang-{os.getpid()}.pid"), "w") as stream:
+                stream.write(f"{os.getpid()}\n")
+            time.sleep(30)
+            sys.exit(2)
+        if op == "activate" and MODE == "activate_always_unavailable":
+            sys.stderr.write(
+                '{"version":{"major":1,"minor":1},"id":2,"kind":"error","op":"activate",'
+                '"payload":{"code":"refused","message":"app_unavailable"},"fd":false,'
+                '"from":"com.albox.system.dispatcher"}\n'
+            )
+            sys.exit(2)
+        if op == "activate" and MODE == "activate_transient":
+            flag = os.path.join(STATE, "activate-retried")
+            if not os.path.exists(flag):
+                open(flag, "w").close()
+                sys.stderr.write(
+                    '{"version":{"major":1,"minor":1},"id":2,"kind":"error","op":"activate",'
+                    '"payload":{"code":"refused","message":"app_unavailable"},"fd":false,'
+                    '"from":"com.albox.system.dispatcher"}\n'
+                )
+                sys.exit(2)
         if MODE == "probe_refused" or (MODE == "probe_stop_refused" and op == "stop"):
-            print('{"kind":"error","payload":{"code":"refused"}}')
+            sys.stderr.write('{"kind":"error","payload":{"code":"refused"}}\n')
             sys.exit(1)
+        if op == "activate" and MODE != "no_present":
+            open(os.path.join(STATE, "present-second"), "w").close()
         if op == "stop" and MODE != "stop_no_effect":
             open(os.path.join(STATE, "stop-second"), "w").close()
             open(os.path.join(STATE, "second-stopped"), "w").close()
@@ -1231,7 +1267,7 @@ SUCCESS_MARKERS = (
     "RECOVERY_SKIPPED chord+HDMI-tty1 (not tested)", "BROKER_UP PASS", "LAUNCHER_START PASS", "BROKER_DOWN_RECOVERY PASS", "REGISTRY_DOWN_ERROR PASS", "SUPERVISOR_GIVE_UP PASS", "COMPOSITOR_EXIT_TTY PASS", "GRAPHICS_SMOKE_OK build=build-1",
     "FIRST_FRAME_DELTA ms=", "MANAGED_LABEL_DENY PASS", "SPAWN_KILL_ON_DISCONNECT PASS", "APP_REAP PASS",
     "ALBOXREGCTL PASS", "REGISTRY_PERSISTENCE PASS", "NO_START_CYCLE PASS", "NO_FALLBACK_ERROR PASS", "MANIFEST_ONLY PASS",
-    "DISPATCHER_APP_LIST com.albox.app.launcher com.albox.app.alpha-test com.albox.app.second-test",
+    "DISPATCHER_APP_LIST com.albox.app.alpha-test com.albox.app.launcher com.albox.app.second-test",
     "APP_STOP_ACTIVATE PASS", "LAUNCHER_DISPATCHER_ONLY PASS", "SECOND_APP_TILE PASS",
 )
 
@@ -1245,6 +1281,7 @@ def assert_success(result):
     out = result.stdout
     assert result.returncode == 0, out + result.stderr
     assert "compositor.log" not in result.stderr, result.stderr  # log_offset on a missing file
+    assert "details" not in result.stderr and "nonexistent directory" not in result.stderr, result.stderr
     for marker in SUCCESS_MARKERS:
         assert out.count(marker) == 1, (marker, out)
     assert "RECOVERY_STOP_FLAG PASS" not in out and "RECOVERY_TTY PASS" not in out
@@ -1945,6 +1982,8 @@ def test_new_failure_rows(tmp_path, mode, tail, message, env):
 
 LAUNCHER_ROWS = [
     ("wrong_list", "dispatcher list ids mismatch"),
+    ("extra_list_id", "dispatcher list ids mismatch"),
+    ("dup_list_id", "dispatcher list ids mismatch"),
     ("no_tile_selection", "second tile selection missing"),
     ("no_dispatch_request", "launcher dispatch request missing"),
     ("no_launch_ack", "dispatcher did not accept launcher launch"),
@@ -1980,6 +2019,101 @@ def test_real_uinput_branch_success(tmp_path):
     assert "source=physical" not in result.stdout
     assert out_has_once(result, "LAUNCHER_DISPATCHER_ONLY PASS")
     assert out_has_once(result, "SECOND_APP_TILE PASS")
+
+
+@needs_busybox
+@pytest.mark.parametrize("mode", ["permuted_list", "activate_transient"])
+def test_permuted_list_and_activate_transient_success(tmp_path, mode):
+    result = run_smoke(tmp_path, mode, tail=CORE + "; check_dispatcher_tiles_and_launch")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "DISPATCHER_APP_LIST com.albox.app.alpha-test com.albox.app.launcher com.albox.app.second-test" in result.stdout
+    assert out_has_once(result, "APP_STOP_ACTIVATE PASS")
+    assert out_has_once(result, "LAUNCHER_DISPATCHER_ONLY PASS")
+    assert out_has_once(result, "SECOND_APP_TILE PASS")
+
+
+@needs_busybox
+def test_activate_always_unavailable_times_out_with_diag(tmp_path):
+    result = run_smoke(
+        tmp_path,
+        "activate_always_unavailable",
+        env={"PROBE_CALL_S": "1", "ACTIVATE_WAIT_S": "2"},
+        tail=CORE + "; check_dispatcher_tiles_and_launch",
+    )
+    assert_fails_no_pass(result, "dispatcher activate timed out: com.albox.app.second-test")
+    assert "DIAG activate-err:" in result.stdout
+    assert "app_unavailable" in result.stdout
+
+
+@needs_busybox
+def test_activate_hang_kills_probe_and_prints_diag(tmp_path):
+    result = run_smoke(
+        tmp_path,
+        "activate_hang",
+        env={"PROBE_CALL_S": "1", "ACTIVATE_WAIT_S": "3"},
+        tail=CORE + "; check_dispatcher_tiles_and_launch",
+    )
+    assert_fails_no_pass(result, "dispatcher probe timed out: activate com.albox.app.second-test")
+    assert "DIAG " in result.stdout
+    pid_files = list(result.state.glob("activate-hang-*.pid"))
+    assert len(pid_files) == 1
+    pid = int(pid_files[0].read_text().strip())
+    assert not Path(f"/proc/{pid}").exists() or "State:\tZ" in Path(f"/proc/{pid}/status").read_text()
+
+
+@needs_busybox
+@pytest.mark.parametrize(
+    "mode,message,markers",
+    [
+        ("no_tile_selection", "second tile selection missing", ("DIAG input.log:", "DIAG launcher.log:", "DIAG compositor.log")),
+        ("probe_refused", "dispatcher probe failed: activate", ("DIAG activate-err:",)),
+    ],
+)
+def test_input_and_probe_failures_emit_diagnostics(tmp_path, mode, message, markers):
+    result = run_smoke(tmp_path, mode, tail=CORE + "; check_dispatcher_tiles_and_launch")
+    assert_fails_no_pass(result, message)
+    fail_pos = result.stdout.index(f"SMOKE_FAIL {message}")
+    for marker in markers:
+        assert marker in result.stdout[:fail_pos], result.stdout
+
+
+@needs_busybox
+def test_preflight_before_run_dir_has_no_details_stderr(tmp_path):
+    result = run_smoke(tmp_path, "happy", tail="check_build; preflight")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "details" not in result.stderr
+    assert "nonexistent directory" not in result.stderr
+
+
+@needs_busybox
+def test_stop_probe_refused_and_timeout_emit_diagnostics(tmp_path):
+    refused = run_smoke(tmp_path, "probe_stop_refused", tail=CORE + "; check_dispatcher_tiles_and_launch")
+    assert_fails_no_pass(refused, "dispatcher probe failed: stop com.albox.app.second-test")
+    assert refused.stdout.index("DIAG ") < refused.stdout.index("SMOKE_FAIL dispatcher probe failed: stop")
+
+
+@needs_busybox
+def test_stop_probe_timeout_kills_probe_and_prints_diag(tmp_path):
+    result = run_smoke(
+        tmp_path,
+        "stop_hang",
+        env={"PROBE_CALL_S": "1"},
+        tail=CORE + "; check_dispatcher_tiles_and_launch",
+    )
+    assert_fails_no_pass(result, "dispatcher probe timed out: stop com.albox.app.second-test")
+    assert result.stdout.index("DIAG ") < result.stdout.index("SMOKE_FAIL dispatcher probe timed out: stop")
+    pid_files = list(result.state.glob("stop-hang-*.pid"))
+    assert len(pid_files) == 1
+    pid = int(pid_files[0].read_text().strip())
+    assert not Path(f"/proc/{pid}").exists() or "State:\tZ" in Path(f"/proc/{pid}/status").read_text()
+
+
+@needs_busybox
+@pytest.mark.parametrize("mode,message", [("missing_getty", "tty1 getty missing"), ("wrong_tty", "tty0 not active on tty1")])
+def test_tty_failures_emit_diagnostics(tmp_path, mode, message):
+    result = run_smoke(tmp_path, mode, tail=CORE + "; check_compositor_exit")
+    assert_fails(result, message)
+    assert result.stdout.index("DIAG tty_active=") < result.stdout.index(f"SMOKE_FAIL {message}")
 
 
 
@@ -2098,7 +2232,7 @@ NEW_DEFENSIVE = [
 
 
 def test_every_refusal_has_row():
-    rows = [r[2] for r in NEW_FAULTS] + [r[1] for r in LAUNCHER_ROWS] + ["scratch spawn table rewrite failed", "dispatcher stop was refused"] + [r[-1] for r in C2_ROWS] + [r[2] for r in FAILURES] + [r[-1] for r in C3_ROWS] + [p[4] for p in PREFLIGHT] + [p[4] for p in PERMISSION] + [r[1] for r in STOCK_ROWS] + [x[2] for x in PERSISTENCE_FAILURES] + NEW_DEFENSIVE + [FIXTURE_RUNNING, "registry get succeeded without service", "corrupt registry bytes changed", "obsolete service socket present", "registry value changed without dispatcher", "unexpected production stop flag", "survived broker exit", "exited zero after broker loss", "compositor DRM fd remains after exit", "invalid SKIP_HUMAN_RECOVERY switch", "compositor not alive before SIGKILL"]
+    rows = [r[2] for r in NEW_FAULTS] + [r[1] for r in LAUNCHER_ROWS] + ["scratch spawn table rewrite failed", "dispatcher stop was refused", "dispatcher probe timed out: $*", "dispatcher probe failed: $*", "dispatcher probe timed out: activate com.albox.app.second-test", "dispatcher probe failed: activate com.albox.app.second-test", "dispatcher activate timed out: com.albox.app.second-test"] + [r[-1] for r in C2_ROWS] + [r[2] for r in FAILURES] + [r[-1] for r in C3_ROWS] + [p[4] for p in PREFLIGHT] + [p[4] for p in PERMISSION] + [r[1] for r in STOCK_ROWS] + [x[2] for x in PERSISTENCE_FAILURES] + NEW_DEFENSIVE + [FIXTURE_RUNNING, "registry get succeeded without service", "corrupt registry bytes changed", "obsolete service socket present", "registry value changed without dispatcher", "unexpected production stop flag", "survived broker exit", "exited zero after broker loss", "compositor DRM fd remains after exit", "invalid SKIP_HUMAN_RECOVERY switch", "compositor not alive before SIGKILL"]
     texts = ["\0".join((r,) if isinstance(r, str) else r) for r in rows]
     unmatched = [t for t, frags in refusal_fragments() if frags and not any(all(f in x for f in frags) for x in texts)]
     # A supervisor returned nonzero with all owned children gone, or returned
