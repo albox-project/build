@@ -2,16 +2,16 @@ SUMMARY = "Albox Wayland compositor proof of concept"
 LICENSE = "Unlicense"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 
-SRC_URI = "git://github.com/lulkien/albox-compositor.git;protocol=https;branch=main \
+SRC_URI = "git://github.com/albox-project/albox-compositor.git;protocol=https;branch=main \
            file://compositor.toml \
            file://compositor-session.toml \
            file://compositor-preference.toml"
-SRCREV = "2448b2fe9d7384ad74eb31036b135d3dfa9dda9b"
+SRCREV = "056ba0a9509b48f92ce108b24571924436f55726"
 SRCREV_albox-ipc = "b1ad625239705bd519aaaf1ee21141a031398961"
 SRCREV_FORMAT = "default_albox-ipc"
 S = "${WORKDIR}/git"
 
-export ALBOX_GIT_HASH = "2448b2fe9d7384ad74eb31036b135d3dfa9dda9b"
+export ALBOX_GIT_HASH = "056ba0a9509b48f92ce108b24571924436f55726"
 
 inherit cargo pkgconfig cargo-update-recipe-crates
 

@@ -14,7 +14,7 @@ SIMPLE = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics.bb"
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
-COMMIT = '2448b2fe9d7384ad74eb31036b135d3dfa9dda9b'
+COMMIT = '056ba0a9509b48f92ce108b24571924436f55726'
 IPC_REV = 'b1ad625239705bd519aaaf1ee21141a031398961'
 
 def test_graphics_image_composition():
@@ -125,7 +125,7 @@ def test_compositor_source_is_pinned_git_revision():
 
     assert f'export ALBOX_GIT_HASH = "{COMMIT}"' in text
 
-    assert 'git://github.com/lulkien/albox-compositor.git;protocol=https;branch=main' in text
+    assert 'git://github.com/albox-project/albox-compositor.git;protocol=https;branch=main' in text
 
     assert f'SRCREV_albox-ipc = "{IPC_REV}"' in text
 
