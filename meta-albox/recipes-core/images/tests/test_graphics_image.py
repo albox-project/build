@@ -383,7 +383,7 @@ def test_real_launcher_archive_and_install():
         assert hashlib.sha256(wallpaper).hexdigest() == "d43307e2cc4dbd805232038439768ec3b074112c29577f9b3bd0a76b0fdd08bb"
         cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
         assert 'rev = "7c6b16f751f3d85df135907db172adfd800efb09"' in cargo
-    assert "94d4475fe28d67bc63d95fc25f76dadd2fc1a4ea" in recipe
+    assert "a7eb6c516771cd7df28e5d0d58ed5386ffb7ba90" in recipe
     assert "file://app.toml" in recipe
     assert 'SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"' in recipe
     assert 'SRCREV_FORMAT = "albox-ipc_slint"' in recipe
