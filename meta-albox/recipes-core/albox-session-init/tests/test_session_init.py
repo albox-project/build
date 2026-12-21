@@ -300,10 +300,24 @@ def test_mdev_dri_rule_in_built_ipk(tmp_path: pathlib.Path) -> None:
 
     assert run().returncode == 0
     assert run().returncode == 0  # idempotent
+    render_rule = "dri/renderD[0-9]+ 0:44 0666"
+    catchall_rule = "dri/.* 0:44 0660"
     lines = conf.read_text().splitlines()
-    assert lines.count("dri/.* 0:44 0660") == 1
-    assert lines[-1] == "dri/.* 0:44 0660"
-    assert lines.index(bbappend) + 1 == lines.index(anchor) < len(lines) - 1
+    assert lines.count(render_rule) == 1
+    assert lines.count(catchall_rule) == 1
+    assert lines[-2:] == [render_rule, catchall_rule]
+    assert lines.index(bbappend) + 1 == lines.index(anchor) < len(lines) - 2
+    # Upgrade case: pre-existing catchall without render rule, plus sentinel.
+    sentinel = "zz-sentinel 0:0 0600"
+    upgrade_lines = base + [catchall_rule, sentinel]
+    conf.write_text("\n".join(upgrade_lines) + "\n")
+    assert run().returncode == 0
+    assert run().returncode == 0  # idempotent
+    lines = conf.read_text().splitlines()
+    assert lines.count(render_rule) == 1
+    assert lines.count(catchall_rule) == 1
+    assert lines[-3:] == [render_rule, catchall_rule, sentinel]
+    assert lines[:-3] == base
     conf.unlink()
     assert run().returncode != 0
     print("MDEV_DRI_RULE PASS")

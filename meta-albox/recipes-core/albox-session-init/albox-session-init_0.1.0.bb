@@ -28,13 +28,23 @@ do_install() {
     install -D -m 0644 ${WORKDIR}/session-inittab ${D}${sysconfdir}/inittab.d/albox-session
 }
 
-# Graphics image: the compositor user (albox-sys, group video) needs the
-# GPU nodes because Mesa opens the render node itself. /dev/input stays root
-# behind seatd; the app user gets no access.
+# Graphics image: dri/renderD[0-9]+ is 0:44 0666 intentionally, widening GPU
+# render access to all local users (human decision), because albox-spawn calls
+# setgroups(0, NULL) and clients open render nodes directly; seatd does NOT
+# mediate render nodes. dri/.* (card*, controlD*) stays 0:44 0660 and
+# /dev/input/* stays 0:0 0660 behind seatd.
 pkg_postinst:${PN}() {
     conf="$D${sysconfdir}/mdev.conf"
     [ -f "$conf" ] || exit 1
+    render_rule='dri/renderD[0-9]+ 0:44 0666'
     rule='dri/.* 0:44 0660'
+    if ! grep -Fqx "$render_rule" "$conf"; then
+        if grep -Fqx "$rule" "$conf"; then
+            sed -i '\|^dri/\.\* 0:44 0660$|i dri/renderD[0-9]+ 0:44 0666' "$conf"
+        else
+            printf '%s\n' "$render_rule" >> "$conf"
+        fi
+    fi
     grep -Fqx "$rule" "$conf" || printf '%s\n' "$rule" >> "$conf"
 }
 
