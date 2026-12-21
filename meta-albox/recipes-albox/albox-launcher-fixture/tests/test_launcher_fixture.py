@@ -32,7 +32,7 @@ def write_app(apps: Path, dirname: str, app_id: str, command: str) -> None:
 
 def test_pinned_dispatcher_revision() -> None:
     text = RECIPE.read_text()
-    assert 'SRCREV = "806346e4b883b7cc84e56116e6f5fa10d79030b3"' in text
+    assert 'SRCREV = "67622f623e99089099b727ddde36397cc8efbba3"' in text
     assert "file://session.toml" not in text
     assert not (RECIPE_DIR / "files/session.toml").exists()
     assert "/usr/apps/com.albox.app.launcher-fixture" in text

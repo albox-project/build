@@ -1387,7 +1387,7 @@ def test_smoke_syntax_and_pins():
                     'WRAPPER_PATH=${WRAPPER_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-wrapper}',
                     'PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}', "SEAM_EXEC=${SEAM_EXEC:-}"):
         assert default in script
-    assert "806346e4b883b7cc84e56116e6f5fa10d79030b3" in script
+    assert "67622f623e99089099b727ddde36397cc8efbba3" in script
     assert "$ETC_DIR/albox-dispatch/spawn.table" in script
     assert "$ETC_DIR/albox-compositor/compositor-session.toml" in script
     assert "$ETC_DIR/" + "albox/spawn.table" not in script
