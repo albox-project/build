@@ -1,13 +1,13 @@
 SUMMARY = "Albox TV-box launcher, Wayland client build"
 
 # Full git-archive of albox-launcher commit
-# a0dc945fb85fc88aae085c281f1f33fee6d87487. The build container sees
+# e6debb81353c7441ca4ebb208ca423bc83d73496. The build container sees
 # only this repository.
 SRC_URI = "file://albox-launcher-${PV}.tar.gz \
            file://app.toml"
 SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"
 SRCREV_FORMAT = "albox-ipc_slint"
-SRC_URI[sha256sum] = "7af11122230b330a6e381507f9e18d33afc3789dd3dc920efa60a5f1874236f1"
+SRC_URI[sha256sum] = "db3c756e9efaf2fbd0c93ad1fb822a12dc4871bcb02c936b4253009267b56d9a"
 S = "${WORKDIR}/albox-launcher-${PV}"
 
 # GL (femtovg) is preferred; the software renderer is a manual fallback.
@@ -35,7 +35,7 @@ do_install:append() {
     chmod 0755 ${D}/usr/apps/com.albox.app.launcher/albox-launcher
     rmdir ${D}${bindir} 2>/dev/null || true
     install -m 0644 ${WORKDIR}/app.toml ${D}/usr/apps/com.albox.app.launcher/app.toml
-    install -D -m 0644 ${S}/assets/home-wallpaper.png ${D}${datadir}/albox-launcher/home-wallpaper.png
+    install -D -m 0644 ${S}/assets/home-wallpaper.jpg ${D}${datadir}/albox-launcher/home-wallpaper.jpg
 }
 
-FILES:${PN} += "/usr/apps/com.albox.app.launcher/albox-launcher /usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.png"
+FILES:${PN} += "/usr/apps/com.albox.app.launcher/albox-launcher /usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.jpg"

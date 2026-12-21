@@ -377,13 +377,13 @@ def test_real_launcher_archive_and_install():
     assert f'SRC_URI[sha256sum] = "{hashlib.sha256(archive.read_bytes()).hexdigest()}"' in recipe
     with tarfile.open(fileobj=io.BytesIO(gzip.decompress(archive.read_bytes()))) as tar:
         names = tar.getnames()
-        assert "albox-launcher-0.1.0/assets/home-wallpaper.png" in names
+        assert "albox-launcher-0.1.0/assets/home-wallpaper.jpg" in names
         assert "albox-launcher-0.1.0/data/tiles.toml" in names
-        wallpaper = tar.extractfile("albox-launcher-0.1.0/assets/home-wallpaper.png").read()
-        assert hashlib.sha256(wallpaper).hexdigest() == "54d3f3e8feaea4d2d303daf682b95ee3e2c99ac6217d1f484734be30088b6f16"
+        wallpaper = tar.extractfile("albox-launcher-0.1.0/assets/home-wallpaper.jpg").read()
+        assert hashlib.sha256(wallpaper).hexdigest() == "d43307e2cc4dbd805232038439768ec3b074112c29577f9b3bd0a76b0fdd08bb"
         cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
         assert 'rev = "7c6b16f751f3d85df135907db172adfd800efb09"' in cargo
-    assert "a0dc945fb85fc88aae085c281f1f33fee6d87487" in recipe
+    assert "e6debb81353c7441ca4ebb208ca423bc83d73496" in recipe
     assert "file://app.toml" in recipe
     assert 'SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"' in recipe
     assert 'SRCREV_FORMAT = "albox-ipc_slint"' in recipe
@@ -395,8 +395,8 @@ def test_real_launcher_archive_and_install():
     assert "mv ${D}${bindir}/albox-launcher ${D}/usr/apps/com.albox.app.launcher/albox-launcher" in recipe
     assert "rmdir ${D}${bindir} 2>/dev/null || true" in recipe
     assert "${WORKDIR}/app.toml ${D}/usr/apps/com.albox.app.launcher/app.toml" in recipe
-    assert "${S}/assets/home-wallpaper.png ${D}${datadir}/albox-launcher/home-wallpaper.png" in recipe
-    assert "/usr/apps/com.albox.app.launcher/albox-launcher /usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.png" in recipe
+    assert "${S}/assets/home-wallpaper.jpg ${D}${datadir}/albox-launcher/home-wallpaper.jpg" in recipe
+    assert "/usr/apps/com.albox.app.launcher/albox-launcher /usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.jpg" in recipe
     assert "init.d/albox-launcher" not in recipe and "rc5.d/S91albox-launcher" not in recipe
     import sys
     generator = ROOT / "meta-albox/files/generate-spawn-table.py"

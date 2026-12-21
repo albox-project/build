@@ -1,4 +1,4 @@
-# From albox-launcher Cargo.lock at a0dc945fb85fc88aae085c281f1f33fee6d87487
+# From albox-launcher Cargo.lock at e6debb81353c7441ca4ebb208ca423bc83d73496
 
 # from Cargo.lock
 SRC_URI += " \
