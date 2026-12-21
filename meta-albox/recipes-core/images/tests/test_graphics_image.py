@@ -14,7 +14,7 @@ SIMPLE = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics.bb"
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
-COMMIT = '056ba0a9509b48f92ce108b24571924436f55726'
+COMMIT = 'b9777b66bed3784e64c8e2ce67bf167b3e433825'
 IPC_REV = 'b1ad625239705bd519aaaf1ee21141a031398961'
 
 def test_graphics_image_composition():
@@ -383,7 +383,7 @@ def test_real_launcher_archive_and_install():
         assert hashlib.sha256(wallpaper).hexdigest() == "d43307e2cc4dbd805232038439768ec3b074112c29577f9b3bd0a76b0fdd08bb"
         cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
         assert 'rev = "7c6b16f751f3d85df135907db172adfd800efb09"' in cargo
-    assert "e6debb81353c7441ca4ebb208ca423bc83d73496" in recipe
+    assert "94d4475fe28d67bc63d95fc25f76dadd2fc1a4ea" in recipe
     assert "file://app.toml" in recipe
     assert 'SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"' in recipe
     assert 'SRCREV_FORMAT = "albox-ipc_slint"' in recipe
