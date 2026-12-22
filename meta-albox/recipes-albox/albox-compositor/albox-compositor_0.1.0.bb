@@ -6,12 +6,12 @@ SRC_URI = "git://github.com/albox-project/albox-compositor.git;protocol=https;br
            file://compositor.toml \
            file://compositor-session.toml \
            file://compositor-preference.toml"
-SRCREV = "b9777b66bed3784e64c8e2ce67bf167b3e433825"
-SRCREV_albox-ipc = "b1ad625239705bd519aaaf1ee21141a031398961"
+SRCREV = "7f097d7ec1a8ba4c2db75d40957e85d8af623535"
+SRCREV_albox-ipc = "54ec144bbad3963bda885c8be28d2de11100377d"
 SRCREV_FORMAT = "default_albox-ipc"
 S = "${WORKDIR}/git"
 
-export ALBOX_GIT_HASH = "b9777b66bed3784e64c8e2ce67bf167b3e433825"
+export ALBOX_GIT_HASH = "7f097d7ec1a8ba4c2db75d40957e85d8af623535"
 
 inherit cargo pkgconfig cargo-update-recipe-crates
 

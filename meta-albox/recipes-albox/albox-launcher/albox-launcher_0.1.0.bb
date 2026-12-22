@@ -1,13 +1,13 @@
 SUMMARY = "Albox TV-box launcher, Wayland client build"
 
 # Full git-archive of albox-launcher commit
-# 5336e8037ff30ec047bf2c9b89afb1fbfaf6d014. The build container sees
+# 2c828d287881bc402b03811f9d0e26852d60424a. The build container sees
 # only this repository.
 SRC_URI = "file://albox-launcher-${PV}.tar.gz \
            file://app.toml"
-SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"
+SRCREV_albox-ipc = "54ec144bbad3963bda885c8be28d2de11100377d"
 SRCREV_FORMAT = "albox-ipc_slint"
-SRC_URI[sha256sum] = "7314264ca55d0ce4814a67691798562675130c932b952affd3addc93c3211904"
+SRC_URI[sha256sum] = "bcdef1a5323e0a35c23f2d340c51c71b22bb49517bd7f35d8a363124bb8a4e96"
 S = "${WORKDIR}/albox-launcher-${PV}"
 
 # GL (femtovg) is preferred; the software renderer is a manual fallback.
@@ -23,7 +23,7 @@ require albox-launcher-crates.inc
 # The shared Slint configure hook rewrites its git dependencies. Rewrite the
 # launcher's IPC dependency to the separately pinned local source as well.
 do_configure:append() {
-    sed -i 's#albox-ipc = { git = "https://github.com/albox-project/albox-ipc", rev = "7c6b16f751f3d85df135907db172adfd800efb09" }#albox-ipc = { path = "crates/albox-ipc" }#' ${S}/Cargo.toml
+    sed -i 's#albox-ipc = { git = "https://github.com/albox-project/albox-ipc", rev = "54ec144bbad3963bda885c8be28d2de11100377d" }#albox-ipc = { path = "crates/albox-ipc" }#' ${S}/Cargo.toml
     sed -i '/^source = "git+https:\/\/github\.com\/albox-project\/albox-ipc?/d' ${S}/Cargo.lock
 }
 

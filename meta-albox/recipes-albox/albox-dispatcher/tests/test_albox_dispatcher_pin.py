@@ -6,8 +6,8 @@ RECIPE = ROOT / "meta-albox/recipes-albox/albox-dispatcher/albox-dispatcher_0.1.
 
 def test_dispatcher_recipe_pin_and_scope():
     text = RECIPE.read_text()
-    assert 'SRCREV = "67622f623e99089099b727ddde36397cc8efbba3"' in text
-    assert 'SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"' in text
+    assert 'SRCREV = "a3a5bc3ce13cd1ba42ae8e7475409c59b0bb90de"' in text
+    assert 'SRCREV_albox-ipc = "54ec144bbad3963bda885c8be28d2de11100377d"' in text
     assert 'file://com.albox.system.dispatcher.toml' in text
     assert 'install -m 0644 ${WORKDIR}/com.albox.system.dispatcher.toml' in text
     assert 'LICENSE = "Unlicense"' in text
