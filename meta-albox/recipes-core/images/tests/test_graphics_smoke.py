@@ -2096,6 +2096,31 @@ def test_new_failure_rows(tmp_path, mode, tail, message, env):
     assert_fails(run_smoke(tmp_path, mode, env=env, tail=tail), message)
 
 
+def _spy_setup(work):
+    (work / "debug-capable").write_text("")
+    spy = work / "spy-helper"
+    spy.write_text(f"#!/bin/sh\necho ran > {work}/spy-ran\nexec sleep 60\n")
+    spy.chmod(0o755)
+
+
+@needs_busybox
+def test_supervisor_stage_ignores_debug_marker(tmp_path):
+    # An outer debug marker plus a spy key helper stand in for the board's live
+    # /etc/albox/debug-capable. The isolated stage must override the marker, so
+    # the real albox-supervise never starts the helper.
+    result = run_smoke(tmp_path, tail=CORE + "; check_supervisor_give_up", setup=_spy_setup,
+                       env={"ALBOX_SUPERVISE_DEBUG_MARKER": "@WORK@/debug-capable",
+                            "ALBOX_SUPERVISE_KEYS_HELPER": "@WORK@/spy-helper"})
+    work = tmp_path / "w"
+    assert "SUPERVISOR_GIVE_UP PASS" in result.stdout, result.stdout + result.stderr
+    assert not (work / "spy-ran").exists()
+    assert not list(work.glob("run/graphics-smoke-*/supervisor/run/albox-debug-keys"))
+
+
+def test_supervisor_stage_source_overrides_debug_marker():
+    assert 'ALBOX_SUPERVISE_DEBUG_MARKER=$isolate/' in SCRIPT.read_text()
+
+
 LAUNCHER_ROWS = [
     ("wrong_list", "dispatcher list ids mismatch"),
     ("extra_list_id", "dispatcher list ids mismatch"),

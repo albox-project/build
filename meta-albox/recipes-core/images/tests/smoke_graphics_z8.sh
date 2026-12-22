@@ -781,7 +781,7 @@ check_supervisor_give_up(){
  printf '#!/bin/sh\nwhile [ "$1" != -c ]; do shift; done; shift; exec sh -c "$1"\n' > "$isolate/bin/su"
  printf '#!/bin/sh\nexit 0\n' > "$isolate/bin/chown"
  chmod 0755 "$isolate/bin/su" "$isolate/bin/chown"
- start_daemon supervisor as_root env "PATH=$isolate/bin:$PATH" "ALBOX_SUPERVISE_RUN_ROOT=$isolate/run" "ALBOX_SUPERVISE_BIN_DIR=$isolate/bin" "ALBOX_SUPERVISE_DATA_ROOT=$isolate/data" "ALBOX_SUPERVISE_PROC_MOUNTS=$isolate/mounts" sh "${SUPERVISOR_BIN:-/sbin/albox-supervise}"
+ start_daemon supervisor as_root env "PATH=$isolate/bin:$PATH" "ALBOX_SUPERVISE_RUN_ROOT=$isolate/run" "ALBOX_SUPERVISE_BIN_DIR=$isolate/bin" "ALBOX_SUPERVISE_DATA_ROOT=$isolate/data" "ALBOX_SUPERVISE_PROC_MOUNTS=$isolate/mounts" "ALBOX_SUPERVISE_DEBUG_MARKER=$isolate/no-debug-capable" sh "${SUPERVISOR_BIN:-/sbin/albox-supervise}"
  deadline=$(( $(awk '{printf "%.0f",$1*1000}' /proc/uptime)+${SUPERVISOR_WAIT_S:-65000} ))
  while [ "$(count_in '^start$' "$isolate/albox-ipc-broker.starts")" -lt 5 ] || [ "$(count_in '^start$' "$isolate/albox-registry.starts")" -lt 5 ] || [ "$(count_in '^start$' "$isolate/albox-dispatcher.starts")" -lt 5 ]; do
   if [ "$(awk '{printf "%.0f",$1*1000}' /proc/uptime)" -ge "$deadline" ]; then note "DIAG supervisor pid=$supervisor_PID alive=$(is_alive "$supervisor_PID" && echo yes || echo no) bin=${SUPERVISOR_BIN:-/sbin/albox-supervise}"; note "DIAG supervisor counts broker=$(count_in start "$isolate/albox-ipc-broker.starts") registry=$(count_in start "$isolate/albox-registry.starts") dispatcher=$(count_in start "$isolate/albox-dispatcher.starts")"; tail -n 10 "$RUN_DIR/supervisor.log"; fail 'supervisor fifth restart timed out'; fi; sleep .1
