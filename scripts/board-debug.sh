@@ -61,7 +61,7 @@ cmd_clear() {
 }
 
 cmd_status() {
-    reply=$(board_ssh "echo helper=\$(ps | grep -c '[l]auncher-smoke-input --serve'); if [ -e $MARKER ]; then echo marker=present; else echo marker=absent; fi; if [ -d $DEBUG_DIR ]; then echo debug_dir=present; else echo debug_dir=absent; fi") || return 1
+    reply=$(board_ssh "echo helper=\$(ps w | grep -c '[l]auncher-smoke-input --serve'); if [ -e $MARKER ]; then echo marker=present; else echo marker=absent; fi; if [ -d $DEBUG_DIR ]; then echo debug_dir=present; else echo debug_dir=absent; fi") || return 1
     helper=$(printf '%s\n' "$reply" | sed -n 's/^helper=//p')
     marker=$(printf '%s\n' "$reply" | sed -n 's/^marker=//p')
     dir=$(printf '%s\n' "$reply" | sed -n 's/^debug_dir=//p')

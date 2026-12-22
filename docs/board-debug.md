@@ -40,8 +40,9 @@ Vocabulary (case-insensitive): Up, Down, Left, Right, Enter/Ok, Back/Esc, Home,
 Menu, M, `key<N>` raw evdev code; a leading `gap=<ms>` token (max 2000) sets
 the gap between keys (default 150 ms).
 
-`status` reports the helper process (`ps | grep -c '[l]auncher-smoke-input
---serve'`), the marker `/etc/albox/debug-capable` and whether the debug dir
+`status` reports the helper process (`ps w | grep -c '[l]auncher-smoke-input
+--serve'`; plain BusyBox `ps` truncates the command at 80 columns over a
+non-tty ssh, cutting `--serve` off, so `w` is required), the marker `/etc/albox/debug-capable` and whether the debug dir
 exists. With the marker absent it prints `no key helper (image not
 debug-capable)`.
 

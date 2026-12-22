@@ -31,9 +31,30 @@ if cmd.startswith("cat /run/albox-debug/"):
     p = os.path.join(d, os.path.basename(cmd.split()[1]))
     if os.path.exists(p):
         sys.stdout.write(open(p).read())
+elif "marker=" in cmd and os.environ.get("STUB_PS"):
+    import subprocess
+    part = cmd.split("; if [ -e")[0]
+    env = dict(os.environ, PATH=os.environ["STUB_FAKEBIN"] + ":" + os.environ["PATH"])
+    sys.stdout.write(subprocess.run(["sh", "-c", part], capture_output=True, text=True, env=env).stdout)
+    sys.stdout.write("marker=present\\ndebug_dir=present\\n")
 elif "marker=" in cmd:
     sys.stdout.write(os.environ.get("STUB_STATUS", ""))
 """
+
+
+FAKE_PS = """#!/usr/bin/env python3
+import os, sys
+lines = open(os.environ["PS_LINES"]).read().splitlines()
+if sys.argv[1:] in (["w"], ["-w"]):
+    print("\\n".join(lines))
+else:
+    print("\\n".join(l[:79] for l in lines))
+"""
+
+HELPER = ("  627 root      1184 S    /usr/apps/com.albox.app.launcher/"
+          "launcher-smoke-input --serve /run/albox-debug-keys/keys.fifo")
+SELF = ("  901 root      2000 S    sh -c echo helper=$(ps w | grep -c "
+        "'[l]auncher-smoke-input --serve'); if [ -e /etc/albox/debug-capable ]")
 
 
 class BoardDebugTest(unittest.TestCase):
@@ -132,7 +153,32 @@ class BoardDebugTest(unittest.TestCase):
         self.assertIn("key helper processes: 1", r.stdout)
         self.assertIn("present", r.stdout)
         self.assertNotIn("no key helper", r.stdout)
-        self.assertIn("[l]auncher-smoke-input --serve", self.calls()[0][-1])
+        self.assertIn("ps w | grep -c '[l]auncher-smoke-input --serve'", self.calls()[0][-1])
+
+    def status_with_ps(self, lines, ps_arg_ok=True):
+        fakebin = self.tmp / "fakebin"
+        fakebin.mkdir(exist_ok=True)
+        ps = fakebin / "ps"
+        ps.write_text(FAKE_PS)
+        ps.chmod(ps.stat().st_mode | stat.S_IXUSR)
+        pl = self.tmp / "ps.lines"
+        pl.write_text("\n".join(lines) + "\n")
+        return self.run_script("status", STUB_PS="1", STUB_FAKEBIN=str(fakebin), PS_LINES=str(pl))
+
+    def test_status_helper_counts_untruncated_ps(self):
+        self.assertNotIn("--serve", HELPER[:79])  # fixture must stay truncating
+        r = self.status_with_ps([HELPER])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("key helper processes: 1", r.stdout)
+        self.assertIn("ps w", self.calls()[0][-1])
+
+    def test_status_helper_ignores_own_sh_line(self):
+        r = self.status_with_ps([HELPER, SELF])
+        self.assertIn("key helper processes: 1", r.stdout)
+
+    def test_status_helper_absent_counts_zero(self):
+        r = self.status_with_ps(["    1 root      1000 S    init"])
+        self.assertIn("key helper processes: 0", r.stdout)
 
     def test_status_marker_absent(self):
         r = self.run_script("status", STUB_STATUS="helper=0\nmarker=absent\ndebug_dir=absent\n")
