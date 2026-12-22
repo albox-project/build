@@ -1829,6 +1829,37 @@ def legacy_albox(work):
     (work / "etc/albox").mkdir()
 
 
+def marker_only_albox(work):
+    (work / "etc/albox").mkdir()
+    (work / "etc/albox/debug-capable").write_text("")
+
+
+def marker_plus(name, kind="file"):
+    def setup(work):
+        marker_only_albox(work)
+        extra = work / "etc/albox" / name
+        if kind == "dir":
+            extra.mkdir()
+        else:
+            extra.write_text("x")
+    return setup
+
+
+def other_only_albox(work):
+    (work / "etc/albox").mkdir()
+    (work / "etc/albox/other.conf").write_text("x")
+
+
+def marker_is_dir_albox(work):
+    (work / "etc/albox").mkdir()
+    (work / "etc/albox/debug-capable").mkdir()
+
+
+def marker_is_symlink_albox(work):
+    (work / "etc/albox").mkdir()
+    (work / "etc/albox/debug-capable").symlink_to("/nonexistent-target")
+
+
 def no_config(work):
     (work / "etc/albox-compositor/compositor-session.toml").unlink()
 
@@ -1868,6 +1899,12 @@ PREFLIGHT = [
      "com.albox.app.launcher manifest command mismatch"),
     ("missing_preferences", "", {}, no_preferences, "preference declarations missing"),
     ("legacy_albox", "", {}, legacy_albox, "legacy /etc/albox exists"),
+    ("albox_marker_plus_file", "", {}, marker_plus("other.conf"), "legacy /etc/albox exists"),
+    ("albox_marker_plus_hidden", "", {}, marker_plus(".hidden"), "legacy /etc/albox exists"),
+    ("albox_marker_plus_dir", "", {}, marker_plus("sub", "dir"), "legacy /etc/albox exists"),
+    ("albox_other_only", "", {}, other_only_albox, "legacy /etc/albox exists"),
+    ("albox_marker_is_dir", "", {}, marker_is_dir_albox, "legacy /etc/albox exists"),
+    ("albox_marker_is_symlink", "", {}, marker_is_symlink_albox, "legacy /etc/albox exists"),
     ("smoke_helper_missing", "", {}, missing_smoke_helper, "smoke helper executable missing"),
     ("fixture_executable_missing", "", {}, missing_fixture_binary, "alpha-test executable missing or not a regular file"),
     ("manifest_missing", "", {}, missing_manifest, "alpha-test manifest missing"),
@@ -1889,6 +1926,23 @@ def test_preflight_refusals(tmp_path, name, mode, env, setup, message):
     assert_fails(run_smoke(tmp_path, mode, env, setup=setup), message)
     if name == "diagnostics_exists":
         assert (tmp_path / "w/existing-err").read_text() == "operator diagnostics"
+
+
+PREFLIGHT_ONLY = 'check_build; mkdir -p "$RUN_DIR"; : > "$DETAILS"; preflight'
+
+
+@needs_busybox
+def test_preflight_accepts_debug_marker_only(tmp_path):
+    result = run_smoke(tmp_path, setup=marker_only_albox, tail=PREFLIGHT_ONLY)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert out_has_once(result, "PREFLIGHT_OK"), result.stdout
+    assert "SMOKE_FAIL" not in result.stdout
+
+
+@needs_busybox
+def test_smoke_success_with_debug_marker(tmp_path):
+    result = run_smoke(tmp_path, env={"STUB_TIME_SCALE": "3"}, setup=marker_only_albox)
+    assert_success(result)
 
 
 @needs_busybox

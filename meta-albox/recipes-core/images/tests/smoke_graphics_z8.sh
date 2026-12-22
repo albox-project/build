@@ -78,6 +78,11 @@ check_app_bundle(){
  grep -qxF "command = \"$exe\"" "$dir/app.toml" || fail "$id manifest command mismatch"
  if [ "$need_icon" = 1 ]; then [ -f "$dir/icon.svg" ] || fail "$id icon missing"; fi
 }
+etc_albox_clean(){
+ ea_dir=$ETC_DIR/albox
+ [ -e "$ea_dir" ] || [ -L "$ea_dir" ] || return 0
+ [ -d "$ea_dir" ] && [ ! -L "$ea_dir" ] && [ -f "$ea_dir/debug-capable" ] && [ ! -L "$ea_dir/debug-capable" ] && [ "$(ls -A "$ea_dir")" = debug-capable ]
+}
 preflight(){
  [ "$(user_id)" = 0 ] || fail 'run as root'
  for p in albox-compositor albox-dispatcher albox-launcher albox-launcher-smoke-apps albox-launcher-smoke-tools albox-session-init albox-registry albox-ipc-broker seatd; do
@@ -91,7 +96,7 @@ preflight(){
  check_app_bundle "$SECOND_ID" "$SECOND_PATH" "$APPS_ROOT/$SECOND_ID"
  check_app_bundle "$LAUNCHER_ID" "$LAUNCHER_PATH" "$APPS_ROOT/$LAUNCHER_ID" 0
  for identity in com.albox.system.dispatcher com.albox.system.registry com.albox.system.alboxregctl; do [ -r "$ETC_DIR/albox-ipc-broker/identity.d/$identity.toml" ] || fail "identity missing: $identity"; done
- [ ! -e "$ETC_DIR/albox" ] || fail 'legacy /etc/albox exists'
+ etc_albox_clean || fail 'legacy /etc/albox exists'
  check_version
  [ "$(user_uid albox)" = 1500 ] && [ "$(user_uid albox-sys)" = 1501 ] || fail 'session user uid mismatch'
  table=$ETC_DIR/albox-dispatch/spawn.table
