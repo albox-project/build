@@ -14,10 +14,21 @@ esac
 [ "$RESPAWN_LIMIT" -ge 1 ] 2>/dev/null || RESPAWN_LIMIT=5
 [ "$RESPAWN_LIMIT" -le 5 ] 2>/dev/null || RESPAWN_LIMIT=5
 
+# Runs one daemon start. supervise_logged (defined below the runtime-directory
+# setup) adds the optional debug supervise.log lines around it.
 run_daemon() {
+    if command -v supervise_logged >/dev/null 2>&1; then
+        supervise_logged "$1"
+    else
+        run_daemon_exec "$1"
+    fi
+}
+
+run_daemon_exec() {
     name=$1
     case $name in
         seatd) exec "$BIN_DIR/seatd" -g seatd ;;
+        albox-debug-keys) exec "$KEYS_HELPER" --serve "$KEYS_DIR/keys.fifo" ;;
         albox-compositor) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-compositor" ;;
         albox-ipc-broker) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-ipc-broker --socket $RUN_ROOT/albox/ipc-broker.sock --identity-dir /etc/albox-ipc-broker/identity.d" ;;
         albox-registry) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-registry serve --db $DATA_ROOT/albox/registry/registry.db --bus $RUN_ROOT/albox/ipc-broker.sock" ;;
@@ -67,9 +78,85 @@ fi
 chown root:root "$RUN_ROOT/albox-spawn"
 chmod 0755 "$RUN_ROOT/albox-spawn"
 
+# Debug-capable images only: standing virtual keyboard fed through a root FIFO.
+MARKER=${ALBOX_SUPERVISE_DEBUG_MARKER:-/etc/albox/debug-capable}
+KEYS_HELPER=${ALBOX_SUPERVISE_KEYS_HELPER:-/usr/apps/com.albox.app.launcher/launcher-smoke-input}
+KEYS_DIR="$RUN_ROOT/albox-debug-keys"
+DEBUG_DIR="$RUN_ROOT/albox-debug"
+DEBUG_CAP=${ALBOX_SUPERVISE_DEBUG_CAP:-1048576}
+KEYS_WAIT=${ALBOX_SUPERVISE_KEYS_WAIT:-5}
+case $KEYS_WAIT in
+    ''|*[!0-9]*) KEYS_WAIT=5 ;;
+esac
+case $DEBUG_CAP in
+    ''|*[!0-9]*) DEBUG_CAP=1048576 ;;
+esac
+
+keys_setup() {
+    [ -e "$MARKER" ] && [ -x "$KEYS_HELPER" ] || return 1
+    [ ! -e "$KEYS_DIR" ] || [ -d "$KEYS_DIR" ] || return 1
+    [ ! -L "$KEYS_DIR" ] || return 1
+    mkdir -p "$KEYS_DIR" 2>/dev/null || return 1
+    chown root:root "$KEYS_DIR" 2>/dev/null || return 1
+    chmod 0700 "$KEYS_DIR" || return 1
+    rm -f "$KEYS_DIR/ready" "$KEYS_DIR/keys.fifo" 2>/dev/null
+    ( umask 077; mkfifo "$KEYS_DIR/keys.fifo" ) 2>/dev/null || return 1
+    chmod 0600 "$KEYS_DIR/keys.fifo" || return 1
+    return 0
+}
+
+wait_keys_ready() {
+    waited=0
+    while [ ! -e "$KEYS_DIR/ready" ] && [ "$waited" -lt "$KEYS_WAIT" ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
+# Append a timestamped line only to an existing, regular, non-symlink log that
+# is still below the cap; never create the file.
+supervise_log() {
+    log="$DEBUG_DIR/supervise.log"
+    [ -f "$log" ] && [ ! -L "$log" ] || return 0
+    up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null) || return 0
+    up_ms=$(echo "$up" | awk '{ printf "%d", $1 * 1000 }') || return 0
+    line="$1 t_ms=$up_ms"
+    # Daemons start concurrently: serialise the check+append with a short
+    # mkdir lock (best effort; after 200 tries go on without it, never block).
+    lock="$DEBUG_DIR/.supervise.lock"
+    tries=0
+    until mkdir "$lock" 2>/dev/null; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 200 ] || break
+    done
+    size=$(wc -c < "$log" 2>/dev/null) || size=$DEBUG_CAP
+    # A line that would cross the cap is dropped; one marker line is written
+    # (only once) and the log then stays silent.
+    if [ $((size + ${#line} + 1)) -gt "$DEBUG_CAP" ] 2>/dev/null; then
+        grep -q 'DEBUG_LOG_CAP file=supervise' "$log" 2>/dev/null ||
+            echo "DEBUG_LOG_CAP file=supervise cap=$DEBUG_CAP t_ms=$up_ms" >> "$log" 2>/dev/null || :
+    else
+        echo "$line" >> "$log" 2>/dev/null || :
+    fi
+    rmdir "$lock" 2>/dev/null || :
+    return 0
+}
+
+supervise_logged() {
+    supervise_log "SUPERVISE_START name=$1"
+    ( run_daemon_exec "$1" )
+    status=$?
+    supervise_log "SUPERVISE_EXIT name=$1 status=$status"
+    return "$status"
+}
+
 supervise_one albox-ipc-broker &
 supervise_one seatd &
-supervise_one albox-compositor &
+if keys_setup; then
+    { supervise_one albox-debug-keys & wait_keys_ready; supervise_one albox-compositor; wait; } &
+else
+    supervise_one albox-compositor &
+fi
 supervise_one albox-registry &
 supervise_one albox-dispatcher &
 supervise_one albox-spawn &

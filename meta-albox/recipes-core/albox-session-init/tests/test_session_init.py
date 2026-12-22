@@ -4,7 +4,10 @@ import io
 import os
 import pathlib
 import platform
+import re
+import stat
 import subprocess
+import time
 
 import pytest
 import tarfile
@@ -332,3 +335,231 @@ def test_video_group_membership_in_group_file() -> None:
     recipe = (RECIPE / "albox-session-init_0.1.0.bb").read_text()
     assert "--groups seatd,video --shell /bin/false albox-sys" in recipe
     assert "--gid albox --shell /bin/false albox;" in recipe
+
+
+DAEMONS = ("albox-ipc-broker", "seatd", "albox-compositor", "albox-registry", "albox-dispatcher", "albox-spawn")
+
+
+def _run_debug_supervise(
+    tmp_path: pathlib.Path,
+    *,
+    marker: bool = True,
+    helper: str | None = "ready",
+    mounted: bool = True,
+    keys_wait: int = 2,
+    limit: int = 1,
+    cap: int | None = None,
+    prepare=None,
+    timeout: int = 40,
+):
+    """Run the real albox-supervise under BusyBox with stub daemons and a stub helper.
+
+    helper: "ready" touches <keys dir>/ready, "silent" never does, "fail" exits 1 at
+    once, None means no helper binary exists.
+    """
+    run_root = tmp_path / "run"
+    bin_dir = tmp_path / "bin"
+    (run_root / "albox").mkdir(parents=True)
+    bin_dir.mkdir()
+    order = tmp_path / "order.log"
+    keys_dir = run_root / "albox-debug-keys"
+    for name in DAEMONS:
+        body = f'echo {name} >> "{order}"\n'
+        if name == "albox-compositor":
+            body += f'[ -e "{keys_dir}/ready" ] && echo compositor-saw-ready >> "{order}"\n'
+        _fake_bin(bin_dir, name, body + "exit 1\n")
+    _fake_bin(bin_dir, "chown", "exit 0\n")
+    _fake_bin(bin_dir, "su", 'while [ "$1" != "-c" ]; do shift; done; shift; exec /bin/sh -c "$1"\n')
+    helper_path = tmp_path / "helper/launcher-smoke-input"
+    if helper is not None:
+        helper_path.parent.mkdir()
+        body = f'echo "helper $*" >> "{order}"\n'
+        if helper == "ready":
+            body += f'touch "$(dirname "$2")/ready"\n'
+        _fake_bin(helper_path.parent, helper_path.name, body + "exit 1\n")
+    marker_path = tmp_path / "debug-capable"
+    if marker:
+        marker_path.write_text("")
+    data_root = tmp_path / "data"
+    data_root.mkdir()
+    proc_mounts = tmp_path / "mounts"
+    proc_mounts.write_text(f"/dev/test {data_root} ext4 rw 0 0\n" if mounted else "")
+    if prepare:
+        prepare(run_root)
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "ALBOX_SUPERVISE_RUN_ROOT": str(run_root),
+        "ALBOX_SUPERVISE_BIN_DIR": str(bin_dir),
+        "ALBOX_SUPERVISE_DATA_ROOT": str(data_root),
+        "ALBOX_SUPERVISE_PROC_MOUNTS": str(proc_mounts),
+        "ALBOX_SUPERVISE_RESPAWN_LIMIT": str(limit),
+        "ALBOX_SUPERVISE_DEBUG_MARKER": str(marker_path),
+        "ALBOX_SUPERVISE_KEYS_HELPER": str(helper_path),
+        "ALBOX_SUPERVISE_KEYS_WAIT": str(keys_wait),
+    }
+    if cap is not None:
+        env["ALBOX_SUPERVISE_DEBUG_CAP"] = str(cap)
+    started = time.monotonic()
+    result = subprocess.run([BUSYBOX, "sh", str(RECIPE / "files/albox-supervise")],
+                            env=env, capture_output=True, text=True, timeout=timeout)
+    result.elapsed = time.monotonic() - started
+    result.run_root = run_root
+    result.data_root = data_root
+    result.keys_dir = keys_dir
+    result.order = order.read_text().splitlines() if order.exists() else []
+    return result
+
+
+def _assert_all_daemons_started(result) -> None:
+    assert result.returncode == 0, result.stderr
+    for name in DAEMONS:
+        assert name in result.order, (name, result.order)
+
+
+def test_supervise_marker_absent_has_no_helper(tmp_path: pathlib.Path) -> None:
+    result = _run_debug_supervise(tmp_path, marker=False)
+    _assert_all_daemons_started(result)
+    assert not any(line.startswith("helper") for line in result.order)
+    assert not result.keys_dir.exists()
+    assert "compositor-saw-ready" not in result.order
+    # Without the marker the helper binary alone must not start anything.
+    assert result.elapsed < 2 + 1, result.elapsed
+
+
+def test_supervise_marker_present_starts_helper_before_compositor(tmp_path: pathlib.Path) -> None:
+    result = _run_debug_supervise(tmp_path, keys_wait=4)
+    _assert_all_daemons_started(result)
+    fifo = result.keys_dir / "keys.fifo"
+    assert result.order.index(f"helper --serve {fifo}") < result.order.index("albox-compositor")
+    assert "compositor-saw-ready" in result.order
+    assert stat.S_ISFIFO(fifo.stat().st_mode) and fifo.stat().st_mode & 0o777 == 0o600
+    assert result.keys_dir.stat().st_mode & 0o777 == 0o700
+    # ready was honoured: the compositor did not sit out the whole 4 s wait.
+    assert result.elapsed < 4, result.elapsed
+
+
+def test_supervise_helper_never_ready_still_starts_compositor(tmp_path: pathlib.Path) -> None:
+    result = _run_debug_supervise(tmp_path, helper="silent", keys_wait=2)
+    _assert_all_daemons_started(result)
+    assert "compositor-saw-ready" not in result.order
+    comp = result.order.index("albox-compositor")
+    assert result.order.index("albox-registry") < comp
+    assert result.order.index("albox-dispatcher") < comp
+    assert result.order.index("albox-ipc-broker") < comp
+    assert result.elapsed >= 2, result.elapsed
+
+
+def test_supervise_data_unmounted_with_marker(tmp_path: pathlib.Path) -> None:
+    result = _run_debug_supervise(tmp_path, mounted=False)
+    _assert_all_daemons_started(result)
+    assert not (result.data_root / "albox/registry").exists()
+
+
+def test_supervise_broken_debug_setup_never_blocks_daemons(tmp_path: pathlib.Path) -> None:
+    # (a) the keys dir path is a regular file
+    def keys_is_file(run_root: pathlib.Path) -> None:
+        (run_root / "albox-debug-keys").write_text("x")
+
+    a = _run_debug_supervise(tmp_path / "a", prepare=keys_is_file)
+    _assert_all_daemons_started(a)
+    assert not any(line.startswith("helper") for line in a.order)
+    assert a.keys_dir.is_file()
+
+    # (b) the helper exits 1 at once and never writes ready
+    b = _run_debug_supervise(tmp_path / "b", helper="fail", keys_wait=1)
+    _assert_all_daemons_started(b)
+    assert any(line.startswith("helper") for line in b.order)
+
+    # (c) the supervise.log path is a directory
+    def log_is_dir(run_root: pathlib.Path) -> None:
+        (run_root / "albox-debug/supervise.log").mkdir(parents=True)
+
+    c = _run_debug_supervise(tmp_path / "c", prepare=log_is_dir)
+    _assert_all_daemons_started(c)
+    assert (c.run_root / "albox-debug/supervise.log").is_dir()
+
+    # (d) the helper binary is missing although the marker exists
+    d = _run_debug_supervise(tmp_path / "d", helper=None)
+    _assert_all_daemons_started(d)
+    assert not d.keys_dir.exists()
+
+
+def _precreate_supervise_log(run_root: pathlib.Path) -> None:
+    log_dir = run_root / "albox-debug"
+    log_dir.mkdir(parents=True)
+    log = log_dir / "supervise.log"
+    log.write_text("")
+    log.chmod(0o600)
+
+
+def test_supervise_log_lines_and_cap(tmp_path: pathlib.Path) -> None:
+    pattern = re.compile(r"^SUPERVISE_(START name=[a-z-]+|EXIT name=[a-z-]+ status=\d+) t_ms=\d+$")
+    full = _run_debug_supervise(tmp_path / "full", marker=False, limit=2, prepare=_precreate_supervise_log)
+    _assert_all_daemons_started(full)
+    full_lines = (full.run_root / "albox-debug/supervise.log").read_text().splitlines()
+    # six daemons, two starts each, one START and one EXIT per start
+    assert len(full_lines) == 24, full_lines
+    assert all(pattern.match(line) for line in full_lines), full_lines
+    assert sum(" status=1 " in line for line in full_lines) == 12
+
+    capped = _run_debug_supervise(tmp_path / "cap", marker=False, limit=2, cap=200, prepare=_precreate_supervise_log)
+    _assert_all_daemons_started(capped)
+    log = capped.run_root / "albox-debug/supervise.log"
+    lines = log.read_text().splitlines()
+    assert 0 < len(lines) < 24, lines
+    # the cap lowers the count: normal lines, then exactly one marker as the last line
+    assert re.fullmatch(r"DEBUG_LOG_CAP file=supervise cap=200 t_ms=\d+", lines[-1]), lines
+    assert all(pattern.match(line) for line in lines[:-1]), lines
+    assert sum("DEBUG_LOG_CAP" in line for line in lines) == 1, lines
+    # a crossing line is never kept: the file stays within the cap plus the marker line
+    assert log.stat().st_size <= 200 + len(lines[-1]) + 1, log.stat().st_size
+
+
+def test_supervise_log_drops_the_crossing_line(tmp_path: pathlib.Path) -> None:
+    cap = 200
+
+    def prefill(run_root: pathlib.Path) -> None:
+        _precreate_supervise_log(run_root)
+        # one full-width filler line, ten bytes below the cap
+        (run_root / "albox-debug/supervise.log").write_text("f" * (cap - 11) + "\n")
+
+    result = _run_debug_supervise(tmp_path / "cross", marker=False, limit=2, cap=cap, prepare=prefill)
+    _assert_all_daemons_started(result)
+    log = result.run_root / "albox-debug/supervise.log"
+    lines = log.read_text().splitlines()
+    assert lines[0] == "f" * (cap - 11), lines
+    # every SUPERVISE_ line would cross the cap: all dropped, exactly one marker
+    assert len(lines) == 2, lines
+    assert re.fullmatch(r"DEBUG_LOG_CAP file=supervise cap=200 t_ms=\d+", lines[1]), lines
+    assert log.stat().st_size <= cap + len(lines[1]) + 1
+
+
+def test_supervise_log_never_created_and_symlink_ignored(tmp_path: pathlib.Path) -> None:
+    result = _run_debug_supervise(tmp_path / "none", marker=False)
+    _assert_all_daemons_started(result)
+    assert not (result.run_root / "albox-debug").exists()
+
+    def symlink_log(run_root: pathlib.Path) -> None:
+        log_dir = run_root / "albox-debug"
+        log_dir.mkdir(parents=True)
+        target = run_root.parent / "elsewhere.log"
+        target.write_text("")
+        (log_dir / "supervise.log").symlink_to(target)
+
+    linked = _run_debug_supervise(tmp_path / "link", marker=False, prepare=symlink_log)
+    _assert_all_daemons_started(linked)
+    assert (tmp_path / "link/elsewhere.log").read_text() == ""
+
+
+def test_supervise_one_body_untouched_and_date_free_additions() -> None:
+    script = (RECIPE / "files/albox-supervise").read_text()
+    head, tail = script.split("# Runtime directories:", 1)
+    assert "supervise_one albox-ipc-broker &" in tail
+    assert tail.index("supervise_one albox-ipc-broker &") < tail.index("keys_setup; then")
+    assert "{ supervise_one albox-debug-keys & wait_keys_ready; supervise_one albox-compositor; wait; } &" in tail
+    # every new function is defined below the runtime-directories marker and date-free
+    new_functions = tail.split("supervise_one albox-ipc-broker &", 1)[0]
+    for fn in ("keys_setup()", "wait_keys_ready()", "supervise_log()", "supervise_logged()"):
+        assert fn in new_functions
+    assert "date" not in new_functions
+    assert head.count("started=$(date +%s)") == 1

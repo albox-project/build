@@ -2447,3 +2447,27 @@ def test_every_refusal_has_row():
     # wait/exit contract. Keep these defensive refusals as explicit exceptions.
     uninjectable = {"supervisor exit nonzero", "supervisor stub leaked: $n"}
     assert set(unmatched) <= uninjectable, unmatched
+
+
+def test_debug_keys_device_is_invisible_to_the_smoke_input_pattern() -> None:
+    script = SCRIPT.read_text()
+    source = (RECIPE_DIR / "files/launcher-smoke-input.c").read_text()
+    pattern = re.search(r'\^BOARD_INPUT_DEVICE_ADDED name=\\"albox-smoke-keys\\" sysname=\$UINPUT_DEV keyboard=true\$', script)
+    assert pattern, "smoke_graphics_z8.sh must keep matching the albox-smoke-keys device only"
+    regex = re.compile(r'^BOARD_INPUT_DEVICE_ADDED name="albox-smoke-keys" sysname=event9 keyboard=true$')
+    assert regex.search('BOARD_INPUT_DEVICE_ADDED name="albox-smoke-keys" sysname=event9 keyboard=true')
+    assert not regex.search('BOARD_INPUT_DEVICE_ADDED name="albox-debug-keys" sysname=event9 keyboard=true')
+    assert '"albox-debug-keys"' in source and '"albox-smoke-keys"' in source
+
+
+def test_debug_capable_marker_only_in_smoke_tools_package() -> None:
+    recipes = sorted((ROOT / "meta-albox").rglob("*.bb"))
+    marker_users = [p.name for p in recipes if "/etc/albox/debug-capable" in p.read_text()]
+    assert marker_users == ["albox-launcher-fixture_0.1.0.bb"]
+    fixture = (RECIPE_DIR / "albox-launcher-fixture_0.1.0.bb").read_text()
+    files_line = re.search(r'^FILES:albox-launcher-smoke-tools = "(.*)"$', fixture, re.M).group(1)
+    assert "/etc/albox/debug-capable" in files_line.split()
+    pullers = [p.name for p in recipes if "albox-launcher-smoke-tools" in p.read_text() and p != RECIPE_DIR / "albox-launcher-fixture_0.1.0.bb"]
+    assert pullers == ["albox-image-graphics.bb"]
+    supervise = SUPERVISE.read_text()
+    assert "/etc/albox/debug-capable" in supervise

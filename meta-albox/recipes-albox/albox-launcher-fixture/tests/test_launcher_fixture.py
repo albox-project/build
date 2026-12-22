@@ -5,6 +5,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import time
 import sys
@@ -431,3 +432,299 @@ def test_uinput_helper_cli_validation(tmp_path: Path) -> None:
     res = subprocess.run([str(helper), "--hold", str(link_dir)], capture_output=True, text=True)
     assert res.returncode == 2 and "must not contain symlinks" in res.stderr
     print("UINPUT_HELPER_CLI_VALIDATION PASS")
+
+
+# ---- --serve mode (standing debug key helper) ---------------------------
+
+SERVE_VOCAB = {
+    "Up": 103, "Down": 108, "Left": 105, "Right": 106, "Enter": 28, "Ok": 28,
+    "Back": 1, "Esc": 1, "Home": 102, "Menu": 139, "M": 50,
+}
+EVENT_SIZE = struct.calcsize("llHHi")
+
+
+def build_serve_helper(tmp_path: Path) -> SimpleNamespace:
+    """Compile the helper for the host: no /dev/uinput, no udev, log dir owned by us."""
+    base = tmp_path / "serve"
+    keys_dir = base / "keys"
+    log_dir = base / "dbg"
+    keys_dir.mkdir(parents=True, mode=0o700)
+    keys_dir.chmod(0o700)
+    log_dir.mkdir(mode=0o755)
+    log_dir.chmod(0o755)
+    uinput = base / "uinput.out"
+    uinput.write_bytes(b"")
+    fifo = keys_dir / "keys.fifo"
+    os.mkfifo(fifo, 0o600)
+    binary = base / "launcher-smoke-input"
+    subprocess.run(
+        ["gcc", "-O2", "-Wall", "-Wextra", "-DKEYS_HOST_TEST",
+         f'-DKEYS_UINPUT_PATH="{uinput}"', f'-DKEYS_LOG_DIR="{log_dir}"',
+         "-o", str(binary), str(RECIPE_DIR / "files/launcher-smoke-input.c")],
+        check=True, capture_output=True,
+    )
+    return SimpleNamespace(binary=binary, keys_dir=keys_dir, log_dir=log_dir, uinput=uinput,
+                           fifo=fifo, log=log_dir / "keys.log")
+
+
+def precreate_keys_log(env: SimpleNamespace, mode: int = 0o600) -> None:
+    env.log.write_text("")
+    env.log.chmod(mode)
+
+
+def start_serve(env: SimpleNamespace) -> subprocess.Popen:
+    proc = subprocess.Popen([str(env.binary), "--serve", str(env.fifo)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 5
+    while not (env.keys_dir / "ready").exists():
+        assert proc.poll() is None, proc.stderr.read()
+        assert time.monotonic() < deadline, "helper never wrote ready"
+        time.sleep(0.02)
+    return proc
+
+
+def send_tokens(env: SimpleNamespace, text: str) -> None:
+    fd = os.open(env.fifo, os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        os.write(fd, text.encode())
+    finally:
+        os.close(fd)
+
+
+def read_events(env: SimpleNamespace) -> list[tuple[int, int, int]]:
+    raw = env.uinput.read_bytes()
+    assert len(raw) % EVENT_SIZE == 0
+    events = []
+    for off in range(0, len(raw), EVENT_SIZE):
+        _, _, etype, code, value = struct.unpack("llHHi", raw[off:off + EVENT_SIZE])
+        events.append((etype, code, value))
+    return events
+
+
+def wait_for(predicate, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, "condition not reached"
+        time.sleep(0.02)
+
+
+def test_serve_vocabulary_table_matches_spec() -> None:
+    source = (RECIPE_DIR / "files/launcher-smoke-input.c").read_text()
+    body = source.split("static const struct key_name key_vocab[] = {", 1)[1].split("};", 1)[0]
+    table = {name: int(code) for name, code in re.findall(r'\{"([A-Za-z]+)",\s*(\d+)\}', body)}
+    assert table == SERVE_VOCAB
+
+
+def test_serve_injects_vocabulary_and_logs(tmp_path: Path) -> None:
+    env = build_serve_helper(tmp_path)
+    precreate_keys_log(env)
+    proc = start_serve(env)
+    try:
+        send_tokens(env, "gap=0 Up DOWN left\nRight enter OK back ESC home menu m key30 KEY255\n")
+        names = ["Up", "Down", "Left", "Right", "Enter", "Ok", "Back", "Esc", "Home", "Menu", "M"]
+        codes = [SERVE_VOCAB[n] for n in names] + [30, 255]
+        wait_for(lambda: len(read_events(env)) >= 4 * len(codes))
+        events = read_events(env)
+        expected = []
+        for code in codes:
+            expected += [(1, code, 1), (0, 0, 0), (1, code, 0), (0, 0, 0)]
+        assert events == expected
+        lines = env.log.read_text().splitlines()
+        assert re.fullmatch(r"KEYS_READY dev=event0 t_ms=\d+", lines[0]), lines[0]
+        injects = [line for line in lines if line.startswith("KEYS_INJECT")]
+        assert len(injects) == 2 * len(codes)
+        assert re.fullmatch(r"KEYS_INJECT seq=1 key=Up code=103 state=press t_ms=\d+", injects[0]), injects[0]
+        assert re.fullmatch(r"KEYS_INJECT seq=1 key=Up code=103 state=release t_ms=\d+", injects[1]), injects[1]
+        assert re.fullmatch(r"KEYS_INJECT seq=12 key=key30 code=30 state=press t_ms=\d+", injects[-4]), injects[-4]
+        stamps = [int(line.rsplit("t_ms=", 1)[1]) for line in lines]
+        assert stamps == sorted(stamps)
+        send_tokens(env, "quit\n")
+        assert proc.wait(timeout=5) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_serve_bad_names_gap_and_quit(tmp_path: Path) -> None:
+    env = build_serve_helper(tmp_path)
+    precreate_keys_log(env)
+    proc = start_serve(env)
+    try:
+        # unknown names, out-of-range raw codes and bad gaps are logged and skipped
+        send_tokens(env, "gap=0 bogus key0 key256 key gap=2001 gap=x Up QUIT Down\n")
+        assert proc.wait(timeout=5) == 0
+        lines = env.log.read_text().splitlines()
+        bad = [line.split(" t_ms=")[0] for line in lines if line.startswith("KEYS_BAD_NAME")]
+        assert bad == ["KEYS_BAD_NAME name=bogus", "KEYS_BAD_NAME name=key0", "KEYS_BAD_NAME name=key256",
+                       "KEYS_BAD_NAME name=key", "KEYS_BAD_NAME name=gap=2001", "KEYS_BAD_NAME name=gap=x"]
+        # Up was injected, Down after quit was not
+        assert [e for e in read_events(env) if e[0] == 1] == [(1, 103, 1), (1, 103, 0)]
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_serve_gap_and_sigterm(tmp_path: Path) -> None:
+    env = build_serve_helper(tmp_path)
+    precreate_keys_log(env)
+    proc = start_serve(env)
+    try:
+        started = time.monotonic()
+        send_tokens(env, "Up Down Left\n")
+        wait_for(lambda: len(read_events(env)) >= 12)
+        wait_for(lambda: len(env.log.read_text().splitlines()) >= 7)
+        stamps = [int(line.rsplit("t_ms=", 1)[1]) for line in env.log.read_text().splitlines()
+                  if "state=press" in line]
+        # default 150 ms gap between keys
+        assert stamps[1] - stamps[0] >= 140 and stamps[2] - stamps[1] >= 140, stamps
+        assert time.monotonic() - started >= 0.28
+        # a long gap is honoured and capped tokens are accepted up to 2000
+        send_tokens(env, "gap=2000 Home\n")
+        wait_for(lambda: len(read_events(env)) >= 16)
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=5) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_serve_log_rules_and_cap(tmp_path: Path) -> None:
+    # no keys.log: nothing is created and injection still works
+    env = build_serve_helper(tmp_path / "absent")
+    proc = start_serve(env)
+    try:
+        send_tokens(env, "gap=0 Up\n")
+        wait_for(lambda: len(read_events(env)) >= 4)
+        assert not env.log.exists()
+        send_tokens(env, "quit\n")
+        assert proc.wait(timeout=5) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+    # wrong mode and symlink: silent
+    env = build_serve_helper(tmp_path / "mode")
+    precreate_keys_log(env, mode=0o644)
+    proc = start_serve(env)
+    try:
+        send_tokens(env, "gap=0 Up quit\n")
+        assert proc.wait(timeout=5) == 0
+        assert env.log.read_text() == ""
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    env = build_serve_helper(tmp_path / "link")
+    target = env.log_dir / "target.log"
+    target.write_text("")
+    target.chmod(0o600)
+    env.log.symlink_to(target)
+    proc = start_serve(env)
+    try:
+        send_tokens(env, "gap=0 Up quit\n")
+        assert proc.wait(timeout=5) == 0
+        assert target.read_text() == ""
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+    # cap: at most one DEBUG_LOG_CAP line, then silent
+    env = build_serve_helper(tmp_path / "cap")
+    precreate_keys_log(env)
+    env.log.write_text("x" * 1048576)
+    proc = start_serve(env)
+    try:
+        send_tokens(env, "gap=0 Up Down Left\n")
+        wait_for(lambda: len(read_events(env)) >= 12)
+        text = env.log.read_text()
+        assert text.count("DEBUG_LOG_CAP") == 1, text[1048576:]
+        assert re.fullmatch(r"DEBUG_LOG_CAP file=keys cap=1048576 t_ms=\d+\n", text[1048576:]), text[1048576:]
+        # a fresh file at the same path restarts the counter
+        env.log.unlink()
+        precreate_keys_log(env)
+        send_tokens(env, "gap=0 Right\n")
+        wait_for(lambda: "KEYS_INJECT seq=4 key=Right" in env.log.read_text())
+        send_tokens(env, "quit\n")
+        assert proc.wait(timeout=5) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_serve_cap_drops_the_crossing_line(tmp_path: Path) -> None:
+    cap = 1048576
+    env = build_serve_helper(tmp_path)
+    precreate_keys_log(env)
+    env.log.write_text("x" * (cap - 10))
+    proc = start_serve(env)
+    try:
+        send_tokens(env, "gap=0 Up Down\n")
+        wait_for(lambda: len(read_events(env)) >= 8)
+        time.sleep(0.2)
+        data = env.log.read_bytes()
+        tail = data[cap - 10:]
+        # the first line (KEYS_READY) would cross the cap: dropped, marker instead
+        assert b"KEYS_READY" not in tail and b"KEYS_INJECT" not in tail, tail
+        assert data.count(b"DEBUG_LOG_CAP") == 1, tail
+        assert re.fullmatch(rb"DEBUG_LOG_CAP file=keys cap=1048576 t_ms=\d+\n", tail), tail
+        assert len(data) <= cap + len(tail)
+        assert len(data) <= cap + 80
+        send_tokens(env, "quit\n")
+        assert proc.wait(timeout=5) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_serve_rejects_bad_fifo_paths(tmp_path: Path) -> None:
+    env = build_serve_helper(tmp_path)
+    run = lambda *args: subprocess.run([str(env.binary), "--serve", *args], capture_output=True, text=True, timeout=5)
+    assert run("relative/fifo").returncode == 2
+    regular = env.keys_dir / "plain"
+    regular.write_text("")
+    assert run(str(regular)).returncode == 2
+    loose = tmp_path / "loose"
+    loose.mkdir(mode=0o755)
+    loose.chmod(0o755)
+    os.mkfifo(loose / "keys.fifo", 0o600)
+    res = run(str(loose / "keys.fifo"))
+    assert res.returncode == 2 and "mode must be 0700" in res.stderr
+
+
+def test_serve_device_name_and_existing_strings_unchanged() -> None:
+    source = (RECIPE_DIR / "files/launcher-smoke-input.c").read_text()
+    smoke = (LAYER / "recipes-core/images/tests/smoke_graphics_z8.sh").read_text()
+    assert 'snprintf(setup.name, sizeof(setup.name), "albox-debug-keys");' in source
+    assert 'snprintf(setup.name, sizeof(setup.name), "albox-smoke-keys");' in source
+    assert "albox-debug-keys" != "albox-smoke-keys"
+    pattern = re.search(r'BOARD_INPUT_DEVICE_ADDED name=\\"albox-smoke-keys\\"[^"]*', smoke)
+    assert pattern, "smoke script must still match the albox-smoke-keys device"
+    assert not re.search(pattern.group(0).replace('\\"', '"').replace("$UINPUT_DEV", "event9"),
+                         'BOARD_INPUT_DEVICE_ADDED name="albox-debug-keys" sysname=event9 keyboard=true')
+    # argc==1 and --hold success strings are byte-identical
+    assert 'printf("BOARD_INPUT_KEY key=%s source=uinput\\n", label);' in source
+    assert 'printf("READY dev=%s minor=%u\\n", event_name, minor);' in source
+    assert 'fprintf(stderr, "usage: launcher-smoke-input [--hold <abs_cmd_dir> | --serve <abs_fifo_path>]\\n");' in source
+
+
+def test_debug_capable_marker_packaging() -> None:
+    recipe = RECIPE.read_text()
+    assert "install -m 0644 /dev/null ${D}/etc/albox/debug-capable" in recipe
+    files_line = re.search(r"^FILES:albox-launcher-smoke-tools = \"(.*)\"$", recipe, re.M).group(1)
+    assert "/etc/albox/debug-capable" in files_line.split()
+    for package in ("FILES:${PN}", "FILES:albox-launcher-smoke-apps"):
+        line = re.search(rf"^{re.escape(package)} \+?= \"(.*)\"$", recipe, re.M).group(1)
+        assert "/etc/albox" not in line
+    owners = [p for p in LAYER.rglob("*.bb") if "debug-capable" in p.read_text()]
+    assert owners == [RECIPE]
+    essential = LAYER / "recipes-core/images/albox-image-essential.bb"
+    assert "albox-launcher-smoke-tools" not in essential.read_text()
+    for image in LAYER.rglob("albox-image-essential*"):
+        assert "albox-launcher-smoke-tools" not in image.read_text()

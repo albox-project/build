@@ -49,9 +49,11 @@ do_install:append() {
     install -m 0755 ${B}/launcher-smoke-wrapper ${D}/usr/apps/com.albox.app.launcher/launcher-smoke-wrapper
     install -m 0755 ${B}/launcher-smoke-probe ${D}/usr/apps/com.albox.app.launcher/launcher-smoke-probe
     install -m 0755 ${B}/launcher-smoke-input ${D}/usr/apps/com.albox.app.launcher/launcher-smoke-input
+    install -d ${D}/etc/albox
+    install -m 0644 /dev/null ${D}/etc/albox/debug-capable
 }
 
 PACKAGES =+ "albox-launcher-smoke-apps albox-launcher-smoke-tools"
 FILES:${PN} += "/usr/apps/com.albox.app.launcher-fixture"
 FILES:albox-launcher-smoke-apps = "/usr/apps/com.albox.app.alpha-test /usr/apps/com.albox.app.second-test"
-FILES:albox-launcher-smoke-tools = "/usr/apps/com.albox.app.launcher/launcher-smoke-wrapper /usr/apps/com.albox.app.launcher/launcher-smoke-probe /usr/apps/com.albox.app.launcher/launcher-smoke-input"
+FILES:albox-launcher-smoke-tools = "/usr/apps/com.albox.app.launcher/launcher-smoke-wrapper /usr/apps/com.albox.app.launcher/launcher-smoke-probe /usr/apps/com.albox.app.launcher/launcher-smoke-input /etc/albox/debug-capable"
