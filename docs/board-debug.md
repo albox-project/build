@@ -69,17 +69,32 @@ cap + one marker line.
 | keys.log | `KEYS_BAD_NAME` | unknown key name, ignored |
 | compositor.log | `COMPOSITOR_KEY_ROUTE` | `evdev= state= focus= why=` |
 | compositor.log | `COMPOSITOR_FOCUS` | `from= to= label= why=` |
+| compositor.log | `COMPOSITOR_PRESENT_STATS` | aggregate of one burst of flips, written once after 250 ms without a flip: `frames= min_ms= median_ms= max_ms= over2= refresh_ms= kind= dmabuf= shm= key_lat_{min,median,max}_ms= qlat_{min,median,max}_ms=`; `over2` counts present intervals above twice `refresh_ms`; `dmabuf`/`shm` count committed buffers by type |
+| compositor.log | `COMPOSITOR_PRESENT` | per flip, only the first 120 flips of a burst: `id= dt_ms= qlat_ms=` |
+| compositor.log | `COMPOSITOR_TICK_STATS` | once per second while there is activity, plus one trailing line on going quiet, silent on an unchanged idle window: `ticks= renders= empty= flips= events_len= stdout_lines= key_lat_median_ms= qlat_median_ms=` |
 | dispatcher.log | `DISPATCHER_OP` | `op= id= stage= result= ms_since_received=` |
 | dispatcher.log | `DISPATCHER_APP_EXIT` | `id= pid= status=` |
 | spawn.log | `SPAWN_START`, `SPAWN_STOP`, `SPAWN_EXIT` | app process lifecycle |
 | supervise.log | `SUPERVISE_START`, `SUPERVISE_EXIT` | daemon start and exit (`name= status=`) |
 | launcher.log | `LAUNCHER_ACTION`, `LAUNCHER_FOCUS`, `LAUNCHER_VIEW`, `LAUNCHER_DRAWER` | launcher decisions |
 | launcher.log | `LAUNCHER_ANIM` | intent marker only |
+| launcher.log | `LAUNCHER_FRAME_STATS` | aggregate since the last `LAUNCHER_ANIM`, written just before `LAUNCHER_IDLE`, only when frames were rendered: `frames= min_ms= median_ms= max_ms= over2= render_ms_{min,median,max}= api=` |
 | launcher.log | `LAUNCHER_IDLE` | `after=<tag>`, single-shot 450 ms after the last logged event |
 
 `LAUNCHER_ANIM` lines mark intent (an animation was requested), not progress or
 completion. `LAUNCHER_IDLE` is the only end marker: when it appears with no
 later event, the launcher has settled.
+
+`*_STATS` lines are aggregates, not per-frame traces. `key_lat_ms` is the
+libinput callback to the next `flush_clients`; `qlat_ms` is the client commit
+to `queue_frame`. The launcher interval runs from one `AfterRendering` to the
+next and so includes the swap throttle: read it together with the compositor
+present `dt_ms`. `render_ms` is `BeforeRendering` to `AfterRendering`.
+
+Enable lag: the compositor and the launcher render path cache the debug flag
+and re-read it at most once per second, so up to 1 s of lines after
+`board-debug.sh enable` are missed. Wait more than 1 s after `enable` before
+the action under test. With the file absent nothing is recorded or logged.
 
 ## Clock note
 
