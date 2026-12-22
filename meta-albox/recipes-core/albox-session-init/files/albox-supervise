@@ -6,6 +6,9 @@ BIN_DIR=${ALBOX_SUPERVISE_BIN_DIR:-/usr/bin}
 DATA_ROOT=${ALBOX_SUPERVISE_DATA_ROOT:-/mnt/data}
 PROC_MOUNTS=${ALBOX_SUPERVISE_PROC_MOUNTS:-/proc/mounts}
 STOP_FLAG="$RUN_ROOT/albox/stop"
+# Compositor XDG_RUNTIME_DIR: a separate 0700 dir, because /run/albox-compositor
+# stays 0750 (control socket directory) and the compositor requires 0700.
+XDG_DIR="$RUN_ROOT/albox-xdg"
 RESPAWN_LIMIT=${ALBOX_SUPERVISE_RESPAWN_LIMIT:-5}
 
 case $RESPAWN_LIMIT in
@@ -29,7 +32,12 @@ run_daemon_exec() {
     case $name in
         seatd) exec "$BIN_DIR/seatd" -g seatd ;;
         albox-debug-keys) exec "$KEYS_HELPER" --serve "$KEYS_DIR/keys.fifo" ;;
-        albox-compositor) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-compositor" ;;
+        albox-compositor)
+            # Assumes a single supervise instance: drop a stale Wayland socket
+            # and lock left by a previous compositor so it can bind again.
+            rm -f "$XDG_DIR/albox-compositor-0" "$XDG_DIR/albox-compositor-0.lock"
+            exec su -s /bin/sh albox-sys -c "ALBOX_COMPOSITOR_CONFIG=/etc/albox-compositor/compositor-session.toml LIBSEAT_BACKEND=seatd XDG_RUNTIME_DIR=$XDG_DIR exec $BIN_DIR/albox-compositor"
+            ;;
         albox-ipc-broker) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-ipc-broker --socket $RUN_ROOT/albox/ipc-broker.sock --identity-dir /etc/albox-ipc-broker/identity.d" ;;
         albox-registry) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-registry serve --db $DATA_ROOT/albox/registry/registry.db --bus $RUN_ROOT/albox/ipc-broker.sock" ;;
         albox-dispatcher) exec su -s /bin/sh albox-sys -c "$BIN_DIR/albox-dispatcher --bus $RUN_ROOT/albox/ipc-broker.sock" ;;
@@ -69,9 +77,16 @@ mkdir -p "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatc
 chown albox-sys:albox-sys "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
 chmod 0751 "$RUN_ROOT/albox"
 chmod 0750 "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
+mkdir -p "$XDG_DIR"
+chown albox-sys:albox-sys "$XDG_DIR"
+chmod 0700 "$XDG_DIR"
 
 if awk -v m="$DATA_ROOT" '$2 == m { found=1 } END { exit !found }' "$PROC_MOUNTS"; then
     mkdir -p "$DATA_ROOT/albox/registry"
+    # Explicit parent mode (not left to the caller's umask): group albox-sys
+    # may traverse to the 0700 registry leaf, apps (uid 1500) get no access.
+    chown root:albox-sys "$DATA_ROOT/albox"
+    chmod 0710 "$DATA_ROOT/albox"
     chown albox-sys:albox-sys "$DATA_ROOT/albox/registry"
     chmod 0700 "$DATA_ROOT/albox/registry"
 fi

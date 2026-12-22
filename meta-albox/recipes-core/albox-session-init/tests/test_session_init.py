@@ -23,7 +23,7 @@ def _fake_bin(directory: pathlib.Path, name: str, body: str) -> None:
     path.chmod(0o755)
 
 
-def _run_wrapper(tmp_path: pathlib.Path, *, stop: bool = False, limit: int = 3, mounted: bool = True):
+def _run_wrapper(tmp_path: pathlib.Path, *, stop: bool = False, limit: int = 3, mounted: bool = True, umask: int | None = None, env_extra: dict[str, str] | None = None):
     run_root = tmp_path / "run"
     bin_dir = tmp_path / "bin"
     (run_root / "albox").mkdir(parents=True)
@@ -31,8 +31,9 @@ def _run_wrapper(tmp_path: pathlib.Path, *, stop: bool = False, limit: int = 3, 
     if stop:
         (run_root / "albox/stop").touch()
     for name in ("albox-ipc-broker", "seatd", "albox-compositor", "albox-registry", "albox-dispatcher", "albox-spawn"):
-        _fake_bin(bin_dir, name, f'echo start >> "{tmp_path}/{name}.log"\nexit 1\n')
-    _fake_bin(bin_dir, "chown", "exit 0\n")
+        # order.txt interleaves chown calls and daemon starts so ordering is assertable.
+        _fake_bin(bin_dir, name, f'echo start >> "{tmp_path}/{name}.log"\necho "start {name} $# ${{XDG_RUNTIME_DIR-}}|${{LIBSEAT_BACKEND-}}|${{ALBOX_COMPOSITOR_CONFIG-}}" >> "{tmp_path}/order.txt"\nexit 1\n')
+    _fake_bin(bin_dir, "chown", f'echo "chown $*" >> "{tmp_path}/order.txt"\nexit 0\n')
     data_root = tmp_path / "data"
     data_root.mkdir()
     proc_mounts = tmp_path / "mounts"
@@ -47,9 +48,11 @@ def _run_wrapper(tmp_path: pathlib.Path, *, stop: bool = False, limit: int = 3, 
         "ALBOX_SUPERVISE_PROC_MOUNTS": str(proc_mounts),
         "ALBOX_SUPERVISE_RESPAWN_LIMIT": str(limit),
     }
+    env.update(env_extra or {})
     result = subprocess.run(
         [BUSYBOX, "sh", str(RECIPE / "files/albox-supervise")],
         env=env, capture_output=True, text=True, timeout=15,
+        preexec_fn=(lambda: os.umask(umask)) if umask is not None else None,
     )
     result.data_root = data_root
     result.run_root = run_root
@@ -66,25 +69,35 @@ def test_broker_first_and_client_commands(tmp_path: pathlib.Path, capsys: pytest
     assert result.returncode == 0, result.stderr
     commands = (root / "su.log").read_text().splitlines()
     assert sorted(commands) == sorted([
-        f"-s /bin/sh albox-sys -c {root}/bin/albox-compositor",
+        f"-s /bin/sh albox-sys -c ALBOX_COMPOSITOR_CONFIG=/etc/albox-compositor/compositor-session.toml LIBSEAT_BACKEND=seatd XDG_RUNTIME_DIR={result.run_root}/albox-xdg exec {root}/bin/albox-compositor",
         f"-s /bin/sh albox-sys -c {root}/bin/albox-ipc-broker --socket {result.run_root}/albox/ipc-broker.sock --identity-dir /etc/albox-ipc-broker/identity.d",
         f"-s /bin/sh albox-sys -c {root}/bin/albox-registry serve --db {result.data_root}/albox/registry/registry.db --bus {result.run_root}/albox/ipc-broker.sock",
         f"-s /bin/sh albox-sys -c {root}/bin/albox-dispatcher --bus {result.run_root}/albox/ipc-broker.sock",
     ])
     assert "--dispatcher-socket" not in "\n".join(commands)
+    # Registry, dispatcher and spawn keep their defaults: no extra flags or env.
+    joined = "\n".join(commands)
+    assert "--decl-dir" not in joined
+    assert "ALBOX_" not in "\n".join(c for c in commands if "albox-dispatcher" in c)
+    spawn_starts = [l for l in (root / "order.txt").read_text().splitlines() if l.startswith("start albox-spawn ")]
+    assert spawn_starts and all(l.startswith("start albox-spawn 0 ") for l in spawn_starts)
     recipe = (RECIPE / "albox-session-init_0.1.0.bb").read_text()
     assert 'RDEPENDS:${PN} = "busybox busybox-mdev seatd base-passwd albox-ipc-broker"' in recipe
     with capsys.disabled():
         print("SUPERVISE_BROKER_FIRST PASS", flush=True)
 
 
-def _timed_supervise(tmp_path: pathlib.Path, name: str, duration: int | list[int], *, stop_after: int | None = None) -> int:
+def _timed_supervise(tmp_path: pathlib.Path, name: str, duration: int | list[int], *, stop_after: int | None = None, stale: tuple[str, ...] = ()) -> int:
     """Run the real supervise_one function with a deterministic clock under BusyBox."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     run_root = tmp_path / "run"
     (run_root / "albox").mkdir(parents=True)
+    if stale:
+        (run_root / "albox-xdg").mkdir()
+        for stale_name in stale:
+            (run_root / "albox-xdg" / stale_name).touch()
     source = (RECIPE / "files/albox-supervise").read_text().split("# Runtime directories:", 1)[0]
     script = tmp_path / "supervise-one"
     script.write_text(source + f"\nsupervise_one {name}\n")
@@ -361,7 +374,7 @@ def _run_debug_supervise(
     bin_dir = tmp_path / "bin"
     (run_root / "albox").mkdir(parents=True)
     bin_dir.mkdir()
-    order = tmp_path / "order.log"
+    order = tmp_path / "order.txt"
     keys_dir = run_root / "albox-debug-keys"
     for name in DAEMONS:
         body = f'echo {name} >> "{order}"\n'
@@ -563,3 +576,56 @@ def test_supervise_one_body_untouched_and_date_free_additions() -> None:
         assert fn in new_functions
     assert "date" not in new_functions
     assert head.count("started=$(date +%s)") == 1
+
+
+def _order(root: pathlib.Path) -> list[str]:
+    return (root / "order.txt").read_text().splitlines()
+
+
+def test_compositor_gets_session_env_under_busybox(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The fake su runs the generated command string, so the env prefix is executed.
+    result, root = _run_wrapper(tmp_path, limit=1)
+    assert result.returncode == 0, result.stderr
+    starts = [l for l in _order(root) if l.startswith("start albox-compositor ")]
+    assert starts == [
+        f"start albox-compositor 0 {result.run_root}/albox-xdg|seatd|/etc/albox-compositor/compositor-session.toml"
+    ]
+    assert (result.run_root / "albox-xdg").stat().st_mode & 0o777 == 0o700
+    with capsys.disabled():
+        print("SUPERVISE_COMPOSITOR_ENV PASS", flush=True)
+
+
+def test_runtime_and_data_chowns_precede_their_daemons(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    result, root = _run_wrapper(tmp_path, limit=1)
+    assert result.returncode == 0, result.stderr
+    order = _order(root)
+    xdg_chown = order.index(f"chown albox-sys:albox-sys {result.run_root}/albox-xdg")
+    parent_chown = order.index(f"chown root:albox-sys {result.data_root}/albox")
+    assert xdg_chown < next(i for i, l in enumerate(order) if l.startswith("start albox-compositor "))
+    assert parent_chown < next(i for i, l in enumerate(order) if l.startswith("start albox-registry "))
+    with capsys.disabled():
+        print("SUPERVISE_CHOWN_ORDER PASS", flush=True)
+
+
+def test_unmounted_data_root_is_untouched(tmp_path: pathlib.Path) -> None:
+    result, root = _run_wrapper(tmp_path, limit=1, mounted=False)
+    assert result.returncode == 0, result.stderr
+    assert not any(str(result.data_root) in l for l in _order(root) if l.startswith("chown "))
+    assert not (result.data_root / "albox").exists()
+
+
+@pytest.mark.parametrize("umask", [0o077, 0o022])
+def test_data_parent_mode_is_caller_independent(tmp_path: pathlib.Path, umask: int) -> None:
+    result, _ = _run_wrapper(tmp_path, limit=1, umask=umask)
+    assert result.returncode == 0, result.stderr
+    assert (result.data_root / "albox").stat().st_mode & 0o777 == 0o710
+    assert (result.data_root / "albox/registry").stat().st_mode & 0o777 == 0o700
+
+
+def test_compositor_start_removes_only_stale_wayland_files(tmp_path: pathlib.Path) -> None:
+    assert _timed_supervise(tmp_path, "albox-compositor", 0, stop_after=1,
+                            stale=("albox-compositor-0", "albox-compositor-0.lock", "keep-me")) == 1
+    xdg = tmp_path / "run/albox-xdg"
+    assert not (xdg / "albox-compositor-0").exists()
+    assert not (xdg / "albox-compositor-0.lock").exists()
+    assert (xdg / "keep-me").exists()
