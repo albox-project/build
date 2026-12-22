@@ -283,6 +283,12 @@ Rows: T-numbers in the board.
   holds. Arm `wait` only for the states that mean something new.
 - Pushes need per-case permission. Seats may fetch over ssh with the human's
   key but never push.
+- Put big throwaway work on the spare disk, not tmpfs: worktrees, cloned or
+  extracted trees, cargo target dirs (`CARGO_TARGET_DIR`) and image or tarball
+  scratch go under `/mnt/spare-tmp/scratch/<task-or-seat>/` (ext4, label
+  `spare-tmp`, about 445 GB free). Small scratch files stay in the session
+  scratchpad. If `/mnt/spare-tmp` is not mounted, say so; do not fall back to
+  `/tmp` for multi-GB trees.
 - Clean up throwaway worktrees and scratch trees when the task is done. A
   `git worktree add` under `/tmp` or the scratchpad, a cloned or extracted
   tree, a `target/` dir from a throwaway cargo build: remove it before the seat
