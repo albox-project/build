@@ -242,6 +242,11 @@ Rows: T-numbers in the board.
   change `/dev` permissions: the human had to reboot three times after a
   container set `/dev` to mode 600 (T622, T623). Tests that need devices go
   through the sandboxed qemu path.
+- **Update the board by OTA, without asking.** When a board check needs a new
+  image, install it with `albox-upgrade` and reboot; the human has given
+  standing permission for both. Wait until no other seat is using the board,
+  because the reboot drops anything it runs from tmpfs. This covers the duo
+  (A/B) layout only: writing a whole card still needs the human.
 - **Do not guess a boot is clean.** The manager cannot see the serial console;
   ask the human to read the first lines of console output after each flash.
 - **Guard every bmap flash with the actual block device.** Check `lsblk` with the
