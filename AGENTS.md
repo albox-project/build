@@ -283,6 +283,14 @@ Rows: T-numbers in the board.
   holds. Arm `wait` only for the states that mean something new.
 - Pushes need per-case permission. Seats may fetch over ssh with the human's
   key but never push.
+- Clean up throwaway worktrees and scratch trees when the task is done. A
+  `git worktree add` under `/tmp` or the scratchpad, a cloned or extracted
+  tree, a `target/` dir from a throwaway cargo build: remove it before the seat
+  reports done, with `git worktree remove --force <path>` then
+  `git worktree prune`, or `rm -rf` for plain scratch dirs. Check
+  `git worktree list` is back to the main checkout. Full `/tmp` (tmpfs) has
+  broken builds and ssh before; do not leave multi-GB trees behind. A
+  reviewer or coder that cannot clean up says so in its report, with the path.
 
 ## Git commit messages
 
