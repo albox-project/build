@@ -44,8 +44,10 @@ when `/dev/uinput` is absent, two physical key confirmations written to
 without actual input. It then requires ordered, separately sourced
 `LAUNCHER_TILE_SELECTED`, `LAUNCHER_DISPATCH_REQUEST`,
 `DISPATCHER_REQUEST`, `CONTROL_APP_FOCUS` and `CONTROL_APP_PRESENTED` lines,
-an immutable second-app binary under `/proc/<pid>/exe`, no alpha process, and a
-root-probe stop/activate round trip before `LAUNCHER_DISPATCHER_ONLY PASS` and
+an immutable second-app binary under `/proc/<pid>/exe` and no alpha process.
+The focus and presented lines must appear before the root probe sends its own
+`activate`: the launch alone has to bring the app to the front. It then requires
+a root-probe activate/stop round trip before `LAUNCHER_DISPATCHER_ONLY PASS` and
 `SECOND_APP_TILE PASS`.
 
 Expected default proof also includes `BROKER_UP PASS`, `SPAWN_DROP_PRIVS PASS`,

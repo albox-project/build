@@ -25,7 +25,7 @@ SUPERVISE = ROOT / "meta-albox/recipes-core/albox-session-init/files/albox-super
 RECIPE = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 BUSYBOX = shutil.which("busybox")
 needs_busybox = pytest.mark.skipif(BUSYBOX is None, reason="busybox not installed")
-PIN = "275452e231dfb81caace3648ffc0e21d23ade854"
+PIN = "2b15a916b50d121aacba2108d6f0e74205eccac2"
 SEAMS = {"as_root", "as_sys", "as_app", "user_uid", "proc_status", "sock_stat",
          "now_ms", "tty_evidence", "tty_active", "getty_pids", "signal_process",
          "exe_of", "fd3_target", "uinput_present", "regular_file", "file_mode",
@@ -365,6 +365,8 @@ def role_launcher():
         if MODE == "no_dispatch_request":
             return
         log(f"LAUNCHER_DISPATCH_REQUEST op=launch id={SECOND_ID}")
+        if MODE not in ("no_present", "focus_only_on_activate"):
+            open(os.path.join(STATE, "present-second"), "w").close()
         if spawn_path and spawn_conn is None:
             spawn_conn = socket.socket(socket.AF_UNIX)
             spawn_conn.connect(spawn_path)
@@ -459,7 +461,7 @@ def role_probe():
         if MODE == "probe_refused" or (MODE == "probe_stop_refused" and op == "stop"):
             sys.stderr.write('{"kind":"error","payload":{"code":"refused"}}\n')
             sys.exit(1)
-        if op == "activate" and MODE != "no_present":
+        if op == "activate" and MODE == "focus_only_on_activate":
             open(os.path.join(STATE, "present-second"), "w").close()
         if op == "stop" and MODE != "stop_no_effect":
             open(os.path.join(STATE, "stop-second"), "w").close()
@@ -1387,7 +1389,7 @@ def test_smoke_syntax_and_pins():
                     'WRAPPER_PATH=${WRAPPER_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-wrapper}',
                     'PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}', "SEAM_EXEC=${SEAM_EXEC:-}"):
         assert default in script
-    assert "a3a5bc3ce13cd1ba42ae8e7475409c59b0bb90de" in script
+    assert "20b74315dd9c0f077e3cbb7ed0354da5cb09b89e" in script
     assert "$ETC_DIR/albox-dispatch/spawn.table" in script
     assert "$ETC_DIR/albox-compositor/compositor-session.toml" in script
     assert "$ETC_DIR/" + "albox/spawn.table" not in script
@@ -2129,6 +2131,7 @@ LAUNCHER_ROWS = [
     ("no_dispatch_request", "launcher dispatch request missing"),
     ("no_launch_ack", "dispatcher did not accept launcher launch"),
     ("no_present", "compositor focus for second app missing"),
+    ("focus_only_on_activate", "compositor focus for second app missing"),
     ("no_second_start", "second test app did not start"),
     ("second_wrong_exe", "second app /proc exe mismatch"),
     ("no_input", "physical key input timeout"),
@@ -2168,9 +2171,9 @@ def test_real_uinput_branch_success(tmp_path):
         "evdev=28",
         "LAUNCHER_DISPATCH_REQUEST op=launch id=com.albox.app.second-test",
         "DISPATCHER_REQUEST from=com.albox.app.launcher op=launch",
-        "DISPATCHER_REQUEST from=root op=activate",
         "CONTROL_APP_FOCUS",
         "CONTROL_APP_PRESENTED",
+        "DISPATCHER_REQUEST from=root op=activate",
         "DISPATCHER_REQUEST from=root op=stop",
         "APP_STOP_ACTIVATE PASS",
         "LAUNCHER_DISPATCHER_ONLY PASS",
@@ -2198,9 +2201,9 @@ def test_physical_branch_success(tmp_path):
         "LAUNCHER_TILE_SELECTED id=com.albox.app.second-test",
         "LAUNCHER_DISPATCH_REQUEST op=launch id=com.albox.app.second-test",
         "DISPATCHER_REQUEST from=com.albox.app.launcher op=launch",
-        "DISPATCHER_REQUEST from=root op=activate",
         "CONTROL_APP_FOCUS",
         "CONTROL_APP_PRESENTED",
+        "DISPATCHER_REQUEST from=root op=activate",
         "DISPATCHER_REQUEST from=root op=stop",
         "APP_STOP_ACTIVATE PASS",
         "LAUNCHER_DISPATCHER_ONLY PASS",

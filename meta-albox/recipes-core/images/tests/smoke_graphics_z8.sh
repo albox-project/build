@@ -1,8 +1,8 @@
 #!/bin/sh
 # Board-only session runtime proof. Stream over SSH; never install this file.
 set -u
-COMPOSITOR_PIN=275452e231dfb81caace3648ffc0e21d23ade854
-DISPATCHER_PIN=a3a5bc3ce13cd1ba42ae8e7475409c59b0bb90de
+COMPOSITOR_PIN=2b15a916b50d121aacba2108d6f0e74205eccac2
+DISPATCHER_PIN=20b74315dd9c0f077e3cbb7ed0354da5cb09b89e
 # Dispatcher backoff and crash-loop behavior remains unchanged from 4854d8a.
 FAST_FAILURE_S=${FAST_FAILURE_S:-10}
 PROBE_S=${PROBE_S:-12} ROOT_PROBE_S=${ROOT_PROBE_S:-12}
@@ -471,6 +471,11 @@ check_dispatcher_tiles_and_launch(){
  st=$(proc_status "$SECOND_PID"); printf '%s\n' "$st" | grep -q '^Uid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || { dump_input_diagnostics; fail 'second app uid mismatch'; }
  exe=$(exe_of "$SECOND_PID"); [ -n "$exe" ] && [ "$(stat -Lc '%d:%i' "$exe")" = "$(stat -Lc '%d:%i' "$SECOND_PATH")" ] || { dump_input_diagnostics; fail 'second app /proc exe mismatch'; }
  [ -z "$(app_pids "$ALPHA_PATH")" ] || { dump_input_diagnostics; fail 'alpha test app started without input'; }
+ # Before our own activate: the launch alone has to bring the app to the front.
+ comp_focus=$(wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_FOCUS.*label=$SECOND_ID") || { dump_input_diagnostics; fail 'compositor focus for second app missing'; }
+ note "$comp_focus"
+ comp_pres=$(wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_PRESENTED.*label=$SECOND_ID") || { dump_input_diagnostics; fail 'compositor presentation for second app missing'; }
+ note "$comp_pres"
  deadline=$(( $(now_ms) + ACTIVATE_WAIT_S*1000 ))
  while :; do
   now=$(now_ms)
@@ -489,10 +494,6 @@ check_dispatcher_tiles_and_launch(){
  grep -qF '"kind":"reply"' "$RUN_DIR/activate-reply" || { dump_input_diagnostics; fail 'dispatcher activate was refused'; }
  disp_act=$(wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=activate id=$SECOND_ID result=ok$") || { dump_input_diagnostics; fail 'dispatcher did not activate second app'; }
  note "$disp_act"
- comp_focus=$(wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_FOCUS.*label=$SECOND_ID") || { dump_input_diagnostics; fail 'compositor focus for second app missing'; }
- note "$comp_focus"
- comp_pres=$(wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_PRESENTED.*label=$SECOND_ID") || { dump_input_diagnostics; fail 'compositor presentation for second app missing'; }
- note "$comp_pres"
  probe_dispatcher "$RUN_DIR/stop-reply" stop "$SECOND_ID"
  grep -qF '"kind":"reply"' "$RUN_DIR/stop-reply" || { dump_input_diagnostics; fail 'dispatcher stop was refused'; }
  wait_no_app "$SECOND_PATH" || { dump_input_diagnostics; fail 'second app survived dispatcher stop'; }

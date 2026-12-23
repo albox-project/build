@@ -16,7 +16,7 @@ SGC_RECIPE = ROOT / "meta-albox/recipes-graphics/simple-graphics-controller/simp
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
-COMMIT = '275452e231dfb81caace3648ffc0e21d23ade854'
+COMMIT = '2b15a916b50d121aacba2108d6f0e74205eccac2'
 IPC_REV = '54ec144bbad3963bda885c8be28d2de11100377d'
 
 def test_graphics_image_composition():
