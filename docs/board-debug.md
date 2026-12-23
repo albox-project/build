@@ -69,7 +69,8 @@ cap + one marker line.
 | keys.log | `KEYS_BAD_NAME` | unknown key name, ignored |
 | compositor.log | `COMPOSITOR_KEY_ROUTE` | `evdev= state= focus= why=` |
 | compositor.log | `COMPOSITOR_FOCUS` | `from= to= label= why=` |
-| compositor.log | `COMPOSITOR_PRESENT_STATS` | aggregate of one burst of flips, written once after 250 ms without a flip: `frames= min_ms= median_ms= max_ms= over2= refresh_ms= kind= dmabuf= shm= key_lat_{min,median,max}_ms= qlat_{min,median,max}_ms=`; `over2` counts present intervals above twice `refresh_ms`; `dmabuf`/`shm` count committed buffers by type |
+| compositor.log | `COMPOSITOR_PRESENT_STATS` | aggregate of one burst of flips, written once after 250 ms without a flip: `frames= min_ms= median_ms= max_ms= over2= refresh_ms= kind= dmabuf= shm= key_lat_{min,median,max}_ms= qlat_{min,median,max}_ms=`; `over2` counts present intervals above twice `refresh_ms`; `dmabuf`/`shm` count the commits of the burst that attach a new buffer, by buffer type (always 0 before compositor d789314) |
+| compositor.log | `COMPOSITOR_PIPELINE_STATS` | written right after each `COMPOSITOR_PRESENT_STATS`, for the same burst: `commits= flips= cb_commit_{median,max}_ms= commit_render_{median,max}_ms= sync_{median,max}_ms= queue_flip_{median,max}_ms=` |
 | compositor.log | `COMPOSITOR_PRESENT` | per flip, only the first 120 flips of a burst: `id= dt_ms= qlat_ms=` |
 | compositor.log | `COMPOSITOR_TICK_STATS` | once per second while there is activity, plus one trailing line on going quiet, silent on an unchanged idle window: `ticks= renders= empty= flips= events_len= stdout_lines= key_lat_median_ms= qlat_median_ms=` |
 | dispatcher.log | `DISPATCHER_OP` | `op= id= stage= result= ms_since_received=` |
@@ -86,10 +87,24 @@ completion. `LAUNCHER_IDLE` is the only end marker: when it appears with no
 later event, the launcher has settled.
 
 `*_STATS` lines are aggregates, not per-frame traces. `key_lat_ms` is the
-libinput callback to the next `flush_clients`; `qlat_ms` is the client commit
-to `queue_frame`. The launcher interval runs from one `AfterRendering` to the
-next and so includes the swap throttle: read it together with the compositor
-present `dt_ms`. `render_ms` is `BeforeRendering` to `AfterRendering`.
+libinput callback to the next `flush_clients`. `qlat_ms` is from the first
+client commit that is not yet queued to the return of `queue_frame`; it includes
+the wait for the GPU (`sync`), and the wait for an earlier flip if one is
+pending. The `COMPOSITOR_PIPELINE_STATS` stages are:
+
+- `cb_commit`: frame callbacks flushed, to the next buffer commit. This is the
+  client's time.
+- `commit_render`: first unqueued commit, to the start of the render.
+- `sync`: the wait for the GPU before the frame is queued.
+- `queue_flip`: frame queued, to flip complete.
+
+Frame callbacks are sent when the frame is rendered, before the GPU wait and the
+flip, not at flip completion. A commit that changes no pixels gets its callback
+from the next 16 ms tick.
+
+The launcher interval runs from one `AfterRendering` to the next and so includes
+the swap throttle: read it together with the compositor present `dt_ms`.
+`render_ms` is `BeforeRendering` to `AfterRendering`.
 
 Enable lag: the compositor and the launcher render path cache the debug flag
 and re-read it at most once per second, so up to 1 s of lines after

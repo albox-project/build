@@ -1,13 +1,13 @@
 SUMMARY = "Albox TV-box launcher, Wayland client build"
 
 # Full git-archive of albox-launcher commit
-# 05049a64bb2f46224382b4dc0b3f5fb6a544acb6. The build container sees
+# c2050a80bffe531afe5c765d4a88b6be5ae07a1a. The build container sees
 # only this repository.
 SRC_URI = "file://albox-launcher-${PV}.tar.gz \
            file://app.toml"
 SRCREV_albox-ipc = "54ec144bbad3963bda885c8be28d2de11100377d"
 SRCREV_FORMAT = "albox-ipc_slint"
-SRC_URI[sha256sum] = "9e8e98a6912f45143de473d748c4880c9c7d9d48c6911b087e30e3aed6254e43"
+SRC_URI[sha256sum] = "2d4628d5cccccd7628dd264227d4626cf0c04f55f38ec1b6b50ca80b1ff25f3d"
 S = "${WORKDIR}/albox-launcher-${PV}"
 
 # GL (femtovg) is preferred; the software renderer is a manual fallback.
