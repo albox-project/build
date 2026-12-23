@@ -133,3 +133,86 @@ Idle windows (measure on the enabled image after `clear`):
   input; expect only the lines from the key sequence and its idle marker.
 
 Report each window with the `logs` output and the line count.
+
+## Developer packages
+
+On a debug-capable image a freshly built ipk can be installed on the running
+board, without a new image. It goes into the writable overlay on the data
+partition.
+
+```sh
+scripts/board-debug.sh pkg-install path/to/foo.ipk   # install or reinstall
+scripts/board-debug.sh pkg-list                      # dev packages on the board
+scripts/board-debug.sh pkg-reset                     # back to the clean image, reboots
+```
+
+Exit codes: 0 ok, 1 refused or failed, 2 usage (missing or unreadable file,
+extra arguments). The host needs `ar`, `tar`, `zstd` and `sha256sum`.
+
+This is a debug-only exception to the rule that `opkg` changes nothing on an
+overlay root (user apps go through `albox-install`, so that no package vanishes
+silently at an upgrade; a dev package is meant to vanish). Plain
+`opkg install` on the board is still refused. The path opens only from this
+script, and only when the read-only lower image carries
+`/etc/albox/debug-capable`.
+
+`pkg-install` refuses, before touching the board: device nodes, fifos, setuid
+and setgid entries; files under persistent storage outside the overlay; and
+packages that ship or re-link what console login, ssh or the network need. It
+prints every `/etc` file the package ships. After the install it compares each
+shipped file and link with the root as the next boot will see it, and restarts
+nothing.
+
+`pkg-list` prints `active|dormant <opkg status> <package> <slot>/ids/<lower
+id>`, or `no dev packages`. The status is `installed`, `unpacked` (failed
+postinst) or `removed` (an image package was deleted). It shows what opkg
+recorded, not a file check.
+
+`pkg-reset` drops everything written to `/` on the running image, not only
+packages. `/home`, `/root`, `/mnt/data` (apps, databases) and the SSH host key
+are kept. Dormant uppers are not deleted.
+
+### Behaviour and limits
+
+- Packages survive a reboot. An OTA or another image has a new lower ID and
+  starts clean. They come back if that slot boots the old lower ID again;
+  `pkg-list` shows them as dormant.
+- A mounted-over target is reported after the install (exit 1, path named) and
+  opkg already lists the package. Unmount or reboot, then run it again.
+- Config files: a board edit in a file the package lists in CONFFILES is KEPT
+  and reported as `FAILED`; delete the edited file and run it again. An edit in
+  any other `/etc` file is overwritten without backup.
+- After a failed postinst every later install also reports failure, until that
+  package is fixed or `pkg-reset` is run.
+- Not checked: mode, owner, and files a postinst creates.
+- A postinst's writes to `/mnt/data` are not undone by reset. A new app
+  installs but cannot be launched, because the spawn table is generated at
+  image build.
+- Run `pkg-list` before any board proof, so a forgotten dev package does not
+  spoil it.
+- Not guarded: a library or a maintainer script can still break ssh, or hang
+  the boot before a getty starts. A dev ipk with `Conflicts`/`Replaces`, or
+  one reusing the name of a package ssh needs, could also remove what ssh
+  needs (untested). Use the recovery below.
+
+### Recovery
+
+1. ssh works: `scripts/board-debug.sh pkg-reset`.
+2. No ssh: log in as `root` (empty password) on the serial console, ttyS0 at
+   115200, or on tty1. Run `grep upperdir /proc/mounts`; the path shows the
+   slot, A or B. Then, for slot A:
+
+```sh
+cd /mnt/data/overlay/root/A/ids && mv "$(cat ../active-id)" .stage.dev-reset && sync && reboot
+```
+
+3. No login: power off and put the SD card in a Linux PC. Read `albox-slot` on
+   the partition labelled `boot` for the slot. Then, for slot A:
+
+```sh
+sudo mount /dev/disk/by-label/data /mnt
+sudo sh -c 'cd /mnt/overlay/root/A/ids && mv "$(cat ../active-id)" .stage.dev-reset && sync'
+sudo umount /mnt
+```
+
+Put the card back and boot.

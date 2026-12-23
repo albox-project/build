@@ -93,6 +93,42 @@ class BoardDebugTest(unittest.TestCase):
     def test_unknown_command_exits_2(self):
         self.assertEqual(self.run_script("bogus").returncode, 2)
 
+    def test_pkg_usage_errors_exit_2_without_ssh(self):
+        ipk = self.tmp / "a.ipk"
+        ipk.write_text("x")
+        for args in (["pkg-install"], ["pkg-install", str(self.tmp / "missing.ipk")],
+                     ["pkg-install", str(self.files)], ["pkg-install", str(ipk), "extra"],
+                     ["pkg-list", "extra"], ["pkg-reset", "extra"]):
+            with self.subTest(args=args):
+                r = self.run_script(*args)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("usage", r.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_pkg_unreadable_ipk_is_refused_without_ssh(self):
+        ipk = self.tmp / "bad.ipk"
+        ipk.write_text("not an archive")
+        r = self.run_script("pkg-install", str(ipk))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("unreadable ipk", r.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_pkg_list_and_reset_use_one_pinned_call(self):
+        for command in ("pkg-list", "pkg-reset"):
+            with self.subTest(command):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.run_script(command).returncode, 0)
+                calls = self.calls()
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][:-1], PINNED)
+                self.assertIn("MARKER=/etc/albox/debug-capable\n", calls[0][-1])
+
+    def test_pkg_ssh_failure_exits_1(self):
+        (self.tmp / "bin" / "ssh").write_text("#!/bin/sh\nexit 255\n")
+        for command in ("pkg-list", "pkg-reset"):
+            with self.subTest(command):
+                self.assertEqual(self.run_script(command).returncode, 1)
+
     def test_pinned_ssh_options(self):
         self.assertEqual(self.run_script("disable").returncode, 0)
         calls = self.calls()

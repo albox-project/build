@@ -4,6 +4,12 @@
 #   ALBOX_BOARD=<host> scripts/board-debug.sh enable|disable|clear|status
 #   ALBOX_BOARD=<host> scripts/board-debug.sh keys "<names>"
 #   ALBOX_BOARD=<host> scripts/board-debug.sh logs [ERE]
+#   ALBOX_BOARD=<host> scripts/board-debug.sh pkg-install FILE.ipk
+#   ALBOX_BOARD=<host> scripts/board-debug.sh pkg-list|pkg-reset
+#
+# pkg-* handle developer packages in the overlay upper of a debug-capable
+# image (exit 0 ok, 1 refused or failed, 2 usage); pkg-install needs ar, tar,
+# zstd and sha256sum on the host.
 #
 # The board runs BusyBox only: everything on it is plain POSIX sh; filtering
 # and sorting happen on the host.
@@ -19,6 +25,8 @@ usage() {
 usage: ALBOX_BOARD=<host> $0 enable|disable|clear|status
        ALBOX_BOARD=<host> $0 keys "<names>"
        ALBOX_BOARD=<host> $0 logs [ERE]
+       ALBOX_BOARD=<host> $0 pkg-install FILE.ipk
+       ALBOX_BOARD=<host> $0 pkg-list|pkg-reset
 EOF
 }
 
@@ -100,6 +108,120 @@ cmd_logs() {
         sort -s -n -k1,1 | cut -f2-
 }
 
+# Package paths that pkg-install refuses, anchored at the package root: first
+# persistent storage outside the upper (reset would not undo it), then what
+# console login, ssh and the network need.
+PKG_REFUSE='^\./((boot|home|root|mnt|opt/apps|etc/dropbear)/|s?bin/(init|sh|getty|login|mount|busybox)(\..*)?$|lib/ld-musl|usr/lib/libc\.so$|usr/sbin/(ttyrun$|dropbear)|usr/bin/opkg$|etc/(inittab|fstab|passwd|group|shadow|securetty|login\..*|nftables\.conf)$|etc/network/|etc/init\.d/(rc[SK]|networking|nftables|dropbear)$)'
+
+# Prefix of every remote pkg script. The marker is read from the read-only
+# lower, so creating it on the running board does not open this path.
+pkg_guard() {
+    echo "MARKER=$MARKER"
+    cat <<'EOF'
+fail() { echo "pkg: $*" >&2; exit 1; }
+L=/mnt/albox-lower
+[ -f "$L$MARKER" ] && [ ! -L "$L$MARKER" ] || fail "refused: image is not debug-capable"
+id=$(cat $L/etc/albox-platform/overlay-lower-id)
+up=$(awk '$2 == "/" && $3 == "overlay" { n = split($4, o, ","); for (i = 1; i <= n; i++) if (sub(/^upperdir=\/data\//, "", o[i])) print o[i] }' /proc/mounts)
+case $up in overlay/root/*/ids/"$id"/upper) ;; *) fail "refused: / is not the expected overlay" ;; esac
+up=/mnt/data/$up
+[ -d "$up" ] || fail "reset is pending: reboot the board"
+EOF
+}
+
+pkg_refuse() {
+    echo "pkg: refused: $*" >&2
+    exit 1
+}
+
+# pkg_check FILE DIR: unpack on the host, refuse what must not reach the board,
+# and leave pkg.ipk, sums and links in DIR for the install.
+pkg_check() {
+    d=$2
+    cp -- "$1" "$d/pkg.ipk" && mkdir "$d/control" "$d/root" &&
+        (cd "$d" && ar x pkg.ipk) &&
+        tar -xf "$d"/control.tar.* -C "$d/control" &&
+        tar -tvf "$d"/data.tar.* >"$d/listing" || pkg_refuse "unreadable ipk"
+    # Device nodes, fifos, setuid, setgid: checked before data is unpacked.
+    if grep -E '^([bcp]|...[sS]|......[sS])' "$d/listing" >&2; then
+        pkg_refuse "device node, fifo, setuid or setgid entry"
+    fi
+    tar -xf "$d"/data.tar.* -C "$d/root" &&
+        (cd "$d/root" && find . ! -type d) >"$d/paths" || pkg_refuse "unreadable ipk"
+    : >"$d/alternatives"
+    if [ -f "$d/control/postinst" ]; then
+        sed -n 's|.*update-alternatives  *--install  *\(/[^ ]*\).*|.\1|p' \
+            "$d/control/postinst" >"$d/alternatives" || pkg_refuse "unreadable ipk"
+    fi
+    if cat "$d/paths" "$d/alternatives" | grep -E -- "$PKG_REFUSE" >&2; then
+        pkg_refuse "the package touches the paths above"
+    fi
+    (cd "$d/root" && find . -type f -exec sha256sum {} + >../sums &&
+        find . -type l -printf '%l\t%p\n' >../links) || pkg_refuse "unreadable ipk"
+    sed -n 's|^\./etc/|pkg: ships &|p' "$d/paths"
+}
+
+cmd_pkg_install() {
+    [ -f "$1" ] && [ -r "$1" ] || { echo "pkg: cannot read file: $1" >&2; usage; return 2; }
+    tmpdir=$(mktemp -d) || return 1
+    trap 'rm -rf "$tmpdir"' EXIT
+    trap 'exit 1' HUP INT TERM
+    pkg_check "$1" "$tmpdir"
+    remote=$(pkg_guard; cat <<'EOF'
+# BusyBox ash skips the EXIT trap when a signal kills it, which would leave a
+# bind of the live root under /tmp.
+trap 'exit 1' HUP INT TERM PIPE
+t=$(mktemp -d /tmp/pkg.XXXXXX) && mkdir "$t/root" || exit 1
+# Never rm -r here: if the umount failed it would delete the live root.
+trap 'umount "$t/root" 2>/dev/null; rm -f "$t/sums" "$t/links" "$t/pkg.ipk"; rmdir "$t/root" "$t"' EXIT
+tar -xf - -C "$t" && [ -f "$t/pkg.ipk" ] || fail "short transfer; nothing was installed"
+/usr/libexec/albox-overlay/opkg install --force-reinstall "$t/pkg.ipk"; rc=$?
+sync
+mount --bind / "$t/root" || fail "cannot verify; the board may be changed: run pkg-list or pkg-reset"
+bad=$( {
+	[ ! -s "$t/sums" ] || chroot "$t/root" sha256sum -c < "$t/sums" 2>/dev/null || echo "sha256sum: exit $?"
+	chroot "$t/root" sh -c 'tab=$(printf "\t"); while IFS=$tab read -r want p; do [ "$(readlink "$p")" = "$want" ] || echo "$p: link"; done; echo done' < "$t/links"
+} | grep -v ': OK$')
+[ "$bad" = done ] || { echo "NOT on the root as shipped:"; echo "$bad"; rc=1; } >&2
+[ $rc -eq 0 ] || fail "install failed or incomplete; the board may be changed: run pkg-list or pkg-reset"
+echo "pkg: installed. Running processes keep the old files until a reboot; nothing was restarted."
+EOF
+    )
+    # pkg.ipk is last, so a cut transfer can leave a partial one on the board:
+    # tar's exit status, not the file's presence, proves a complete transfer.
+    tar -cf - -C "$tmpdir" sums links pkg.ipk | board_ssh "$remote" || return 1
+}
+
+cmd_pkg_list() {
+    remote=$(pkg_guard; cat <<'EOF'
+found=
+for c in /mnt/data/overlay/root/*/ids/*/upper/var/lib/opkg/info/*.control; do
+	[ -e "$c" ] || [ -L "$c" ] || continue
+	found=1
+	u=${c%/var/lib/opkg/info/*}
+	p=${c##*/}; p=${p%.control}
+	s=dormant; [ "$u" != "$up" ] || s=active
+	if [ -c "$c" ]; then st=removed; else st=$(awk -v p="$p" '$1 == "Package:" { hit = ($2 == p) } hit && $1 == "Status:" { print $4; exit }' "$u/var/lib/opkg/status"); fi
+	u=${u#/mnt/data/overlay/root/}
+	echo "$s ${st:-unknown} $p ${u%/upper}"
+done
+[ -n "$found" ] || echo "no dev packages"
+EOF
+    )
+    board_ssh "$remote" || return 1
+}
+
+cmd_pkg_reset() {
+    echo "pkg-reset drops EVERYTHING written to / on the running image, not only packages."
+    echo "Kept: /home, /root, /mnt/data (apps, databases) and the SSH host key."
+    # The next boot deletes .stage.* and makes an empty upper.
+    remote=$(pkg_guard; cat <<'EOF'
+mv "${up%/upper}" "${up%/*/upper}/.stage.dev-reset" && sync && /sbin/reboot
+EOF
+    )
+    board_ssh "$remote" || return 1
+}
+
 if [ -z "${ALBOX_BOARD:-}" ]; then
     echo "ALBOX_BOARD is not set" >&2
     usage
@@ -113,5 +235,8 @@ case ${1:-} in
     status) cmd_status ;;
     keys) cmd_keys "${2:-}" ;;
     logs) cmd_logs "${2:-}" ;;
+    pkg-install) [ $# -eq 2 ] || { usage; exit 2; }; cmd_pkg_install "$2" ;;
+    pkg-list) [ $# -eq 1 ] || { usage; exit 2; }; cmd_pkg_list ;;
+    pkg-reset) [ $# -eq 1 ] || { usage; exit 2; }; cmd_pkg_reset ;;
     *) usage; exit 2 ;;
 esac
