@@ -38,6 +38,15 @@ albox_graphics_check_preferences() {
 }
 ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_generate_system_preference; albox_graphics_check_preferences; albox_graphics_check_identities; "
 
+# SGC belongs to albox-image-simple-graphics. It gets in here through
+# `devtool build-image`, which adds the package of every workspace recipe.
+albox_graphics_check_no_sgc() {
+    found=$(sed -n '/^Package: .*sgc/p; /^Package: simple-graphics/p' "${IMAGE_ROOTFS}/var/lib/opkg/status") || bbfatal "cannot read the package status"
+    found="$found$(find "${IMAGE_ROOTFS}/etc" -name '*simple-graphics*')"
+    [ -z "$found" ] || bbfatal "SGC in the graphics image, build it with bitbake and not devtool build-image: $found"
+}
+ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_check_no_sgc; "
+
 ALBOX_BOOT_LAUNCHER_APP_ID ?= "com.albox.app.launcher"
 do_rootfs[vardeps] += "ALBOX_BOOT_LAUNCHER_APP_ID"
 

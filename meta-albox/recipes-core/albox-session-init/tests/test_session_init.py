@@ -4,8 +4,11 @@ import io
 import os
 import pathlib
 import platform
+import random
 import re
+import signal
 import stat
+import string
 import subprocess
 import time
 
@@ -164,23 +167,233 @@ def test_registry_data_directory_requires_mounted_data(tmp_path: pathlib.Path) -
     print("REGISTRY_DATA_MOUNT_GATE PASS")
 
 
-def test_getty_tty1_fragment() -> None:
-    fragment = (RECIPE / "files/session-inittab").read_text()
-    assert fragment.count("::respawn:/sbin/albox-supervise") == 1
+def test_boot_script_link_and_tty1_getty() -> None:
     recipe_text = (RECIPE / "albox-session-init_0.1.0.bb").read_text()
-    assert "${sysconfdir}/inittab.d/albox-session" in recipe_text
-    assert "${sysconfdir}/inittab.d/albox-" + "man" + "aged" not in recipe_text
-    assert "${D}${sysconfdir}/inittab " not in recipe_text
-    assert not (RECIPE / ("files/" + "man" + "aged" + "-inittab")).exists()
-    assert "tty1" not in fragment
+    assert "file://albox-session \\" in recipe_text
+    assert "install -D -m 0755 ${WORKDIR}/albox-session ${D}${sysconfdir}/init.d/albox-session" in recipe_text
+    assert "ln -s ../init.d/albox-session ${D}${sysconfdir}/rc5.d/S90albox-session" in recipe_text
+    assert not (RECIPE / "files/session-inittab").exists()
+    assert "inittab" not in recipe_text
+    assert stat.S_IMODE((RECIPE / "files/albox-session").stat().st_mode) == 0o755
     source = (ROOT / "poky/meta/recipes-core/busybox/files/inittab").read_text()
     recipe = (ROOT / "poky/meta/recipes-core/busybox/busybox-inittab_1.36.1.bb").read_text()
     assert "tty1::respawn:/sbin/getty" not in source
     assert "tty$n:12345:respawn:${base_sbindir}/getty 38400 tty$n" in recipe
     assert 'USE_VT ?= "1"' in recipe and 'SYSVINIT_ENABLED_GETTYS ?= "1"' in recipe
-    # busybox-inittab generates tty1 by default; do not duplicate it in this
-    # separate, inactive fragment.
     print("GETTY_TTY1 PASS")
+
+
+SESSION_RUN_DIRS = ("", "-compositor", "-dispatcher", "-spawn", "-xdg", "-debug-keys")
+
+
+class _Session:
+    """The real albox-session and albox-supervise over stub daemons.
+
+    albox-session kills by process name, and other suites run stubs with the real
+    names on this host, so every name is replaced in copies of both scripts.
+    """
+
+    def __init__(self, tmp_path: pathlib.Path, *, ignores_term: str | None = None) -> None:
+        word = "".join(random.choice(string.ascii_lowercase) for _ in range(5))
+        self.word = word
+        self.seatd = "s" + word[:4]
+        self.helper = word + "-smoke-input"
+        self.supervise_name = word + "-supervise"
+        self.run_root = tmp_path / "run"
+        self.order = tmp_path / "order.txt"
+        bin_dir = tmp_path / "bin"
+        tools = tmp_path / "tools"
+        for directory in (self.run_root, bin_dir, tools):
+            directory.mkdir()
+        for name in ("sh", "pidof", "start-stop-daemon"):
+            (tools / name).symlink_to(BUSYBOX)
+        shebang = f"#!{tools / 'sh'}"
+
+        def script(path: pathlib.Path, text: str) -> None:
+            path.write_text(text)
+            path.chmod(0o755)
+
+        def rename(text: str) -> str:
+            text = text.replace("albox", word)
+            text = text.replace("launcher-smoke-input", self.helper)
+            return re.sub(r"\bseatd\b", self.seatd, text)
+
+        self.daemons = [rename(name) for name in DAEMONS]
+        for name in self.daemons:
+            trap = f'trap \'echo "term {name}" >> "{self.order}"; exit 0\' TERM'
+            if ignores_term and name == rename(ignores_term):
+                trap = "trap '' TERM"
+            script(bin_dir / name, f'{shebang}\n{trap}\nwhile :; do sleep .05; done\n')
+        script(tools / "chown", f"{shebang}\nexit 0\n")
+        script(tools / "su", f'{shebang}\nwhile [ "$1" != "-c" ]; do shift; done; shift; exec {tools / "sh"} -c "$1"\n')
+
+        supervise = rename((RECIPE / "files/albox-supervise").read_text())
+        self.supervise = tmp_path / self.supervise_name
+        script(self.supervise, supervise.replace("#!/bin/sh", shebang, 1))
+        session = rename((RECIPE / "files/albox-session").read_text())
+        # No process survives KILL, so "does not stop" is made by dropping every
+        # signal the script sends to the PID named in this file.
+        self.stuck = tmp_path / "stuck"
+        kill = (f'kill() {{\n\tstuck=none\n\t[ ! -f "{self.stuck}" ] || read -r stuck < "{self.stuck}"\n'
+                '\tcase " $* " in *" $stuck "*) return 0 ;; esac\n\tcommand kill "$@"\n}')
+        session = session.replace("#!/bin/sh", f"{shebang}\n{kill}", 1)
+        session, n = re.subn(r"^SUPERVISE=.*$", f"SUPERVISE={self.supervise}", session, flags=re.M)
+        assert n == 1
+        session, n = re.subn(r"^RUN=.*$", f"RUN={self.run_root}", session, flags=re.M)
+        assert n == 1
+        self.session = tmp_path / (word + "-session")
+        script(self.session, session)
+
+        data = tmp_path / "data"
+        data.mkdir()
+        (tmp_path / "mounts").write_text("")
+        # rename() only touched lower case; these variables keep their names.
+        prefix = "ALBOX_SUPERVISE_"
+        self.env = {
+            "PATH": f"{tools}:/usr/bin:/bin",
+            prefix + "RUN_ROOT": str(self.run_root),
+            prefix + "BIN_DIR": str(bin_dir),
+            prefix + "DATA_ROOT": str(data),
+            prefix + "PROC_MOUNTS": str(tmp_path / "mounts"),
+            prefix + "DEBUG_MARKER": str(tmp_path / "no-marker"),
+        }
+
+    def run(self, action: str) -> subprocess.CompletedProcess:
+        # The daemonised supervisor must not hold a pipe of the test open.
+        out = self.session.with_suffix(".out")
+        with out.open("w") as stream:
+            result = subprocess.run([str(self.session), action], env=self.env,
+                                    stdout=stream, stderr=subprocess.STDOUT, timeout=60)
+        result.stdout = out.read_text()
+        return result
+
+    def pids(self, name: str) -> list[int]:
+        found = subprocess.run([BUSYBOX, "pidof", name], capture_output=True, text=True).stdout
+        return [int(pid) for pid in found.split()]
+
+    def counts(self) -> list[int]:
+        return [len(self.pids(name)) for name in self.daemons]
+
+    def wait_one_of_each(self) -> None:
+        deadline = time.monotonic() + 10
+        while self.counts() != [1] * len(self.daemons) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        # A second stack would need a moment to show up.
+        time.sleep(0.5)
+        assert self.counts() == [1] * len(self.daemons), (self.daemons, self.counts())
+
+    def cleanup(self) -> None:
+        for name in [self.supervise_name, *self.daemons]:
+            for pid in self.pids(name):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
+def test_session_start_stop_restart(tmp_path: pathlib.Path) -> None:
+    session = _Session(tmp_path)
+    compositor = session.daemons[2]
+    try:
+        assert session.run("start").returncode == 0
+        session.wait_one_of_each()
+        first = [session.pids(name) for name in session.daemons]
+
+        again = session.run("start")
+        assert again.returncode == 0 and "already running" in again.stdout, again.stdout
+        session.wait_one_of_each()
+        assert [session.pids(name) for name in session.daemons] == first
+
+        # The recovery chord: stop flag set, compositor ended.
+        (session.run_root / session.word / "stop").touch()
+        os.kill(session.pids(compositor)[0], signal.SIGTERM)
+        deadline = time.monotonic() + 10
+        while session.pids(compositor) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not session.pids(compositor)
+        assert session.run("restart").returncode == 0
+        session.wait_one_of_each()
+
+        # Every supervisor process killed: the daemons stay behind.
+        for pid in session.pids(session.supervise_name):
+            os.kill(pid, signal.SIGKILL)
+        deadline = time.monotonic() + 10
+        while session.pids(session.supervise_name) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not session.pids(session.supervise_name)
+        assert session.counts() == [1] * len(session.daemons)
+        assert session.run("start").returncode == 0
+        session.wait_one_of_each()
+
+        session.order.write_text("")
+        (session.run_root / f"{session.word}-debug-keys").mkdir(exist_ok=True)
+        stopped = session.run("stop")
+        assert stopped.returncode == 0, stopped.stdout
+        assert not session.pids(session.supervise_name)
+        assert session.counts() == [0] * len(session.daemons)
+        for suffix in SESSION_RUN_DIRS:
+            assert not (session.run_root / (session.word + suffix)).exists(), suffix
+        order = session.order.read_text().splitlines()
+        assert order.index(f"term {compositor}") < order.index(f"term {session.seatd}"), order
+    finally:
+        session.cleanup()
+    print("SESSION_START_STOP PASS")
+
+
+def test_session_stop_kills_a_daemon_that_ignores_term(tmp_path: pathlib.Path) -> None:
+    session = _Session(tmp_path, ignores_term="albox-registry")
+    try:
+        assert session.run("start").returncode == 0
+        session.wait_one_of_each()
+        started = time.monotonic()
+        stopped = session.run("stop")
+        elapsed = time.monotonic() - started
+        assert stopped.returncode == 0, stopped.stdout
+        assert session.counts() == [0] * len(session.daemons)
+        # TERM gets 5 s before KILL.
+        assert elapsed >= 5, elapsed
+    finally:
+        session.cleanup()
+    print("SESSION_KILL_AFTER_TERM PASS")
+
+
+@pytest.mark.parametrize("action", ["restart", "start"])
+def test_session_gives_up_on_a_daemon_that_does_not_stop(tmp_path: pathlib.Path, action: str) -> None:
+    session = _Session(tmp_path)
+    stuck = session.daemons[3]
+    try:
+        assert session.run("start").returncode == 0
+        session.wait_one_of_each()
+        if action == "start":
+            # start only reaches stop when no supervisor is left.
+            for pid in session.pids(session.supervise_name):
+                os.kill(pid, signal.SIGKILL)
+            deadline = time.monotonic() + 10
+            while session.pids(session.supervise_name) and time.monotonic() < deadline:
+                time.sleep(0.05)
+        pid = session.pids(stuck)
+        session.stuck.write_text(f"{pid[0]}\n")
+        started = time.monotonic()
+        result = session.run(action)
+        elapsed = time.monotonic() - started
+        assert result.returncode == 1, result.stdout
+        assert f": {stuck} does not stop" in result.stdout, result.stdout
+        assert 8 <= elapsed < 30, elapsed
+        # No new stack over the survivor, and nothing after it was touched.
+        time.sleep(0.5)
+        assert not session.pids(session.supervise_name)
+        assert session.pids(stuck) == pid
+        # broker, seatd, compositor, registry, dispatcher, spawn
+        assert session.counts() == [1, 1, 0, 1, 0, 0]
+    finally:
+        session.cleanup()
+    print("SESSION_DOES_NOT_STOP PASS")
+
+
+def test_session_usage(tmp_path: pathlib.Path) -> None:
+    session = _Session(tmp_path)
+    result = session.run("status")
+    assert result.returncode == 1 and "Usage:" in result.stdout
 
 
 def test_static_ids_in_built_ipk(tmp_path: pathlib.Path) -> None:

@@ -1,11 +1,11 @@
 SUMMARY = "Session supervisor and static accounts"
-DESCRIPTION = "Included in the graphics image; inactive inittab fragment keeps the session disabled by default"
+DESCRIPTION = "Starts the Albox session at boot through /etc/init.d/albox-session"
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COREBASE}/meta/COPYING.MIT;md5=3da9cfbcb788c80a0384361b4de20420"
 
 SRC_URI = " \
     file://albox-supervise \
-    file://session-inittab \
+    file://albox-session \
     file://passwd \
     file://group \
 "
@@ -25,7 +25,9 @@ RDEPENDS:${PN} = "busybox busybox-mdev seatd base-passwd albox-ipc-broker"
 
 do_install() {
     install -D -m 0755 ${WORKDIR}/albox-supervise ${D}${base_sbindir}/albox-supervise
-    install -D -m 0644 ${WORKDIR}/session-inittab ${D}${sysconfdir}/inittab.d/albox-session
+    install -D -m 0755 ${WORKDIR}/albox-session ${D}${sysconfdir}/init.d/albox-session
+    install -d ${D}${sysconfdir}/rc5.d
+    ln -s ../init.d/albox-session ${D}${sysconfdir}/rc5.d/S90albox-session
 }
 
 # Graphics image: dri/renderD[0-9]+ is 0:44 0666 intentionally, widening GPU
@@ -48,4 +50,4 @@ pkg_postinst:${PN}() {
     grep -Fqx "$rule" "$conf" || printf '%s\n' "$rule" >> "$conf"
 }
 
-FILES:${PN} = "${base_sbindir}/albox-supervise ${sysconfdir}/inittab.d/albox-session"
+FILES:${PN} = "${base_sbindir}/albox-supervise ${sysconfdir}/init.d/albox-session ${sysconfdir}/rc5.d/S90albox-session"

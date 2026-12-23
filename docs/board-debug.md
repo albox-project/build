@@ -133,6 +133,10 @@ sort).
 
 ## Manager procedure
 
+The Albox session starts at boot, before debug is enabled. To catch start-up
+lines, and for window W1, run `enable` and then
+`/etc/init.d/albox-session restart` on the board.
+
 Off-proof (two images): on an image with the debug dir absent, run a normal
 interaction and confirm no `/run/albox-debug` appears and the daemons log
 nothing extra (`ls /run/albox-debug` fails). Repeat on the other image, with

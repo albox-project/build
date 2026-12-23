@@ -36,9 +36,9 @@ musl, IPK packages, `INIT_MANAGER = "mdev-busybox"`, and
 `NO_RECOMMENDATIONS = "1"`. Yocto uses `PACKAGE_CLASSES = "package_ipk"` for
 rootfs assembly; the target package manager is `opkg` with a populated status
 database. The explicit `DISTRO_FEATURES` list is
-`acl ext2 ipv4 ipv6 largefile multiarch opengl pcmcia usbgadget usbhost`; it
-replaces Poky's defaults. Add a distro feature to that list when needed. The
-distro removes `systemd`, `x11`, `wayland`, and `bluetooth`.
+`acl ext2 ipv4 ipv6 largefile multiarch opengl pcmcia usbgadget usbhost wayland`;
+it replaces Poky's defaults. Add a distro feature to that list when needed. The
+distro removes `systemd`, `x11`, and `bluetooth`.
 
 Packages on the target are installed from `.ipk` archives with `opkg`. Use
 packages built in this project; Alpine's main repositories can try to replace
@@ -98,7 +98,8 @@ MACHINE=raspberrypi5 bitbake -g albox-image-essential albox-image-simple-graphic
 ```
 
 Build an image through MCP with `bitbake_recipe(recipe="albox-image-simple-graphics")`
-(or `albox-image-essential`). Check output under
+(or `albox-image-essential`). Never build an image with `devtool_build_image`: it
+adds the package of every recipe in `workspace/`. Check output under
 `tmp/deploy/images/<machine>/`. For Solovox graphics builds, the IPK
 manifest names GBM `libgbm1` (renamed by `debian.bbclass`); expected graphics
 packages also include `libegl-mesa`, `libgles2-mesa`, `mesa-megadriver`, and
@@ -139,9 +140,9 @@ branch.
   `9f1c7a3e-5b21-4f8d-9a1c-7b2d4e6f8a90`.
 - `simple-graphics-controller` is built from its pinned source and Cargo crate
   checksums using the pinned Scarthgap Rust layer in `meta-lts-mixins/`.
-  It is included in the Solovox graphics image and started at boot through its
-  `/etc/rc5.d/S90simple-graphics-controller` link; it is not added to the
-  Raspberry Pi image.
+  It is included only in `albox-image-simple-graphics` for Solovox and started at
+  boot through its `/etc/rc5.d/S90simple-graphics-controller` link; it is not in
+  `albox-image-graphics` and not in the Raspberry Pi image.
 - With `NO_RECOMMENDATIONS = "1"`, Raspberry Pi firmware packages are omitted.
   Accepting their license requires
   `LICENSE_FLAGS_ACCEPTED:append = " synaptics-killswitch"` in `local.conf`.
@@ -171,6 +172,12 @@ Rows: T-numbers in the board.
   ID and go dormant when the rootfs changes.
 - **Flash mode is still used for the single-rootfs layout.** `albox-upgrade`
   covers only the duo (A/B) layout, so flash-mode rows are not obsolete.
+- **Two images, two flavours; do not mix them.** SGC packages
+  (`simple-graphics-controller`, everything named `*sgc*`, the Flutter SGC
+  runners) belong only in `albox-image-simple-graphics`. The Wayland stack
+  (seatd, the Albox compositor, dispatcher, registry, launcher and session init)
+  belongs only in `albox-image-graphics`. What works in only one image stays in
+  that image.
 - **Analyze first.** Every defect, reopen or fix goes analyst, then
   counter-analyst, then coder. The manager never sends a quick fix straight to
   the coder. Each quick fix this session introduced the next defect.
@@ -182,6 +189,9 @@ Rows: T-numbers in the board.
   fails. Only remove a sysinit mount line when the same mount is already
   provided earlier by initramfs or by `fstab` in the final image, and assert
   proc and sysfs are each mounted exactly once.
+- **`albox-image-graphics` starts the Albox session at boot** through
+  `/etc/init.d/albox-session {start|stop|restart}`. Never start
+  `/sbin/albox-supervise` by hand: that gives a second stack.
 - **No `devtmpfs` sysinit line** on this kernel: `CONFIG_DEVTMPFS_MOUNT=y`
   already mounts it, so a second mount prints "Resource busy".
 - **If `/sys` is not mounted, Mesa cannot read device info** and glmark2
@@ -193,6 +203,7 @@ Rows: T-numbers in the board.
   support `KERNEL_MODULE_AUTOLOAD`.
 - **Hardware graphics proof means `GL_RENDERER: Mali-G31 (Panfrost)` and a
   score** (about 140 for `glmark2-es2-drm -b build`), never softpipe.
+  `glmark2` is only in `albox-image-simple-graphics`. There
   `simple-graphics-controller` holds DRM master of `card0`, so stop it
   (`/etc/init.d/simple-graphics-controller stop`), run glmark2, start it again.
 - **`albox-upgrade` rewrites only `LINUX`/`FDT`/`INITRD` lines that already

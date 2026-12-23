@@ -512,6 +512,31 @@ starts it at boot through `/etc/rc5.d/S90simple-graphics-controller`. The recipe
 uses the pinned Scarthgap Rust layer from `meta-lts-mixins` and checked-in Cargo
 crate checksums. Raspberry Pi graphics images do not include the controller.
 
+## Albox session
+
+The Solovox `albox-image-graphics` starts the Albox compositor and launcher at
+boot through `/etc/rc5.d/S90albox-session`. By hand, on the board:
+
+```sh
+/etc/init.d/albox-session stop
+/etc/init.d/albox-session start
+/etc/init.d/albox-session restart
+```
+
+| Situation | What to do or expect |
+|---|---|
+| Stop or start for a test | `stop`, later `start` |
+| Graphics smoke script | `stop`, run it, `start` |
+| A test kills one daemon | the running supervisor restarts it |
+| Recovery chord Ctrl+Alt+Shift+Backspace | the compositor ends and tty1 shows the login; use `restart`, not `start` |
+| Compositor fails 5 times in a row | the supervisor gives up on it and tty1 is free; use `restart` |
+| No display connected at boot | the same case: plugging one in later does not bring the launcher; use `restart` or reboot |
+| All supervisor processes killed | the daemons run on unsupervised; `start` cleans up and starts one new stack |
+| Only some supervisor processes killed | `start` says "already running"; use `restart` |
+| Black or hung screen | use ssh or the serial getty; neither depends on the stack |
+| The stack must stay off | `rm /etc/rc5.d/S90albox-session` and reboot; undo with `ln -s ../init.d/albox-session /etc/rc5.d/S90albox-session` |
+| Shutdown or reboot | `rcK` does not stop the stack; init's TERM and KILL end it |
+
 ## Setup checks without building an image
 
 To check layer parsing and image dependency graphs without fetching or compiling

@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[4]
 IMAGE = ROOT / "meta-albox/recipes-core/images/albox-image-graphics.bb"
 ESSENTIAL = ROOT / "meta-albox/recipes-core/images/albox-image-essential.bb"
 SIMPLE = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics.bb"
+SIMPLE_COMMON = SIMPLE.with_name("albox-image-simple-graphics-common.inc")
+SGC_RECIPE = ROOT / "meta-albox/recipes-graphics/simple-graphics-controller/simple-graphics-controller_0.3.0.bb"
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
@@ -218,15 +220,6 @@ def test_essential_does_not_autostart_compositor():
 
     assert all('rc' not in line and 'init.d' not in line for line in install_lines)
 
-def test_simple_graphics_image_keeps_sgc():
-
-    text = SIMPLE.read_text()
-
-    assert 'sgc-examples' in text
-
-    assert 'albox-image-simple-graphics-common.inc' in text
-
-
 def test_registry_only_in_graphics_and_build_time_check():
     text = IMAGE.read_text()
     assert 'do_rootfs[depends] += "albox-registry-native:do_populate_sysroot"' in text
@@ -383,7 +376,7 @@ def test_real_launcher_archive_and_install():
         assert hashlib.sha256(wallpaper).hexdigest() == "d43307e2cc4dbd805232038439768ec3b074112c29577f9b3bd0a76b0fdd08bb"
         cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
         assert 'rev = "54ec144bbad3963bda885c8be28d2de11100377d"' in cargo
-    assert "c2050a80bffe531afe5c765d4a88b6be5ae07a1a" in recipe
+    assert "3f86458444775e54cb86745831e0a63559e4ab64" in recipe
     assert "file://app.toml" in recipe
     assert 'SRCREV_albox-ipc = "54ec144bbad3963bda885c8be28d2de11100377d"' in recipe
     assert 'SRCREV_FORMAT = "albox-ipc_slint"' in recipe
@@ -462,3 +455,60 @@ def test_simple_graphics_launcher_startup_remains_separate():
     assert "${sysconfdir}/rc5.d/S91albox-launcher" in sgc
     assert "albox-launcher-sgc" in (ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics-common.inc").read_text()
     assert "albox-launcher-fixture" not in IMAGE.read_text()
+
+
+def sgc_check_script():
+	text = IMAGE.read_text()
+	body = re.search(r"^albox_graphics_check_no_sgc\(\) \{\n(.*?)\n\}", text, re.M | re.S)
+	assert body, "no SGC check in the graphics image recipe"
+	assert 'ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_check_no_sgc; "' in text
+	return ("bbfatal() { echo \"$*\" >&2; exit 1; }\nalbox_graphics_check_no_sgc() {\n"
+	        + body.group(1) + "\n}\nalbox_graphics_check_no_sgc\n")
+
+def run_sgc_check(root, packages, script, link=False):
+	(root / "etc/rc5.d").mkdir(parents=True)
+	if link:
+		# Dangling inside the test tree, as an absolute-less link is in a rootfs.
+		(root / "etc/rc5.d/S90simple-graphics-controller").symlink_to("../init.d/simple-graphics-controller")
+	if packages is not None:
+		status = root / "var/lib/opkg/status"
+		status.parent.mkdir(parents=True)
+		status.write_text("".join(f"Package: {name}\n{extra}\n" for name, extra in packages))
+	env = dict(os.environ, IMAGE_ROOTFS=str(root))
+	return subprocess.run(["/bin/sh", "-c", script], env=env, capture_output=True, text=True)
+
+def test_graphics_image_refuses_sgc():
+	script = sgc_check_script()
+	clean = [("albox-launcher", "Conflicts: albox-launcher-sgc\n"), ("busybox", ""), ("seatd", "")]
+	cases = {
+		"clean": (clean, False, True),
+		"controller": (clean + [("simple-graphics-controller", "")], False, False),
+		"backend": (clean + [("flutter-drm-sgc-backend", "")], False, False),
+		"so-dbg": (clean + [("flutter-drm-sgc-so-dbg", "")], False, False),
+		"app-runner": (clean + [("moonfin-bundle", "Depends: moonfin-runner-sgc\n"), ("moonfin-runner-sgc", "")], False, False),
+		"link": (clean, True, False),
+		"no-status": (None, False, False),
+	}
+	for name, (packages, link, passes) in cases.items():
+		with tempfile.TemporaryDirectory() as temp:
+			result = run_sgc_check(Path(temp), packages, script, link)
+			assert (result.returncode == 0) is passes, (name, result.stderr)
+	for line in IMAGE.read_text().splitlines():
+		if line.startswith("IMAGE_INSTALL"):
+			for package in line.split('"')[1].split():
+				assert "sgc" not in package and "simple-graphics" not in package, package
+	print("GRAPHICS_NO_SGC PASS")
+
+def test_simple_graphics_image_keeps_sgc():
+	installed = set()
+	for recipe in (SIMPLE, SIMPLE_COMMON):
+		for line in recipe.read_text().splitlines():
+			if line.startswith("IMAGE_INSTALL"):
+				installed.update(line.split('"')[1].split())
+	for package in ("simple-graphics-controller", "albox-launcher-sgc", "flutter-engine",
+	                "flutter-drm-sgc-backend", "sgc-examples"):
+		assert package in installed, package
+	for package in ("seatd", "albox-compositor", "albox-dispatcher", "albox-registry", "albox-session-init"):
+		assert package not in installed, package
+	assert "ln -s ../init.d/simple-graphics-controller ${D}${sysconfdir}/rc5.d/S90simple-graphics-controller" in SGC_RECIPE.read_text()
+	print("SIMPLE_KEEPS_SGC PASS")

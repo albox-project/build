@@ -6,6 +6,9 @@ stopped. The image must contain the broker, registry v2, dispatcher, compositor,
 never installs itself, changes `/etc`, or starts a privileged container. The
 manager performs the board run; a host pytest pass is not board proof.
 
+The image starts the session at boot. Run `/etc/init.d/albox-session stop` on the
+board before the command below, and `/etc/init.d/albox-session start` afterwards.
+
 ```sh
 ssh root@<z8> 'EXPECTED_BUILD=<installed-stamp> EXPECTED_COMPOSITOR_HASH=<recipe-src rev> SKIP_HUMAN_RECOVERY=1 sh -s' \
   < meta-albox/recipes-core/images/tests/smoke_graphics_z8.sh

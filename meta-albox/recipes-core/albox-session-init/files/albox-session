@@ -1,0 +1,49 @@
+#!/bin/sh
+# Albox session: albox-supervise, its daemons and the apps they start.
+# Not an inittab respawn entry: BusyBox init restarts without a limit, and
+# would start a second stack over the daemons a dead supervisor leaves behind.
+
+SUPERVISE=/sbin/albox-supervise
+RUN=/run
+# Compositor before seatd, so it can give the display back to tty1.
+DAEMONS="albox-compositor albox-dispatcher albox-spawn albox-registry albox-ipc-broker launcher-smoke-input seatd"
+
+# TERM every process of that name until it is gone, KILL after 5 s.
+end() {
+	n=0
+	while pids=$(pidof "$1"); do
+		sig=TERM
+		[ "$n" -lt 50 ] || sig=KILL
+		[ "$n" -lt 80 ] || { echo "albox-session: $1 does not stop" >&2; return 1; }
+		kill -"$sig" $pids 2>/dev/null
+		n=$((n + 1))
+		sleep .1
+	done
+}
+
+stop() {
+	# The supervisor first: nothing restarts the daemons after that.
+	for name in albox-supervise $DAEMONS; do
+		end "$name" || return 1
+	done
+	# Also removes the stop flag of the recovery chord.
+	rm -rf "$RUN/albox" "$RUN/albox-compositor" "$RUN/albox-dispatcher" \
+		"$RUN/albox-spawn" "$RUN/albox-xdg" "$RUN/albox-debug-keys"
+}
+
+start() {
+	if pidof albox-supervise >/dev/null; then
+		echo "albox-session: already running; use restart"
+		return 0
+	fi
+	# A killed supervisor leaves its daemons behind.
+	stop || return 1
+	start-stop-daemon -S -b -x "$SUPERVISE"
+}
+
+case "${1:-}" in
+	start) start ;;
+	stop) stop ;;
+	restart) stop && start ;;
+	*) echo "Usage: $0 {start|stop|restart}" >&2; exit 1 ;;
+esac

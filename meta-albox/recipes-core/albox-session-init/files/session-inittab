@@ -1,2 +1,0 @@
-# Separate, inactive session inittab fragment.
-::respawn:/sbin/albox-supervise
