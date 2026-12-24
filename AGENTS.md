@@ -105,6 +105,22 @@ manifest names GBM `libgbm1` (renamed by `debian.bbclass`); expected graphics
 packages also include `libegl-mesa`, `libgles2-mesa`, `mesa-megadriver`, and
 `ttf-dejavu-sans`. Check repository changes with `git status --short`.
 
+## Changing Albox component source
+
+Change code in `albox-project` components (compositor, dispatcher, launcher and
+the like) with `devtool modify <recipe>`, in `workspace/sources/<recipe>`. Do
+not keep separate clones of those repositories. While a recipe is in the
+workspace, `bitbake` builds it, and images, from that tree.
+
+Keep it simple: do not bump `SRCREV`, `ALBOX_GIT_HASH` or the tests that repeat
+them for each change. Update pins only when the human asks.
+
+Until a change is pushed and pinned it exists only in `workspace/sources/`, so
+commit it there and never delete that tree or run `devtool reset` and remove it
+while it holds unpushed commits. devtool adds its own commit (`Add additional
+submodule from SRC_URI`) to some trees; leave that commit out of a push. Pushes
+need per-case permission.
+
 ## Submodule workflow
 
 Clone with `git clone --recurse-submodules --shallow-submodules`, or clone and
