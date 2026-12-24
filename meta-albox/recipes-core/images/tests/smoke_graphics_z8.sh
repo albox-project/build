@@ -1,8 +1,8 @@
 #!/bin/sh
 # Board-only session runtime proof. Stream over SSH; never install this file.
 set -u
-COMPOSITOR_PIN=2b15a916b50d121aacba2108d6f0e74205eccac2
-DISPATCHER_PIN=20b74315dd9c0f077e3cbb7ed0354da5cb09b89e
+COMPOSITOR_PIN=22c806a3131b6cac93948d8b08092dbcea6f1d0b
+DISPATCHER_PIN=de271d9f2605ff096d4cf2bc00b6e8c48ac4a118
 # Dispatcher backoff and crash-loop behavior remains unchanged from 4854d8a.
 FAST_FAILURE_S=${FAST_FAILURE_S:-10}
 PROBE_S=${PROBE_S:-12} ROOT_PROBE_S=${ROOT_PROBE_S:-12}

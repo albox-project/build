@@ -16,8 +16,7 @@ SGC_RECIPE = ROOT / "meta-albox/recipes-graphics/simple-graphics-controller/simp
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
-COMMIT = '2b15a916b50d121aacba2108d6f0e74205eccac2'
-IPC_REV = '54ec144bbad3963bda885c8be28d2de11100377d'
+COMMIT = '22c806a3131b6cac93948d8b08092dbcea6f1d0b'
 
 def test_graphics_image_composition():
 	text = IMAGE.read_text()
@@ -129,7 +128,7 @@ def test_compositor_source_is_pinned_git_revision():
 
     assert 'git://github.com/albox-project/albox-compositor.git;protocol=https;branch=main' in text
 
-    assert f'SRCREV_albox-ipc = "{IPC_REV}"' in text
+    assert 'SRCREV_albox-ipc' not in text
 
     assert 'file://albox-compositor-${PV}.tar.gz' not in text
 
@@ -155,7 +154,7 @@ def test_compositor_build_and_crate_checksums():
 
     assert 'SRC_URI[smithay-0.7.0.sha256sum]' in crates
 
-    assert 'git://github.com/albox-project/albox-ipc;protocol=https;name=albox-ipc;branch=main;rev=${SRCREV_albox-ipc}' in crates
+    assert 'crate://crates.io/albox-ipc/0.1.0' in crates
 
     assert crates.count('crate://crates.io/') == crates.count('.sha256sum] =')
 
@@ -375,12 +374,11 @@ def test_real_launcher_archive_and_install():
         wallpaper = tar.extractfile("albox-launcher-0.1.0/assets/home-wallpaper.jpg").read()
         assert hashlib.sha256(wallpaper).hexdigest() == "d43307e2cc4dbd805232038439768ec3b074112c29577f9b3bd0a76b0fdd08bb"
         cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
-        assert 'rev = "54ec144bbad3963bda885c8be28d2de11100377d"' in cargo
-    assert "54fce89fc5f15fd816d540b5d478b7c91e18c401" in recipe
+        assert tomllib.loads(cargo)["dependencies"]["albox-ipc"] == "0.1.0"
+    assert "615f8fcff9e364a621ef7c9dd036cd64fe1d1504" in recipe
     assert "file://app.toml" in recipe
-    assert 'SRCREV_albox-ipc = "54ec144bbad3963bda885c8be28d2de11100377d"' in recipe
-    assert 'destsuffix=albox-launcher-${PV}/crates/albox-ipc' in crates
-    assert 'path = "crates/albox-ipc"' in recipe
+    assert 'SRCREV_albox-ipc' not in recipe
+    assert 'crate://crates.io/albox-ipc/0.1.0' in crates
     assert manifest["id"] == "com.albox.app.launcher"
     assert manifest["command"] == "/usr/apps/com.albox.app.launcher/albox-launcher"
     assert set(manifest) == {"id", "name", "icon", "command"}
@@ -422,17 +420,12 @@ def test_real_launcher_uses_released_upstream_slint(tmp_path):
     with tarfile.open(directory / "files/albox-launcher-0.1.0.tar.gz") as tar:
         for name in ("Cargo.toml", "Cargo.lock"):
             (source / name).write_bytes(tar.extractfile(f"albox-launcher-0.1.0/{name}").read())
-    env = dict(os.environ, S=str(source))
-    result = subprocess.run(["/bin/sh", "-ec", configure_body(directory / "albox-launcher_0.1.0.bb")],
-                            env=env, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
 
     cargo = tomllib.loads((source / "Cargo.toml").read_text())
     slint = cargo["dependencies"]["slint"]
     assert "git" not in slint and "path" not in slint
     version = slint["version"]
     assert cargo["build-dependencies"]["slint-build"] == version
-    assert cargo["dependencies"]["albox-ipc"] == {"path": "crates/albox-ipc"}
     assert "backend-sgc" not in cargo["features"]
 
     # Cargo runs with --frozen: the recipe must fetch exactly the locked crates.
@@ -442,7 +435,7 @@ def test_real_launcher_uses_released_upstream_slint(tmp_path):
             assert package["source"] == "registry+https://github.com/rust-lang/crates.io-index", package
             locked[package["name"], package["version"]] = package["checksum"]
         else:
-            assert package["name"] in ("albox-launcher", "albox-ipc"), package
+            assert package["name"] == "albox-launcher", package
     assert ("slint", version) in locked
     assert not any("sgc" in name for name, _ in locked)
     assert set(re.findall(r"crate://crates\.io/([^/\s]+)/(\S+)", crates)) == set(locked)

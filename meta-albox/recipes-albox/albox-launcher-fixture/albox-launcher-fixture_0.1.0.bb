@@ -10,9 +10,7 @@ SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;br
            file://launcher-smoke-wrapper.c \
            file://launcher-smoke-probe.c \
            file://launcher-smoke-input.c"
-SRCREV = "20b74315dd9c0f077e3cbb7ed0354da5cb09b89e"
-SRCREV_albox-ipc = "54ec144bbad3963bda885c8be28d2de11100377d"
-SRCREV_FORMAT = "default_albox-ipc"
+SRCREV = "de271d9f2605ff096d4cf2bc00b6e8c48ac4a118"
 S = "${WORKDIR}/git"
 
 inherit cargo

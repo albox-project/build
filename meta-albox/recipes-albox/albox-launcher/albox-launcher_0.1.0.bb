@@ -1,12 +1,11 @@
 SUMMARY = "Albox TV-box launcher, Wayland client build"
 
 # Full git-archive of albox-launcher commit
-# 54fce89fc5f15fd816d540b5d478b7c91e18c401. The build container sees
+# 615f8fcff9e364a621ef7c9dd036cd64fe1d1504. The build container sees
 # only this repository.
 SRC_URI = "file://albox-launcher-${PV}.tar.gz \
            file://app.toml"
-SRCREV_albox-ipc = "54ec144bbad3963bda885c8be28d2de11100377d"
-SRC_URI[sha256sum] = "9a3d9a353267f9d32c9a1d7d6253eaa8af0537ee9b5c994908066fd5d662a64c"
+SRC_URI[sha256sum] = "73c86b95e5af7b57d3ce34f36b455b963c1d2690978878b4e619e188959b724c"
 S = "${WORKDIR}/albox-launcher-${PV}"
 
 # GL (femtovg) is preferred; the software renderer is a manual fallback.
@@ -18,13 +17,6 @@ RCONFLICTS:${PN} = "albox-launcher-sgc"
 
 require albox-launcher-common.inc
 require albox-launcher-crates.inc
-
-# Slint is the upstream release, fetched like every other crate. Only the IPC
-# dependency comes from git: point it at the separately pinned local source.
-do_configure:append() {
-    sed -i 's#albox-ipc = { git = "https://github.com/albox-project/albox-ipc", rev = "54ec144bbad3963bda885c8be28d2de11100377d" }#albox-ipc = { path = "crates/albox-ipc" }#' ${S}/Cargo.toml
-    sed -i '/^source = "git+https:\/\/github\.com\/albox-project\/albox-ipc?/d' ${S}/Cargo.lock
-}
 
 # The cargo install also ships the sample client; the board only needs the launcher.
 do_install:append() {

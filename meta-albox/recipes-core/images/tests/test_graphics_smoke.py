@@ -25,7 +25,7 @@ SUPERVISE = ROOT / "meta-albox/recipes-core/albox-session-init/files/albox-super
 RECIPE = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 BUSYBOX = shutil.which("busybox")
 needs_busybox = pytest.mark.skipif(BUSYBOX is None, reason="busybox not installed")
-PIN = "2b15a916b50d121aacba2108d6f0e74205eccac2"
+PIN = "22c806a3131b6cac93948d8b08092dbcea6f1d0b"
 SEAMS = {"as_root", "as_sys", "as_app", "user_uid", "proc_status", "sock_stat",
          "now_ms", "tty_evidence", "tty_active", "getty_pids", "signal_process",
          "exe_of", "fd3_target", "uinput_present", "regular_file", "file_mode",
@@ -1389,7 +1389,7 @@ def test_smoke_syntax_and_pins():
                     'WRAPPER_PATH=${WRAPPER_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-wrapper}',
                     'PLANT_ROOTS=${PLANT_ROOTS:-"/mnt/data/apps /opt/apps"}', "SEAM_EXEC=${SEAM_EXEC:-}"):
         assert default in script
-    assert "20b74315dd9c0f077e3cbb7ed0354da5cb09b89e" in script
+    assert "de271d9f2605ff096d4cf2bc00b6e8c48ac4a118" in script
     assert "$ETC_DIR/albox-dispatch/spawn.table" in script
     assert "$ETC_DIR/albox-compositor/compositor-session.toml" in script
     assert "$ETC_DIR/" + "albox/spawn.table" not in script

@@ -5,9 +5,7 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 SRC_URI = "git://github.com/albox-project/albox-registry.git;protocol=https;branch=main \
            file://com.albox.system.registry.toml \
            file://com.albox.system.alboxregctl.toml"
-SRCREV = "a8d550140476a163a9bc6519a21360b8ea788d3d"
-SRCREV_albox-ipc = "7c6b16f751f3d85df135907db172adfd800efb09"
-SRCREV_FORMAT = "default_albox-ipc"
+SRCREV = "c4691681d1569e5e85449caef336e15761582407"
 S = "${WORKDIR}/git"
 
 inherit cargo pkgconfig cargo-update-recipe-crates useradd
