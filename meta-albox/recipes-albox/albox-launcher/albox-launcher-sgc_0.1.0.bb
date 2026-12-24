@@ -18,6 +18,19 @@ RDEPENDS:${PN} += "libinput libxkbcommon simple-graphics-controller"
 require albox-launcher-common.inc
 require albox-launcher-sgc-crates.inc
 
+# The SGC backend exists only in the sg-project Slint fork, so fetch the fork from
+# git and wire it in as a local path dependency.
+SRC_URI += "git://github.com/sg-project/slint.git;protocol=https;nobranch=1;name=slint;destsuffix=slint"
+SRCREV_slint = "6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+
+do_configure:append() {
+    sed -i \
+        -e 's#slint = { git = "https://github.com/sg-project/slint", rev = "6ad7b01768df168db6ae7d2ae76fcdae76db9200",#slint = { path = "../slint/api/rs/slint",#' \
+        -e 's#slint-build = { git = "https://github.com/sg-project/slint", rev = "6ad7b01768df168db6ae7d2ae76fcdae76db9200" }#slint-build = { path = "../slint/api/rs/build" }#' \
+        ${S}/Cargo.toml
+    sed -i '/^source = "git+https:\/\/github.com\/sg-project\/slint?/d' ${S}/Cargo.lock
+}
+
 python __anonymous() {
     pc = (d.getVar("PACKAGECONFIG") or "").split()
     renderers = [x for x in ("software", "femtovg") if x in pc]

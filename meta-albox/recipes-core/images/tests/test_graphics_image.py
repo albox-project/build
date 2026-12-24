@@ -379,7 +379,6 @@ def test_real_launcher_archive_and_install():
     assert "3f86458444775e54cb86745831e0a63559e4ab64" in recipe
     assert "file://app.toml" in recipe
     assert 'SRCREV_albox-ipc = "54ec144bbad3963bda885c8be28d2de11100377d"' in recipe
-    assert 'SRCREV_FORMAT = "albox-ipc_slint"' in recipe
     assert 'destsuffix=albox-launcher-${PV}/crates/albox-ipc' in crates
     assert 'path = "crates/albox-ipc"' in recipe
     assert manifest["id"] == "com.albox.app.launcher"
@@ -403,48 +402,76 @@ def test_real_launcher_archive_and_install():
         assert result.returncode == 0, result.stderr
         assert table.read_text() == "com.albox.app.launcher\t/usr/apps/com.albox.app.launcher/albox-launcher\n"
 
-def test_real_launcher_configure_strips_git_lock_sources(tmp_path):
-    import gzip
-    import io
+def configure_body(path):
+    match = re.search(r"^do_configure:append\(\) \{\n(.*?)^\}", path.read_text(), re.M | re.S)
+    assert match, path
+    return match.group(1)
+
+
+def test_real_launcher_uses_released_upstream_slint(tmp_path):
     import tarfile
 
     directory = ROOT / "meta-albox/recipes-albox/albox-launcher"
-    archive = directory / "files/albox-launcher-0.1.0.tar.gz"
-    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(archive.read_bytes()))) as tar:
-        cargo_toml_orig = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
-        cargo_lock_orig = tar.extractfile("albox-launcher-0.1.0/Cargo.lock").read().decode()
+    recipe = (directory / "albox-launcher_0.1.0.bb").read_text()
+    crates = (directory / "albox-launcher-crates.inc").read_text()
+    patch_name = "0001-build-use-the-released-upstream-Slint.patch"
+    assert f"file://{patch_name}" in recipe
+    for text in (recipe, crates, (directory / "albox-launcher-common.inc").read_text()):
+        assert "sg-project" not in text and "SRCREV_slint" not in text
 
-    (tmp_path / "Cargo.toml").write_text(cargo_toml_orig)
-    (tmp_path / "Cargo.lock").write_text(cargo_lock_orig)
-
-    def configure_body(path):
-        match = re.search(r"^do_configure:append\(\) \{\n(.*?)^\}", path.read_text(), re.M | re.S)
-        assert match, path
-        return match.group(1)
-
-    script = configure_body(directory / "albox-launcher-common.inc") + "\n" + configure_body(directory / "albox-launcher_0.1.0.bb")
-    env = dict(os.environ, S=str(tmp_path))
-    result = subprocess.run(["/bin/sh", "-ec", script], env=env, capture_output=True, text=True)
+    source = tmp_path / "albox-launcher-0.1.0"
+    source.mkdir()
+    with tarfile.open(directory / "files/albox-launcher-0.1.0.tar.gz") as tar:
+        for name in ("Cargo.toml", "Cargo.lock"):
+            (source / name).write_bytes(tar.extractfile(f"albox-launcher-0.1.0/{name}").read())
+    result = subprocess.run(["patch", "-p1", "--fuzz=0", "-i", str(directory / "files" / patch_name)],
+                            cwd=source, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    env = dict(os.environ, S=str(source))
+    result = subprocess.run(["/bin/sh", "-ec", configure_body(directory / "albox-launcher_0.1.0.bb")],
+                            env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 
-    cargo_toml_new = (tmp_path / "Cargo.toml").read_text()
-    cargo_lock_new = (tmp_path / "Cargo.lock").read_text()
-    assert 'albox-ipc = { path = "crates/albox-ipc" }' in cargo_toml_new
-    assert 'slint = { path = "../slint/api/rs/slint",' in cargo_toml_new
-    assert 'slint-build = { path = "../slint/api/rs/build" }' in cargo_toml_new
-    assert 'source = "git+' not in cargo_lock_new
+    cargo = tomllib.loads((source / "Cargo.toml").read_text())
+    slint = cargo["dependencies"]["slint"]
+    assert "git" not in slint and "path" not in slint
+    version = slint["version"].removeprefix("=")
+    assert cargo["build-dependencies"]["slint-build"] == f"={version}"
+    assert cargo["dependencies"]["albox-ipc"] == {"path": "crates/albox-ipc"}
+    assert "backend-sgc" not in cargo["features"]
 
-    orig_lines = cargo_lock_orig.splitlines()
-    new_lines = cargo_lock_new.splitlines()
-    expected_lines = [
-        line for line in orig_lines
-        if not (
-            line.startswith('source = "git+https://github.com/albox-project/albox-ipc?')
-            or line.startswith('source = "git+https://github.com/sg-project/slint?')
-        )
-    ]
-    assert len(new_lines) < len(orig_lines)
-    assert new_lines == expected_lines
+    # Cargo runs with --frozen: the recipe must fetch exactly the locked crates.
+    locked = {}
+    for package in tomllib.loads((source / "Cargo.lock").read_text())["package"]:
+        if "source" in package:
+            assert package["source"] == "registry+https://github.com/rust-lang/crates.io-index", package
+            locked[package["name"], package["version"]] = package["checksum"]
+        else:
+            assert package["name"] in ("albox-launcher", "albox-ipc"), package
+    assert ("slint", version) in locked
+    assert not any("sgc" in name for name, _ in locked)
+    assert set(re.findall(r"crate://crates\.io/([^/\s]+)/(\S+)", crates)) == set(locked)
+    sums = dict(re.findall(r'^SRC_URI\[(\S+)\.sha256sum\] = "([0-9a-f]{64})"', crates, re.M))
+    assert sums == {f"{name}-{ver}": checksum for (name, ver), checksum in locked.items()}
+
+
+def test_sgc_launcher_keeps_the_slint_fork(tmp_path):
+    recipe = ROOT / "meta-albox/recipes-albox/albox-launcher/albox-launcher-sgc_0.1.0.bb"
+    text = recipe.read_text()
+    rev = re.search(r'^SRCREV_slint = "([0-9a-f]{40})"', text, re.M).group(1)
+    assert "git://github.com/sg-project/slint.git;" in text
+    git = f'git = "https://github.com/sg-project/slint", rev = "{rev}"'
+    (tmp_path / "Cargo.toml").write_text(
+        f'[dependencies]\nslint = {{ {git}, default-features = false }}\n'
+        f'[build-dependencies]\nslint-build = {{ {git} }}\n')
+    (tmp_path / "Cargo.lock").write_text(f'source = "git+https://github.com/sg-project/slint?rev={rev}#{rev}"\n')
+    env = dict(os.environ, S=str(tmp_path))
+    result = subprocess.run(["/bin/sh", "-ec", configure_body(recipe)], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    cargo = tomllib.loads((tmp_path / "Cargo.toml").read_text())
+    assert cargo["dependencies"]["slint"]["path"] == "../slint/api/rs/slint"
+    assert cargo["build-dependencies"]["slint-build"] == {"path": "../slint/api/rs/build"}
+    assert (tmp_path / "Cargo.lock").read_text() == ""
 
 
 def test_simple_graphics_launcher_startup_remains_separate():
