@@ -75,6 +75,9 @@ EOF
       build_dir=$2
       command=$3
       shift 3
+      # devtool commits and adds git notes; the container has no identity.
+      git config --global user.name OpenEmbedded
+      git config --global user.email oe.patch@oe
       cd "$root"
       set +u
       . "$root/poky/oe-init-build-env" "$build_dir" >/dev/null
