@@ -32,7 +32,7 @@ and image overview is in [`README.md`](README.md).
 ## Distro and build defaults
 
 `meta-albox/conf/distro/albox.conf` defines Albox Linux 1.0, based on Poky, with
-musl, IPK packages, `INIT_MANAGER = "mdev-busybox"`, and
+musl, IPK packages, `INIT_MANAGER = "openrc"`, and
 `NO_RECOMMENDATIONS = "1"`. Yocto uses `PACKAGE_CLASSES = "package_ipk"` for
 rootfs assembly; the target package manager is `opkg` with a populated status
 database. The explicit `DISTRO_FEATURES` list is
