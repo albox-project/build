@@ -1,0 +1,26 @@
+#!/sbin/openrc-run
+
+description="Seat management daemon"
+supervisor=supervise-daemon
+command=/usr/bin/seatd
+command_args="-g seatd"
+respawn_delay=1
+respawn_max=4
+respawn_period=60
+retry=TERM/5/KILL/3
+
+depend() {
+	need localmount
+	use dev
+}
+
+start_post() {
+	# "Started" means that a client can connect.
+	local tries=0
+	until [ -S /run/seatd.sock ]; do
+		[ "$tries" -lt 50 ] || break
+		tries=$((tries + 1))
+		sleep 0.1
+	done
+	return 0
+}

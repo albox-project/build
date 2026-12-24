@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "board-debug.sh"
 DOC = ROOT / "docs" / "board-debug.md"
 C_TOOL = ROOT / "meta-albox/recipes-albox/albox-launcher-fixture/files/launcher-smoke-input.c"
-SUPERVISE = ROOT / "meta-albox/recipes-core/albox-session-init/files/albox-supervise"
 
 PINNED = [
     "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
@@ -144,7 +143,7 @@ class BoardDebugTest(unittest.TestCase):
         self.assertIn("chmod 0755 /run/albox-debug", cmd)
         for name, owner in [("compositor", "albox-sys"), ("dispatcher", "albox-sys"),
                             ("launcher", "albox"), ("spawn", "root"),
-                            ("supervise", "root"), ("keys", "root")]:
+                            ("keys", "root")]:
             f = f"/run/albox-debug/{name}.log"
             self.assertIn(f"touch {f} && chown {owner}:{owner} {f} && chmod 0600 {f}", cmd)
         self.assertNotIn("registry.log", cmd)
@@ -233,7 +232,6 @@ class BoardDebugTest(unittest.TestCase):
     def test_constants_match(self):
         doc = DOC.read_text()
         c = C_TOOL.read_text()
-        sh = SUPERVISE.read_text()
         def lines(text):
             return text.splitlines()
 
@@ -241,11 +239,6 @@ class BoardDebugTest(unittest.TestCase):
         self.assertIn('#define KEYS_LOG_DIR "/run/albox-debug"', lines(c))
         self.assertIn("#define KEYS_LOG_CAP 1048576u", lines(c))
         self.assertIn('" t_ms=%llu\\n",', c)
-        # albox-supervise: exact dir and both cap sites, each checked alone.
-        self.assertIn('DEBUG_DIR="$RUN_ROOT/albox-debug"', lines(sh))
-        self.assertIn("DEBUG_CAP=${ALBOX_SUPERVISE_DEBUG_CAP:-1048576}", lines(sh))
-        self.assertIn("    ''|*[!0-9]*) DEBUG_CAP=1048576 ;;", lines(sh))
-        self.assertIn('echo "DEBUG_LOG_CAP file=supervise cap=$DEBUG_CAP t_ms=$up_ms"', sh)
         # docs table cells, exact rows.
         self.assertIn("| DEBUG_DIR | `/run/albox-debug` |", lines(doc))
         self.assertIn("| Per-file cap | 1048576 bytes;", doc)
@@ -257,7 +250,7 @@ class BoardDebugTest(unittest.TestCase):
         script = SCRIPT.read_text()
         self.assertIn("DEBUG_DIR=/run/albox-debug\n", script)
         for tag in ("KEYS_", "COMPOSITOR_KEY_ROUTE", "COMPOSITOR_FOCUS", "DISPATCHER_OP",
-                    "DISPATCHER_APP_EXIT", "SPAWN_", "SUPERVISE_", "LAUNCHER_ANIM", "LAUNCHER_IDLE"):
+                    "DISPATCHER_APP_EXIT", "SPAWN_", "LAUNCHER_ANIM", "LAUNCHER_IDLE"):
             self.assertIn(tag, doc)
 
 

@@ -24,10 +24,12 @@ SOLOVOX_IMAGE_COMMON = ROOT / 'meta-solovox/recipes-core/images/solovox-z8pro-im
 SINGLE_CONF = ROOT / 'meta-solovox/recipes-kernel/linux/files/extlinux.conf'
 DUO_CONF = ROOT / 'meta-solovox/recipes-core/images/files/extlinux-duo.conf'
 GROW = ROOT / 'meta-solovox/recipes-core/grow-data/files/grow-data'
-INITTAB = ROOT / 'poky/meta/recipes-core/busybox/files/inittab'
+GROW_RECIPE = ROOT / 'meta-solovox/recipes-core/grow-data/grow-data_0.1.bb'
+ROOT_SERVICE = ROOT / 'meta-albox/recipes-init/openrc/files/root.initd'
+OPENRC_RUN = ROOT / 'meta-albox/recipes-init/openrc/tests/openrc_run.sh'
 UDHCPC_SCRIPT = ROOT / 'poky/meta/recipes-core/busybox/files/simple.script'
 FSTAB = ROOT / 'meta-solovox/recipes-core/base-files/files/fstab'
-DROPBEAR_PATCH = ROOT / 'meta-albox/recipes-core/dropbear/files/dropbear-overlay-guard'
+DROPBEAR_SERVICE = ROOT / 'meta-albox/recipes-core/dropbear/files/dropbear.initd'
 FSTAB = ROOT / 'meta-solovox/recipes-core/base-files/files/fstab'
 
 
@@ -332,7 +334,7 @@ def check_packaged_init(discover_mutation=None):
         assert '. /sbin/discover-root' in installed_init
         assert (path / 'sbin/discover-root').is_file(), 'discover-root missing from /sbin in D'
         assert 'FILES:${PN} = "${base_sbindir}/discover-root"' in discover_recipe
-        assert '/sbin/grow-data' in installed_init and 'ln -snf /etc/init.d/grow-data ${IMAGE_ROOTFS}/sbin/grow-data' in initramfs_recipe
+        assert '/sbin/grow-data' in installed_init and '${D}${base_sbindir}/grow-data' in GROW_RECIPE.read_text()
     print('PASS MP package: /init sources helpers and discover-root at their installed /sbin paths')
 
 
@@ -758,53 +760,49 @@ def check_factory_apps_wipe(mutation=None):
     print('PASS MP factory reset: albox-install apps and database are removed with data')
 
 
+def dropbear_service(path, mutation=None):
+    """The Dropbear service with its files below path; returns a function that runs it."""
+    source = DROPBEAR_SERVICE.read_text()
+    for name in ('/etc/default/dropbear', '/etc/albox-platform/boot-profile',
+                 '/proc/self/mountinfo', '/proc/mounts', '/run/dropbear'):
+        target = path / name[1:]
+        assert name in source, name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source = re.sub(r'(?<![\w/])' + re.escape(name) + r'(?=[\s"/;)]|$)', str(target), source, flags=re.M)
+    if mutation:
+        before, after = mutation
+        assert before in source
+        source = source.replace(before, after, 1)
+    service = path / 'dropbear.initd'
+    service.write_text(source)
+    stubs = path / 'stubs'
+    stubs.write_text('dropbearkey() {\n\twhile [ "$#" -gt 0 ]; do [ "$1" != -f ] || f=$2; shift; done\n'
+                     '\techo ssh-rsa-test-key > "$f"\n}\n')
+
+    def start():
+        return subprocess.run(['busybox', 'sh', str(OPENRC_RUN), str(service), 'start'],
+                              env={**os.environ, 'STUBS': str(stubs)},
+                              capture_output=True, text=True, timeout=5)
+    return start
+
+
 def check_dropbear_overlay_guard(mutation=None):
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
-        init_dir = path / 'init.d'
-        init_dir.mkdir()
-        shutil.copyfile(ROOT / 'poky/meta/recipes-core/dropbear/dropbear/init', init_dir / 'dropbear')
-        subprocess.run(['patch', '--batch', '-p0', '-i', str(DROPBEAR_PATCH)], cwd=init_dir,
-                       check=True, capture_output=True, text=True)
+        start = dropbear_service(path, mutation)
         etc = path / 'etc'
-        proc = path / 'proc/self'
-        bin_dir = path / 'bin'
-        for directory in (etc / 'default', etc / 'dropbear', etc / 'albox-platform', proc, bin_dir, path / 'var/run'):
-            directory.mkdir(parents=True, exist_ok=True)
+        (etc / 'dropbear').mkdir()
         (etc / 'albox-platform/boot-profile').write_text('dev\n')
         mounts = path / 'proc/mounts'
-        mountinfo = proc / 'mountinfo'
+        mountinfo = path / 'proc/self/mountinfo'
         mounts.write_text('overlay / overlay rw,relatime 0 0\n/dev/fake /mnt/data ext4 rw,nodev,nosuid 0 0\n')
         mountinfo.write_text('36 25 179:4 /identity/dropbear /etc/dropbear rw,relatime - ext4 /dev/fake rw\n')
         (etc / 'default/dropbear').write_text(f'DROPBEAR_RSAKEY_DIR={etc / "dropbear"}\n')
-        daemon_log = path / 'daemon.log'
-        (bin_dir / 'dropbear').write_text('#!/bin/sh\nexit 0\n')
-        (bin_dir / 'dropbear').chmod(0o755)
-        (bin_dir / 'dropbearkey').write_text('#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = -f ]; then f=$2; shift 2; else shift; fi; done\n: > "$f"\n')
-        (bin_dir / 'dropbearkey').chmod(0o755)
-        (bin_dir / 'start-stop-daemon').write_text(f'#!/bin/sh\necho "$*" >> {daemon_log}\nexit 0\n')
-        (bin_dir / 'start-stop-daemon').chmod(0o755)
-        init_script = init_dir / 'dropbear'
-        source = init_script.read_text()
-        source = source.replace('PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin',
-                                f'PATH={bin_dir}:/bin:/usr/bin')
-        source = source.replace('/etc/default/dropbear', str(etc / 'default/dropbear'))
-        source = source.replace('/etc/albox-platform/boot-profile', str(etc / 'albox-platform/boot-profile'))
-        source = source.replace('/proc/self/mountinfo', str(mountinfo)).replace('/proc/mounts', str(mounts))
-        source = source.replace('/usr/sbin/dropbear', str(bin_dir / 'dropbear'))
-        source = source.replace('/var/run/dropbear.pid', str(path / 'var/run/dropbear.pid'))
         run_dir = path / 'run/dropbear'
-        source = source.replace('/run/dropbear', str(run_dir))
-        if mutation:
-            before, after = mutation
-            assert before in source
-            source = source.replace(before, after, 1)
-        init_script.write_text(source)
-        init_script.chmod(0o755)
-        valid = subprocess.run([str(init_script), 'start'], capture_output=True, text=True, timeout=5)
         key = etc / 'dropbear/dropbear_rsa_host_key'
+        valid = start()
         assert valid.returncode == 0 and key.exists() and (key.stat().st_mode & 0o777) == 0o600, valid
-        assert daemon_log.exists() and ' -r ' in daemon_log.read_text()
+        assert f'run /usr/sbin/dropbear -r {key} -p 22' in valid.stdout, valid
 
         for case, mnt, info in (
             ('plain-ro', '/dev/fake / ext4 ro,relatime 0 0\n/dev/fake /mnt/data ext4 rw,nodev,nosuid 0 0\n', ''),
@@ -813,11 +811,10 @@ def check_dropbear_overlay_guard(mutation=None):
         ):
             mounts.write_text(mnt)
             mountinfo.write_text(info)
-            daemon_log.unlink(missing_ok=True)
             key.unlink(missing_ok=True)
-            refused = subprocess.run([str(init_script), 'start'], capture_output=True, text=True, timeout=5)
-            assert refused.returncode == 0 and 'Dropbear skipped: persistent identity unavailable' in refused.stderr, (case, refused)
-            assert not key.exists() and not daemon_log.exists(), case
+            refused = start()
+            assert refused.returncode != 0 and 'Dropbear skipped: persistent identity unavailable' in refused.stderr, (case, refused)
+            assert not key.exists() and 'run ' not in refused.stdout, case
 
         # Plain read-only ext4 root with a writable tmpfs /run: per-boot RAM key.
         plain = '/dev/fake / ext4 ro,relatime 0 0\ntmpfs /run tmpfs rw,nosuid 0 0\n'
@@ -825,29 +822,25 @@ def check_dropbear_overlay_guard(mutation=None):
         (etc / 'default/dropbear').write_text(f'DROPBEAR_RSAKEY_DIR={etc / "dropbear"}\nDROPBEAR_RSAKEY={key}\n')
         mounts.write_text(plain)
         mountinfo.write_text('')
-        for action in ('start', 'restart'):
-            daemon_log.unlink(missing_ok=True)
-            ram_key.unlink(missing_ok=True)
-            ran = subprocess.run([str(init_script), action], capture_output=True, text=True, timeout=5)
-            assert ran.returncode == 0, (action, ran)
-            assert ram_key.exists() and (ram_key.stat().st_mode & 0o777) == 0o600, (action, ran)
-            assert (run_dir.stat().st_mode & 0o777) == 0o700 and not key.exists(), action
-            assert f'-r {ram_key}' in daemon_log.read_text(), action
+        ran = start()
+        assert ran.returncode == 0, ran
+        assert ram_key.exists() and (ram_key.stat().st_mode & 0o777) == 0o600, ran
+        assert (run_dir.stat().st_mode & 0o777) == 0o700 and not key.exists()
+        assert f'-r {ram_key}' in ran.stdout, ran
         # Unsafe fallbacks never start the daemon or write a key.
         for case, mnt in (('ro-run', '/dev/fake / ext4 ro 0 0\ntmpfs /run tmpfs ro 0 0\n'),
                           ('partial-overlay', 'overlay / overlay rw 0 0\ntmpfs /run tmpfs rw 0 0\n')):
             mounts.write_text(mnt)
-            daemon_log.unlink(missing_ok=True)
             ram_key.unlink(missing_ok=True)
-            refused = subprocess.run([str(init_script), 'start'], capture_output=True, text=True, timeout=5)
-            assert refused.returncode == 0 and 'Dropbear skipped' in refused.stderr, (case, refused)
-            assert not ram_key.exists() and not key.exists() and not daemon_log.exists(), case
+            refused = start()
+            assert refused.returncode != 0 and 'Dropbear skipped' in refused.stderr, (case, refused)
+            assert not ram_key.exists() and not key.exists() and 'run ' not in refused.stdout, case
         mounts.write_text(plain)
         shutil.rmtree(run_dir)
         (path / 'elsewhere').mkdir()
         run_dir.symlink_to(path / 'elsewhere')
-        refused = subprocess.run([str(init_script), 'start'], capture_output=True, text=True, timeout=5)
-        assert refused.returncode == 0 and not list((path / 'elsewhere').iterdir()) and not daemon_log.exists(), refused
+        refused = start()
+        assert refused.returncode != 0 and not list((path / 'elsewhere').iterdir()) and 'run ' not in refused.stdout, refused
     if mutation is None:
         print('PASS Solovox Dropbear guard: persistent overlay; plain-ro RAM key; unsafe overlay refused')
 
@@ -875,21 +868,22 @@ def check_mount_present(source):
 
 
 def check_overlay_mount_rewrite(source):
-    # Run the shared image shell through its common fstab/inittab rewrite.
+    # Run the shared image shell through its OpenRC checks and fstab rewrite.
     body = source.split('albox_overlay_rootfs() {\n', 1)[1].split('\n}\n', 1)[0]
     body = body.split('\n\tinstall -d "$root/sbin"', 1)[0]
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
-        (root / 'etc').mkdir()
-        original_init = INITTAB.read_text()
+        (root / 'etc/init.d').mkdir(parents=True)
+        original_init = '::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n::wait:/sbin/openrc default\n'
         original_fstab = FSTAB.read_text()
         duo_fstab = original_fstab + 'LABEL=boot /boot ext4 defaults 0 2\n'
         script = 'bbfatal() { echo "$*" >&2; exit 90; }\nALBOX_ROOTFS_FSTYPE=ext4\nalbox_overlay_rootfs() {\n' + body + '\n}\nalbox_overlay_rootfs\n'
 
-        def run(layout, init_text=original_init, fstab_text=None):
+        def run(layout, init_text=original_init, fstab_text=None, service=ROOT_SERVICE.read_text()):
             if fstab_text is None:
                 fstab_text = duo_fstab if layout == 'duo' else original_fstab
             (root / 'etc/inittab').write_text(init_text)
+            (root / 'etc/init.d/root').write_text(service)
             (root / 'etc/fstab').write_text(fstab_text)
             result = subprocess.run(['/bin/sh', '-c', script], env={**os.environ, 'IMAGE_ROOTFS': str(root),
                                    'ALBOX_ROOTFS_LAYOUT': layout, 'ALBOX_OVERLAY_ENABLED': '1',
@@ -899,12 +893,7 @@ def check_overlay_mount_rewrite(source):
 
         result, inittab, fstab = run('duo')
         assert result.returncode == 0, result
-        for entry in ('proc proc /proc', 'sysfs sysfs /sys', 'devtmpfs devtmpfs /dev'):
-            assert '::sysinit:/bin/mount -t ' + entry not in inittab
-        for entry in ('::sysinit:/bin/mount -t devpts devpts /dev/pts',
-                      '::sysinit:/bin/mount -a', '::sysinit:/etc/init.d/rcS'):
-            assert entry in inittab
-        assert inittab.count('::sysinit:/sbin/albox-root-mount-policy') == 1
+        assert inittab == original_init
         assert fstab.count('LABEL=boot /boot ext4 defaults 0 2') == 1
         profile_file = root / 'etc/albox-platform/boot-profile'
         assert profile_file.exists() and profile_file.read_text() == 'dev\n'
@@ -919,14 +908,36 @@ def check_overlay_mount_rewrite(source):
 
         result, _, single_fstab = run('single')
         assert result.returncode == 0 and 'LABEL=boot /boot' not in single_fstab, result
-        ro_init = original_init.replace('mount -o remount,rw /', 'mount -o remount,ro /')
-        result, ro_inittab, _ = run('single', ro_init)
-        assert result.returncode == 0 and ro_inittab.count('::sysinit:/sbin/albox-root-mount-policy') == 1
-        for entry in ('::sysinit:/bin/mount -t proc proc /proc',
-                      '::sysinit:/bin/mount -t sysfs sysfs /sys',
-                      '::sysinit:/bin/mount -t devtmpfs devtmpfs /dev'):
-            result, _, _ = run('duo', original_init.replace(entry + '\n', ''))
-            assert result.returncode != 0 and 'mount anchor changed' in result.stderr, (entry, result)
+        # An image that boots another way, or whose root service remounts the overlay.
+        result, _, _ = run('duo', original_init.replace('openrc boot', 'other boot'))
+        assert result.returncode != 0 and 'does not boot with OpenRC' in result.stderr, result
+        result, _, _ = run('duo', service='#!/sbin/openrc-run\nstart() { mount -o remount,ro /; }\n')
+        assert result.returncode != 0 and 'root service changed' in result.stderr, result
+
+
+def check_root_service():
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp)
+        policy = path / 'albox-root-mount-policy'
+        service = path / 'root.initd'
+        service.write_text(ROOT_SERVICE.read_text().replace('/sbin/albox-root-mount-policy', str(policy)))
+        (path / 'stubs').write_text('mount() { echo "mount $*"; }\n')
+
+        def start(options):
+            return subprocess.run(['busybox', 'sh', str(OPENRC_RUN), str(service), 'start'],
+                                  env={**os.environ, 'STUBS': str(path / 'stubs'), 'FSTAB_ROOT_OPTIONS': options},
+                                  capture_output=True, text=True, timeout=5)
+
+        # errors=remount-ro is not the option "ro".
+        for options, mode in (('noatime,errors=remount-ro', 'rw'), ('ro,noatime', 'ro'), ('noatime,ro', 'ro')):
+            result = start(options)
+            assert result.returncode == 0 and result.stdout == f'mount -o remount,{mode} /\n', (options, result)
+        for status in (0, 1):
+            policy.write_text(f'#!/bin/sh\necho policy\nexit {status}\n')
+            policy.chmod(0o755)
+            result = start('noauto,ro')
+            assert result.returncode == status and result.stdout == 'policy\n', result
+    print('PASS root service: overlay policy when the image has one, else the mode in fstab')
 
 
 def check_profile_lower_id_separation():
@@ -954,16 +965,12 @@ def main():
     adapter = DISCOVER.read_text()
     append = APPEND.read_text()
     solovox_common = SOLOVOX_IMAGE_COMMON.read_text()
-    inittab = INITTAB.read_text()
     fstab = FSTAB.read_text()
     assert 'ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"' in recipe
     assert 'albox_overlay_rootfs' in common and 'ALBOX_BOOT_PROFILE' in common
-    assert '::sysinit:/bin/mount -a' in inittab
-    assert '::sysinit:/bin/mount -o remount,rw /' in inittab
-    assert '::sysinit:/bin/mount -a' in inittab and '::sysinit:/etc/init.d/rcS' in inittab
     assert 'noauto,ro' in common and 'defaults,noauto,nodev,nosuid' in common
     assert 'LABEL=rootfs / ext4' in fstab and 'LABEL=data /mnt/data ext4' in fstab
-    assert 'S06grow-data' in solovox_common and 'rm ${IMAGE_ROOTFS}/etc/rcS.d/S06grow-data' in solovox_common
+    assert '[ ! -e ${IMAGE_ROOTFS}/etc/init.d/grow-data ]' in solovox_common
     assert 'exec switch_root /merged /sbin/init' in init
     assert 'exec switch_root /oldroot /sbin/init' in init
     assert 'ro,noload' in init and 'rw,nodev,nosuid' in init
@@ -984,20 +991,21 @@ def main():
             assert 'INITRD /boot/albox-flash-initramfs.cpio.gz' in flash
             assert 'albox-overlay-initramfs' not in flash
     assert '--overlay-initramfs' in GROW.read_text() and 'refusing active overlay root' in GROW.read_text()
-    print('PASS overlay policy: single/duo anchors; mount-a and rcS keep overlay rw or plain ro')
+    print('PASS overlay policy: single/duo selectors boot the overlay initramfs')
 
     check_mount_present(init)
     mutation_killed('unreadable proc mounts guard', lambda: check_mount_present(
         init.replace('\t[ -r /proc/mounts ] || return 1\n', '', 1)))
     check_overlay_mount_rewrite(common)
+    check_root_service()
     check_profile_lower_id_separation()
-    mutation_killed('MP inittab mount anchor guard', lambda: check_overlay_mount_rewrite(
-        common.replace('\t\t[ "$(grep -Fxc "$entry" "$inittab")" -eq 1 ] || bbfatal "Overlay BusyBox mount anchor changed: $entry"\n', '', 1)))
-    mutation_killed('MP duplicate mount removal', lambda: check_overlay_mount_rewrite(
-        common.replace('\t\tsed -i ', '\t\t: # sed -i ', 1)))
+    mutation_killed('OpenRC inittab guard', lambda: check_overlay_mount_rewrite(
+        common.replace('|| bbfatal "Overlay image does not boot with OpenRC"', '|| :', 1)))
+    mutation_killed('overlay root service guard', lambda: check_overlay_mount_rewrite(
+        common.replace('|| bbfatal "Overlay root service changed"', '|| :', 1)))
     mutation_killed('shared profile installer', lambda: check_overlay_mount_rewrite(
         common.replace('printf \'%s\\n\' "${ALBOX_BOOT_PROFILE}" > "$profile" || bbfatal "Cannot write boot profile"', ':', 1)))
-    print('PASS MP mount rewrite: silent early proc probe, MP-only inittab and duo boot fstab guards')
+    print('PASS MP mount rewrite: silent early proc probe, OpenRC and duo boot fstab guards')
 
     overlay = 'overlay / overlay rw,relatime 0 0\n/dev/loop0 /mnt/albox-lower ext4 ro,relatime 0 0\n/dev/loop1 /mnt/data ext4 rw,nodev,nosuid 0 0\n'
     assert check_policy(overlay, 0) == ''
@@ -1126,9 +1134,9 @@ def main():
     check_dropbear_key_path()
     check_dropbear_overlay_guard()
     mutation_killed('Dropbear persistent identity guard', lambda: check_dropbear_overlay_guard(
-        ('! albox_persistent_identity_ready', 'false')))
+        ('! albox_select_host_key', 'false')))
     mutation_killed('Dropbear RAM key fallback', lambda: check_dropbear_overlay_guard(
-        ('    chmod 700 ', '    return 1; chmod 700 ')))
+        ('chmod 700 ', 'return 1; chmod 700 ')))
     mutation_killed('dropbear ro key-dir fallback', lambda: check_dropbear_key_path(mutation='ignore-ro'))
 
 
@@ -1214,58 +1222,33 @@ def check_resolv_conf(mutation=None):
 
 
 def check_dropbear_key_path(mutation=None):
-    dropbear_init = ROOT / 'poky/meta/recipes-core/dropbear/dropbear/init'
-    init_src = dropbear_init.read_text()
+    # No boot profile: the service takes the key directory from its settings.
     for ro_key_parent in (False, True):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            etc_default = root / 'etc/default'
+            start = dropbear_service(root)
             var_lib = root / 'var/lib'
-            bin_dir = root / 'bin'
-            for d in (etc_default, var_lib, bin_dir):
-                d.mkdir(parents=True)
+            var_lib.mkdir(parents=True)
             key_dir = var_lib / 'dropbear'
             key_file = key_dir / 'dropbear_rsa_host_key'
-            (etc_default / 'dropbear').write_text(
+            (root / 'etc/default/dropbear').write_text(
                 f'DROPBEAR_EXTRA_ARGS="-B"\nDROPBEAR_RSAKEY_DIR={key_dir}\n'
             )
-            daemon_log = root / 'daemon.log'
-            (bin_dir / 'dropbearkey').write_text(
-                '#!/bin/sh\n'
-                'f=""\n'
-                'while [ "$#" -gt 0 ]; do\n'
-                '  if [ "$1" = "-f" ]; then f="$2"; shift 2; continue; fi\n'
-                '  shift\n'
-                'done\n'
-                'printf "ssh-rsa-test-key\\n" > "$f"\n'
-            )
-            (bin_dir / 'dropbearkey').chmod(0o755)
-            (bin_dir / 'start-stop-daemon').write_text(
-                f'#!/bin/sh\nprintf "%s\\n" "$*" >> {daemon_log}\nexit 0\n'
-            )
-            (bin_dir / 'start-stop-daemon').chmod(0o755)
-            init_script = root / 'dropbear-init'
-            init_script.write_text(
-                init_src.replace('/etc/default/dropbear', str(etc_default / 'dropbear'))
-                .replace('/usr/sbin/dropbear', str(bin_dir / 'dropbearkey'))
-                .replace('PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin', f'PATH={bin_dir}:/bin:/usr/bin')
-            )
-            init_script.chmod(0o755)
             if ro_key_parent and mutation != 'ignore-ro':
                 var_lib.chmod(0o555)
             try:
-                res1 = subprocess.run([str(init_script), 'start'], capture_output=True, text=True, timeout=5)
+                first = start()
                 if not ro_key_parent:
-                    assert res1.returncode == 0, res1.stderr
+                    assert first.returncode == 0, first.stderr
                     assert key_file.is_file() and key_file.read_text() == 'ssh-rsa-test-key\n'
-                    assert f'-r {key_file}' in daemon_log.read_text()
+                    assert f'-r {key_file}' in first.stdout and '-B' in first.stdout
                     key_file.write_text('persisted-key\n')
-                    res2 = subprocess.run([str(init_script), 'start'], capture_output=True, text=True, timeout=5)
-                    assert res2.returncode == 0, res2.stderr
+                    second = start()
+                    assert second.returncode == 0, second.stderr
                     assert key_file.read_text() == 'persisted-key\n'
                 else:
-                    assert res1.returncode != 0, 'expected ro /var/lib fallback to fail'
-                    assert not daemon_log.exists(), 'daemon must not start when key generation fails'
+                    assert first.returncode != 0, 'expected ro /var/lib fallback to fail'
+                    assert 'run ' not in first.stdout, 'daemon must not start when key generation fails'
             finally:
                 var_lib.chmod(0o755)
     if mutation is None:
@@ -1290,7 +1273,7 @@ def check_rootfs_tarball(tar_path):
         profile = members.get('etc/albox-platform/boot-profile')
         assert profile is not None and tf.extractfile(profile).read().decode().strip() in ('mp', 'dev')
         if tf.extractfile(profile).read().decode().strip() == 'dev':
-            autostart = members.get('etc/rc5.d/S50dropbear')
+            autostart = members.get('etc/runlevels/default/dropbear')
             assert autostart is not None and autostart.issym(), autostart
         print(f'PASS MP rootfs {path.name}: tmpfs /tmp, boot profile, Dropbear autostart')
     print(f'PASS MP rootfs resolv.conf: {path.name} links /etc/resolv.conf -> /run/resolv.conf')

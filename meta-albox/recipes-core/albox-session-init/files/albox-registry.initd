@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+
+. /usr/libexec/albox/albox-service.sh
+
+description="Albox registry"
+command=/usr/bin/albox-registry
+command_args="serve --db /mnt/data/albox/registry/registry.db --bus $ALBOX_BUS"
+command_user=$ALBOX_USER
+# It waits up to 30 s for the bus before it exits.
+respawn_period=180
+
+depend() {
+	need albox-ipc-broker
+}
+
+start_pre() {
+	# Never create the database directory below an empty mount point.
+	mountinfo -q /mnt/data || return 0
+	# Apps (uid 1500) get no access; group albox-sys may only pass through.
+	checkpath -d -m 0710 -o root:albox-sys /mnt/data/albox
+	checkpath -d -m 0700 -o "$ALBOX_USER" /mnt/data/albox/registry
+}

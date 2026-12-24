@@ -1,7 +1,7 @@
 SUMMARY = "Albox TV-box launcher"
 
 SRC_URI = "git://git@github.com/sg-project/albox-launcher.git;protocol=ssh;branch=main;name=launcher;destsuffix=git \
-           file://albox-launcher"
+           file://albox-launcher.initd"
 SRCREV_launcher = "4746c711a227a42f44087fe9aed7675fa6ceb70e"
 SRCREV_FORMAT = "launcher_slint"
 
@@ -14,6 +14,10 @@ CARGO_BUILD_FLAGS:append = " --no-default-features"
 
 DEPENDS += "libinput libxkbcommon pkgconfig-native"
 RDEPENDS:${PN} += "libinput libxkbcommon simple-graphics-controller"
+
+inherit openrc
+OPENRC_SERVICES:${PN} = "albox-launcher"
+OPENRC_AUTO_ENABLE:${PN} = "enable"
 
 require albox-launcher-common.inc
 require albox-launcher-sgc-crates.inc
@@ -39,11 +43,7 @@ python __anonymous() {
 }
 
 do_install:append() {
-    install -D -m 0755 ${WORKDIR}/albox-launcher ${D}${sysconfdir}/init.d/albox-launcher
-    install -d ${D}${sysconfdir}/rc5.d
-    ln -s ../init.d/albox-launcher ${D}${sysconfdir}/rc5.d/S91albox-launcher
+    openrc_install_initd ${WORKDIR}/albox-launcher.initd
 }
 
 RCONFLICTS:${PN} = "albox-launcher"
-
-FILES:${PN} += "${sysconfdir}/init.d/albox-launcher ${sysconfdir}/rc5.d/S91albox-launcher"

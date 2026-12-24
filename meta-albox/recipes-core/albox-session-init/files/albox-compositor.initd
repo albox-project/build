@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+
+. /usr/libexec/albox/albox-service.sh
+
+description="Albox Wayland compositor"
+command=/usr/libexec/albox/albox-compositor-run
+command_user=$ALBOX_USER
+
+depend() {
+	need albox-ipc-broker seatd
+	use albox-debug-keys
+}
+
+start_pre() {
+	checkpath -d -m 0750 -o "$ALBOX_USER" /run/albox-compositor
+	# XDG_RUNTIME_DIR: the compositor requires mode 0700.
+	checkpath -d -m 0700 -o "$ALBOX_USER" /run/albox-xdg
+	# Left by the recovery chord.
+	rm -f /run/albox/stop
+}

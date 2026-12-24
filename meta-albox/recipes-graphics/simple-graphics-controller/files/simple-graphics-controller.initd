@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+
+description="Solovox display and input lease service"
+command=/usr/bin/simple-graphics-controller
+command_background=yes
+pidfile=/run/simple-graphics-controller.pid
+retry=TERM/10/KILL/5
+
+depend() {
+	need localmount
+	use dev
+	after ir-keytable
+}

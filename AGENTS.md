@@ -20,7 +20,7 @@ and image overview is in [`README.md`](README.md).
   `bitbake-mcp-init.sh`. `docker/Dockerfile` defines the Debian Bookworm host
   image `solovox-yocto-host:scarthgap`.
 - `poky/`, `meta-openembedded/`, `meta-raspberrypi/`, `meta-lts-mixins/`,
-  `meta-clang/`, and `meta-flutter/` are git submodules: `.gitmodules` holds
+  `meta-clang/`, `meta-flutter/`, and `meta-openrc/` are git submodules: `.gitmodules` holds
   their URLs and the gitlinks hold the exact commits used by the build.
   `scripts/setup-layers.sh` only initializes/updates them; it has no pin table.
   The repository root is also the BitBake build directory: `conf/`,
@@ -157,7 +157,7 @@ branch.
 - `simple-graphics-controller` is built from its pinned source and Cargo crate
   checksums using the pinned Scarthgap Rust layer in `meta-lts-mixins/`.
   It is included only in `albox-image-simple-graphics` for Solovox and started at
-  boot through its `/etc/rc5.d/S90simple-graphics-controller` link; it is not in
+  boot by its OpenRC service; it is not in
   `albox-image-graphics` and not in the Raspberry Pi image.
 - With `NO_RECOMMENDATIONS = "1"`, Raspberry Pi firmware packages are omitted.
   Accepting their license requires
@@ -199,29 +199,34 @@ Rows: T-numbers in the board.
   the coder. Each quick fix this session introduced the next defect.
 
 ### Boot and init
-- **Mount order in BusyBox `inittab`:** proc first, then sysfs, then
-  `remount,ro /`, devpts, `mount -a`. BusyBox `mount` reads `/proc/mounts`, so
-  any mount before proc prints "can't read /proc/mounts" and the root remount
-  fails. Only remove a sysinit mount line when the same mount is already
-  provided earlier by initramfs or by `fstab` in the final image, and assert
-  proc and sysfs are each mounted exactly once.
-- **`albox-image-graphics` starts the Albox session at boot** through
-  `/etc/init.d/albox-session {start|stop|restart}`. Never start
-  `/sbin/albox-supervise` by hand: that gives a second stack.
-- **No `devtmpfs` sysinit line** on this kernel: `CONFIG_DEVTMPFS_MOUNT=y`
-  already mounts it, so a second mount prints "Resource busy".
+- **OpenRC runs the services** (`INIT_MANAGER = "openrc"`), on top of BusyBox
+  init. `/etc/inittab` holds only OpenRC and the login prompts: no mounts and no
+  daemons there. `ALBOX_RUNLEVEL_*` in the `openrc` append is the complete list
+  of base services; every other service is enabled by its own package.
+- **A new daemon is a new service**: `<name>.initd` in its recipe, `inherit
+  openrc`, `OPENRC_SERVICES` and `OPENRC_AUTO_ENABLE`. Use
+  `supervisor=supervise-daemon` for restarts and set `retry` with a KILL, because
+  the default never kills a daemon that ignores TERM. Albox daemons source
+  `albox-service.sh` and `need albox-ipc-broker`.
+- **"Started" must mean ready.** OpenRC starts the services that `need` this one
+  as soon as it returns, so wait for the socket in `start_post`.
+- **Never `need net`.** A board without a cable or DHCP would lose the service.
+- **Do not enable OpenRC's own `root` service.** It remounts every `fstab` entry
+  and so turns the overlay root read-only; ours replaces it.
+- **`meta-openrc` appends are masked with `BBMASK`** in `albox.conf` where this
+  layer has its own. Check the mask when you update that layer.
 - **If `/sys` is not mounted, Mesa cannot read device info** and glmark2
   silently falls back to softpipe. Always check `mount | grep sysfs` before
   blaming the GPU driver.
 - **Panfrost is a module (`CONFIG_DRM_PANFROST=m`)** and nothing loaded it at
-  boot. Autoload through `/etc/modules-load.d/panfrost.conf` plus
-  `modutils-initscripts` (`S05modutils.sh`). `linux-solovox-bsp` does not
+  boot. The `mdev` service loads the modules of the devices it finds; the
+  `modules` service also reads `/etc/modules-load.d/`. `linux-solovox-bsp` does not
   support `KERNEL_MODULE_AUTOLOAD`.
 - **Hardware graphics proof means `GL_RENDERER: Mali-G31 (Panfrost)` and a
   score** (about 140 for `glmark2-es2-drm -b build`), never softpipe.
   `glmark2` is only in `albox-image-simple-graphics`. There
   `simple-graphics-controller` holds DRM master of `card0`, so stop it
-  (`/etc/init.d/simple-graphics-controller stop`), run glmark2, start it again.
+  (`rc-service simple-graphics-controller stop`), run glmark2, start it again.
 - **`albox-upgrade` rewrites only `LINUX`/`FDT`/`INITRD` lines that already
   exist in the target `extlinux` label.** MP images have an `INITRD` line, old
   non-MP images had none, so upgrading between them fails. This disappears once
@@ -233,13 +238,14 @@ Rows: T-numbers in the board.
 ### Shell scripts and services in images
 - **This image's BusyBox has no `install` applet.** Do not use `install` in
   scripts that run on the target. Use `mkdir -p`, `chmod`, `umask`.
-- **Never let a helper abort a service start.** `/etc/init.d/dropbear` runs
-  under `set -e`; a helper called as `$(helper)` that exits non-zero kills
-  Dropbear and SSH never comes up (`install: not found`). Key-path helpers
-  always fall back (for example `/run/dropbear`) and the service still starts.
+- **Never let a helper abort a service start.** A `start_pre` that returns
+  non-zero stops the start: one missing command in it and SSH never comes up
+  (`install: not found`). Key-path helpers always fall back (for example
+  `/run/dropbear`) and the service still starts.
 - **Tests must execute generated scripts**, under the image's BusyBox with a
   fake `/proc/mounts` and `/mnt/data`, for the present, missing and broken
-  cases. A test that only greps the generated text missed this bug.
+  cases. A test that only greps the generated text missed this bug. For a
+  service, use `meta-albox/recipes-init/openrc/tests/openrc_run.sh`.
 - **The root filesystem is read-only**, so `/run` is a tmpfs: anything written
   to `/run` is regenerated every boot (this is why the Dropbear host key
   changed each boot).

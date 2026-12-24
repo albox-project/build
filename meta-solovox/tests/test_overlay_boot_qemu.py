@@ -98,14 +98,10 @@ def prepare_root(root_device, layout):
     run('mount', '-t', 'ext4', '-o', 'rw', str(root_device), str(mountpoint))
     try:
         inittab = (mountpoint / 'etc/inittab').read_text()
-        assert inittab.count('::sysinit:/sbin/albox-root-mount-policy') == 1
-        assert inittab.count('::sysinit:/bin/mount -a') == 1
-        assert not any(
-            line.startswith('::sysinit:') and any(mount in line for mount in
-                ('mount -t proc proc /proc', 'mount -t sysfs sysfs /sys', 'mount -t devtmpfs devtmpfs /dev',
-                 'mount -o remount,ro /', 'mount -o remount,rw /'))
-            for line in inittab.splitlines())
-        (mountpoint / 'etc/inittab').write_text(inittab)
+        assert inittab.count('::sysinit:/sbin/openrc boot') == 1
+        # The root service runs the policy; nothing else may remount the root.
+        assert '/sbin/albox-root-mount-policy' in (mountpoint / 'etc/init.d/root').read_text()
+        assert 'mount' not in ''.join(line for line in inittab.splitlines() if line.startswith('::sysinit:'))
         profile = mountpoint / 'etc/albox-platform/boot-profile'
         assert profile.is_file() and not profile.is_symlink() and profile.read_text() == 'mp\n'
         fstab = mountpoint / 'etc/fstab'
@@ -128,9 +124,13 @@ def prepare_root(root_device, layout):
         slot_id = 'single' if layout == 'single' else ('B' if str(root_device).endswith('p3') else 'A')
         (mountpoint / 'etc/albox-platform/overlay-lower-id').write_text(
             slot_id + '-' + ('b' if slot_id == 'B' else 'a') * 64 + '\n')
-        (mountpoint / 'etc/rcS.d/S06grow-data').unlink(missing_ok=True)
-        for mdev_init in (mountpoint / 'etc/rcS.d').glob('*mdev*'):
-            mdev_init.unlink(missing_ok=True)
+        assert not (mountpoint / 'etc/init.d/grow-data').exists()
+        # Nothing that touches host devices, and no services beyond the base ones.
+        for service in ('sysinit/devfs', 'sysinit/mdev', 'boot/modules', 'boot/sysctl'):
+            (mountpoint / 'etc/runlevels' / service).unlink()
+        for service in (mountpoint / 'etc/runlevels/default').iterdir():
+            if service.name != 'local':
+                service.unlink()
         for entry in ('mnt/albox-lower', 'mnt/data', 'proof', 'var/lib/opkg', 'home', 'root', 'run'):
             (mountpoint / entry).mkdir(parents=True, exist_ok=True)
         resolv = mountpoint / 'etc/resolv.conf'
@@ -139,9 +139,10 @@ def prepare_root(root_device, layout):
         shutil.copy('/work/qemu-aarch64-static', mountpoint / 'qemu-aarch64-static')
         shutil.copy('/repo/meta-albox/recipes-core/images/files/albox-root-mount-policy',
                     mountpoint / 'sbin/albox-root-mount-policy')
-        rcs = mountpoint / 'etc/init.d/rcS'
-        rcs.write_text(rcs.read_text() + '\n# Test proof after the installed rcS loop finishes.\n'
-                       'echo OVERLAY_RCS_BEGIN >>/proc/1/fd/1\n'
+        # The local service runs this last, after every other service.
+        proof = mountpoint / 'etc/local.d/overlay-proof.start'
+        proof.write_text('#!/bin/sh\n'
+                       'echo OVERLAY_PROOF_BEGIN >>/proc/1/fd/1\n'
                        'if [ -L /etc/resolv.conf ] && [ "$(readlink /etc/resolv.conf)" = "/run/resolv.conf" ] && '
                        'echo "nameserver 1.1.1.1" > /etc/resolv.conf && grep -q "nameserver 1.1.1.1" /run/resolv.conf; then\n'
                        '    echo OVERLAY_RESOLV_OK >>/proc/1/fd/1\n'
@@ -154,7 +155,8 @@ def prepare_root(root_device, layout):
                        '  if [ -f /var/lib/opkg/rollback-marker ]; then\n'
                        '    echo OVERLAY_ROLLBACK_MARKER:$(cat /var/lib/opkg/rollback-marker) >>/proc/1/fd/1\n'
                        '  fi\n'
-                       'fi\necho OVERLAY_RCS_END >>/proc/1/fd/1\n')
+                       'fi\necho OVERLAY_PROOF_END >>/proc/1/fd/1\n')
+        proof.chmod(0o755)
     finally:
         run('umount', str(mountpoint))
 
@@ -254,7 +256,7 @@ def boot(layout, slot, expected_type, lower_device, reason=None, bootargs=''):
                                     '/bin/sh', '/work/runtime/init'],
                                    stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         for _ in range(300):
-            if 'OVERLAY_RCS_END' in log.read_text() or process.poll() is not None:
+            if 'OVERLAY_PROOF_END' in log.read_text() or process.poll() is not None:
                 break
             time.sleep(0.1)
         if process.poll() is None:
@@ -265,7 +267,7 @@ def boot(layout, slot, expected_type, lower_device, reason=None, bootargs=''):
             os.killpg(process.pid, signal.SIGKILL)
             process.wait(timeout=3)
     text = log.read_text()
-    assert 'OVERLAY_SWITCH_ROOT' in text and 'OVERLAY_RCS_BEGIN' in text and 'OVERLAY_RCS_END' in text, (layout, slot, text[:4000], text[-4000:])
+    assert 'OVERLAY_SWITCH_ROOT' in text and 'OVERLAY_PROOF_BEGIN' in text and 'OVERLAY_PROOF_END' in text, (layout, slot, text[:4000], text[-4000:])
     assert ' devtmpfs ' not in text, ('devtmpfs leaked into boot log', text[-4000:])
     assert_no_devtmpfs('after boot')
     if expected_type == 'overlay':
@@ -810,7 +812,7 @@ def inside(layout, slot, fallback_only=False):
                 finally:
                     run('umount', str(mountpoint))
                 print('PASS MP qemu: safe mode ro; factory reset removes user marker and stale upper', flush=True)
-            print(f'PASS MP qemu: {layout} {slot} /init, grow-data, BusyBox sysinit+rcS preserve overlay rw and opkg marker', flush=True)
+            print(f'PASS MP qemu: {layout} {slot} /init, grow-data, OpenRC preserve overlay rw and opkg marker', flush=True)
         if slot != 'B':
             fallback_cases(layout, root, data, disk)
     finally:
@@ -861,7 +863,7 @@ def main():
                 'sh', '-c', 'rm -rf /work/*')
             shutil.copy('/usr/bin/qemu-aarch64-static', SCRATCH / 'qemu-aarch64-static')
         if not fallback_only and cases == [('single', 'single'), ('duo', 'A'), ('duo', 'B')]:
-            print('PASS MP qemu: single/duo BusyBox sysinit+rcS preserve overlay rw and plain ext4 ro; fallback data absent')
+            print('PASS MP qemu: single/duo OpenRC preserve overlay rw and plain ext4 ro; fallback data absent')
     finally:
         run('docker', 'run', '--rm', '--user', '0', '-v', f'{SCRATCH}:/work', IMAGE,
             'sh', '-c', 'rm -rf /work/*')

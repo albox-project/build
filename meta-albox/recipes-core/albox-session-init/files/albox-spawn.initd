@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+
+. /usr/libexec/albox/albox-service.sh
+
+description="Albox app launcher daemon"
+command=/usr/bin/albox-spawn
+supervise_daemon_args="--oom-score-adj -500"
+
+depend() {
+	need albox-ipc-broker
+}
+
+start_pre() {
+	# Its socket directory must stay owned by root.
+	checkpath -d -m 0755 -o root:root /run/albox-spawn
+}

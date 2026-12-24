@@ -1,0 +1,44 @@
+#!/sbin/openrc-run
+
+description="Firewall rules from /etc/nftables.conf"
+description_reload="Load the rules again"
+extra_started_commands="reload"
+RULES=/etc/nftables.conf
+
+depend() {
+	need localmount
+	before networking
+}
+
+load_rules() {
+	local module
+	for module in nf_tables nft_ct nft_limit; do
+		if ! modprobe "$module"; then
+			eerror "failed to load $module"
+			return 1
+		fi
+	done
+	if ! nft -c -f "$RULES"; then
+		eerror "ruleset validation failed"
+		return 1
+	fi
+	if ! nft -f "$RULES"; then
+		eerror "ruleset load failed"
+		return 1
+	fi
+}
+
+start() {
+	ebegin "Loading the firewall rules"
+	load_rules
+	eend $?
+}
+
+reload() {
+	start
+}
+
+# Stopping keeps the rules, so the board is never left open.
+stop() {
+	return 0
+}

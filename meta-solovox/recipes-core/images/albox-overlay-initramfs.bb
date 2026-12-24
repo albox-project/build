@@ -18,5 +18,4 @@ albox_overlay_initramfs_skeleton() {
 	done
 	[ -e ${IMAGE_ROOTFS}/dev/console ] || mknod -m 0600 ${IMAGE_ROOTFS}/dev/console c 5 1
 	[ -e ${IMAGE_ROOTFS}/dev/null ] || mknod -m 0666 ${IMAGE_ROOTFS}/dev/null c 1 3
-	ln -snf /etc/init.d/grow-data ${IMAGE_ROOTFS}/sbin/grow-data
 }

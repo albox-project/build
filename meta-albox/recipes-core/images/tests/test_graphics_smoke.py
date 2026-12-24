@@ -21,7 +21,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[4]
 RECIPE_DIR = ROOT / "meta-albox/recipes-albox/albox-launcher-fixture"
 SCRIPT = Path(__file__).with_name("smoke_graphics_z8.sh")
-SUPERVISE = ROOT / "meta-albox/recipes-core/albox-session-init/files/albox-supervise"
+SERVICES = ROOT / "meta-albox/recipes-core/albox-session-init/files"
 RECIPE = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 BUSYBOX = shutil.which("busybox")
 needs_busybox = pytest.mark.skipif(BUSYBOX is None, reason="busybox not installed")
@@ -1266,7 +1266,7 @@ def run_smoke(tmp_path, mode="", env=None, stock=False, setup=None, tail=None, k
         WRAPPER_PATH=str(observer), PROBE_PATH=str(probe), INPUT_PATH=str(input_helper),
         FAKE_LAUNCHER_PATH=str(launcher_bin), FAKE_ALPHA_PATH=str(alpha), FAKE_SECOND_PATH=str(second),
         PLANT_ROOTS=f"{work}/plant1 {work}/plant2/apps",
-        EXPECTED_BUILD="build-1", EXPECTED_COMPOSITOR_HASH=PIN, SUPERVISOR_BIN=str(SUPERVISE), SUPERVISOR_CLIENT_WAIT_S="0.1", SUPERVISOR_WAIT_S="12000",
+        EXPECTED_BUILD="build-1", EXPECTED_COMPOSITOR_HASH=PIN,
         FAST_FAILURE_S="3", STUB_TIME_SCALE="5", FIXTURE_UP_S="20", REAP_WAIT_S="5", STOP_WAIT_S="5", PROBE_S="1", ROOT_PROBE_S="1",
         REASON_WAIT_S="5", NO_START_OBSERVE_S="5", CRASH_LOOP_OBSERVE_S="3", REAP_AFTER_KILL_S="5", CHORD_WAIT_S="5", CONFIRM_WAIT_S="5", INPUT_WAIT_S="5", ALBOX_REGISTRY_BUDGET_MS="300",
     )
@@ -1328,7 +1328,7 @@ SUCCESS_MARKERS = (
     "PUBLIC_SOCKET_OFF PASS", "SPAWN_DROP_PRIVS PASS", "LAUNCHER_FIRST_BUFFER PASS",
     "CLEAN_STOP PASS", "BOARD_UID_TABLE seatd=0 spawn=0",
     "LAUNCHER_BACKOFF_TIMING ms=", "LAUNCHER_BACKOFF PASS", "LAUNCHER_CRASH_LOOP_ERROR PASS",
-    "RECOVERY_SKIPPED chord+HDMI-tty1 (not tested)", "BROKER_UP PASS", "LAUNCHER_START PASS", "BROKER_DOWN_RECOVERY PASS", "REGISTRY_DOWN_ERROR PASS", "SUPERVISOR_GIVE_UP PASS", "COMPOSITOR_EXIT_TTY PASS", "GRAPHICS_SMOKE_OK build=build-1",
+    "RECOVERY_SKIPPED chord+HDMI-tty1 (not tested)", "BROKER_UP PASS", "LAUNCHER_START PASS", "BROKER_DOWN_RECOVERY PASS", "REGISTRY_DOWN_ERROR PASS", "COMPOSITOR_EXIT_TTY PASS", "GRAPHICS_SMOKE_OK build=build-1",
     "FIRST_FRAME_DELTA ms=", "MANAGED_LABEL_DENY PASS", "SPAWN_KILL_ON_DISCONNECT PASS", "APP_REAP PASS",
     "ALBOXREGCTL PASS", "REGISTRY_PERSISTENCE PASS", "NO_START_CYCLE PASS", "NO_FALLBACK_ERROR PASS", "MANIFEST_ONLY PASS",
     "DISPATCHER_APP_LIST com.albox.app.alpha-test com.albox.app.launcher com.albox.app.second-test",
@@ -1399,11 +1399,18 @@ def test_smoke_syntax_and_pins():
                            text=True, capture_output=True).stdout.splitlines()
     allowed = ("as_sys()", "as_app()", "proc_status()", "now_ms()", "for d in /proc/", "for fd in /proc/", "getty_pids()", '/proc/$pid/cmdline', "awk", "compositor_drm_fds()", "exe_of()", "fd3_target()")
     assert all(any(a in line for a in allowed) for line in seams), seams
-    # setup_runtime must create the runtime tree exactly as albox-supervise does.
+    # setup_runtime must create the runtime tree exactly as the services do.
     body = script.split("setup_runtime(){", 1)[1].split("\n}", 1)[0]
-    for line in SUPERVISE.read_text().splitlines():
-        if line.startswith(("mkdir -p \"$RUN_ROOT/albox\"", "chown ", "chmod ")) and "$RUN_ROOT" in line:
-            assert line in body, line
+    created = {}
+    for service in sorted(SERVICES.glob("*.initd")):
+        for mode, owner, name in re.findall(r'^\tcheckpath -d -m (\d+) -o (\S+) /run/(\S+)$', service.read_text(), re.M):
+            created[name] = (mode, "albox-sys:albox-sys" if owner == '"$ALBOX_USER"' else owner)
+    del created["albox-xdg"]
+    assert sorted(created) == ["albox", "albox-compositor", "albox-dispatcher", "albox-spawn"]
+    commands = [line.strip() for line in re.split(r"[;\n]", body)]
+    for name, (mode, owner) in created.items():
+        for command, value in (("chmod", mode), ("chown", owner)):
+            assert any(c.startswith(f"{command} {value} ") and f'"$RUN_ROOT/{name}"' in c for c in commands), (name, command, value)
     if shutil.which("shellcheck"):
         subprocess.run(["shellcheck", "-s", "sh", str(SCRIPT)], check=True)
     else:
@@ -1575,7 +1582,7 @@ def test_smoke_opt_in_human_recovery(tmp_path):
     result = run_smoke(tmp_path, env={"STUB_TIME_SCALE": "3", "SKIP_HUMAN_RECOVERY": "0"})
     assert result.returncode == 0, result.stdout + result.stderr
     for marker in ("BROKER_UP PASS", "ALBOXREGCTL PASS", "BROKER_DOWN_RECOVERY PASS",
-                   "REGISTRY_DOWN_ERROR PASS", "SUPERVISOR_GIVE_UP PASS", "COMPOSITOR_EXIT_TTY PASS",
+                   "REGISTRY_DOWN_ERROR PASS", "COMPOSITOR_EXIT_TTY PASS",
                    "RECOVERY_STOP_FLAG PASS", "RECOVERY_TTY PASS", "CLEAN_STOP PASS"):
         assert result.stdout.count(marker) == 1, (marker, result.stdout)
     assert "RECOVERY_SKIPPED" not in result.stdout
@@ -1780,8 +1787,11 @@ def runtime_dir(work):
     (work / "run/albox").mkdir()
 
 
-def supervisor(work):
-    (work / "etc/inittab").write_text("::respawn:/sbin/albox-supervise\n")
+def session_started(work):
+    (work / "run/openrc/started").mkdir(parents=True)
+    # OpenRC links to the service script.
+    (work / "etc/init.d/albox-ipc-broker").touch()
+    (work / "run/openrc/started/albox-ipc-broker").symlink_to(work / "etc/init.d/albox-ipc-broker")
 
 
 def no_table_line(work):
@@ -1884,7 +1894,7 @@ PREFLIGHT = [
     ("hash_mismatch", "", {"EXPECTED_COMPOSITOR_HASH": "0" * 40}, None, "compositor hash does not match recipe pin"),
     ("uid_mismatch", "uid_mismatch", {}, None, "session user uid mismatch"),
     ("running_proc", "running_proc", {}, None, "already running: albox-compositor"),
-    ("supervisor_enabled", "", {}, supervisor, "session supervisor is enabled; refuse to race init"),
+    ("session_started", "", {}, session_started, "session services are started; refuse to race OpenRC"),
     ("runtime_dir_exists", "", {}, runtime_dir, ("runtime path already exists: ", "/albox")),
     ("spawn_table_missing", "", {}, no_table_line, "spawn.table launcher entry missing"),
     ("plant_exists", "", {}, plant, ("plant path already exists: ", "/plant1/evil")),
@@ -2067,10 +2077,6 @@ NEW_FAULTS = [
     ("fixture_survives", CORE + "; check_registry_down", "launcher survived dispatcher stop", {}),
     ("other_service_die", CORE + "; check_compositor_exit", "other services died after compositor exit", {}),
     ("no_content_after_restart", CORE + "; check_compositor_exit", "compositor restart content missing", {"FIXTURE_UP_S":"2"}),
-    ("supervisor_fifth_timeout", CORE + "; check_supervisor_give_up", "supervisor fifth restart timed out", {"SUPERVISOR_WAIT_S":"1500"}),
-    ("supervisor_sixth", CORE + "; check_supervisor_give_up", "supervisor restart count mismatch: albox-ipc-broker", {}),
-    ("supervisor_missing_pid", CORE + "; check_supervisor_give_up", "supervisor stub pid missing: seatd", {}),
-    ("supervisor_stub_hang", CORE + "; check_supervisor_give_up", "supervisor did not finish after owned stub stop", {"STOP_WAIT_S":"1"}),
     ("bad_acl", CORE + "; check_alboxregctl", "alboxregctl private ACL failed", {}),
     ("json_corrupt", CORE + "; check_alboxregctl", "alboxregctl json failed", {}),
     ("list_corrupt", CORE + "; check_alboxregctl", "alboxregctl list failed", {}),
@@ -2096,31 +2102,6 @@ NEW_FAULTS = [
 @pytest.mark.parametrize("mode,tail,message,env", NEW_FAULTS, ids=[r[0] for r in NEW_FAULTS])
 def test_new_failure_rows(tmp_path, mode, tail, message, env):
     assert_fails(run_smoke(tmp_path, mode, env=env, tail=tail), message)
-
-
-def _spy_setup(work):
-    (work / "debug-capable").write_text("")
-    spy = work / "spy-helper"
-    spy.write_text(f"#!/bin/sh\necho ran > {work}/spy-ran\nexec sleep 60\n")
-    spy.chmod(0o755)
-
-
-@needs_busybox
-def test_supervisor_stage_ignores_debug_marker(tmp_path):
-    # An outer debug marker plus a spy key helper stand in for the board's live
-    # /etc/albox/debug-capable. The isolated stage must override the marker, so
-    # the real albox-supervise never starts the helper.
-    result = run_smoke(tmp_path, tail=CORE + "; check_supervisor_give_up", setup=_spy_setup,
-                       env={"ALBOX_SUPERVISE_DEBUG_MARKER": "@WORK@/debug-capable",
-                            "ALBOX_SUPERVISE_KEYS_HELPER": "@WORK@/spy-helper"})
-    work = tmp_path / "w"
-    assert "SUPERVISOR_GIVE_UP PASS" in result.stdout, result.stdout + result.stderr
-    assert not (work / "spy-ran").exists()
-    assert not list(work.glob("run/graphics-smoke-*/supervisor/run/albox-debug-keys"))
-
-
-def test_supervisor_stage_source_overrides_debug_marker():
-    assert 'ALBOX_SUPERVISE_DEBUG_MARKER=$isolate/' in SCRIPT.read_text()
 
 
 LAUNCHER_ROWS = [
@@ -2524,11 +2505,7 @@ def test_every_refusal_has_row():
     rows = [r[2] for r in NEW_FAULTS] + [r[1] for r in LAUNCHER_ROWS] + ["scratch spawn table rewrite failed", "dispatcher stop was refused", "dispatcher probe timed out: $*", "dispatcher probe failed: $*", "dispatcher probe timed out: activate com.albox.app.second-test", "dispatcher probe failed: activate com.albox.app.second-test", "dispatcher activate timed out: com.albox.app.second-test"] + [r[-1] for r in C2_ROWS] + [r[2] for r in FAILURES] + [r[-1] for r in C3_ROWS] + [p[4] for p in PREFLIGHT] + [p[4] for p in PERMISSION] + [r[1] for r in STOCK_ROWS] + [x[2] for x in PERSISTENCE_FAILURES] + NEW_DEFENSIVE + [FIXTURE_RUNNING, "registry get succeeded without service", "corrupt registry bytes changed", "obsolete service socket present", "registry value changed without dispatcher", "unexpected production stop flag", "survived broker exit", "exited zero after broker loss", "compositor DRM fd remains after exit", "invalid SKIP_HUMAN_RECOVERY switch", "compositor not alive before SIGKILL"] + [r[1] for r in UINPUT_HOLD_ROWS]
     texts = ["\0".join((r,) if isinstance(r, str) else r) for r in rows]
     unmatched = [t for t, frags in refusal_fragments() if frags and not any(all(f in x for f in frags) for x in texts)]
-    # A supervisor returned nonzero with all owned children gone, or returned
-    # zero while retaining an owned live stub, cannot be produced by its real
-    # wait/exit contract. Keep these defensive refusals as explicit exceptions.
-    uninjectable = {"supervisor exit nonzero", "supervisor stub leaked: $n"}
-    assert set(unmatched) <= uninjectable, unmatched
+    assert not unmatched, unmatched
 
 
 def test_debug_keys_device_is_invisible_to_the_smoke_input_pattern() -> None:
@@ -2551,5 +2528,3 @@ def test_debug_capable_marker_only_in_smoke_tools_package() -> None:
     assert "/etc/albox/debug-capable" in files_line.split()
     pullers = [p.name for p in recipes if "albox-launcher-smoke-tools" in p.read_text() and p != RECIPE_DIR / "albox-launcher-fixture_0.1.0.bb"]
     assert pullers == ["albox-image-graphics.bb"]
-    supervise = SUPERVISE.read_text()
-    assert "/etc/albox/debug-capable" in supervise

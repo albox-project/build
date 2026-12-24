@@ -1,0 +1,33 @@
+#!/sbin/openrc-run
+# Every other Albox service needs this one, so it starts first and stops last.
+
+. /usr/libexec/albox/albox-service.sh
+
+description="Albox IPC broker"
+command=/usr/bin/albox-ipc-broker
+command_args="--socket $ALBOX_BUS --identity-dir /etc/albox-ipc-broker/identity.d"
+command_user=$ALBOX_USER
+
+depend() {
+	need localmount
+}
+
+start_pre() {
+	checkpath -d -m 0751 -o "$ALBOX_USER" /run/albox
+	rm -f "$ALBOX_BUS"
+}
+
+# The services that need the broker start after this returns, so return only
+# once the bus exists.
+start_post() {
+	local tries=0
+	until [ -S "$ALBOX_BUS" ]; do
+		if [ "$tries" -ge 100 ]; then
+			eerror "no socket $ALBOX_BUS after 10 s"
+			supervise_stop
+			return 1
+		fi
+		tries=$((tries + 1))
+		sleep 0.1
+	done
+}

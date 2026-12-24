@@ -105,10 +105,11 @@ preflight(){
  [ "$(grep -cxF "$(printf '%s\t%s' "$SECOND_ID" "$SECOND_PATH")" "$table")" = 1 ] || fail 'spawn.table second entry missing'
  ! grep -qF "$WRAPPER_PATH" "$table" || fail 'smoke observer in production spawn.table'
  [ -r "$ETC_DIR/albox-compositor/compositor-session.toml" ] || fail 'session compositor config missing'
- grep -q albox-supervise "$ETC_DIR/inittab" 2>/dev/null && fail 'session supervisor is enabled; refuse to race init'
+ # Every session service needs the broker, so this covers all of them.
+ [ ! -e "$RUN_ROOT/openrc/started/albox-ipc-broker" ] || fail 'session services are started; refuse to race OpenRC'
  [ -z "$(fixture_pids)" ] || fail 'launcher already running'
  [ -z "$(app_pids "$SECOND_PATH")" ] || fail 'second test app already running'
- for p in albox-supervise albox-compositor albox-dispatcher albox-ipc-broker albox-registry albox-spawn simple-graphics-controller; do pidof "$p" >/dev/null 2>&1 && fail "already running: $p"; done
+ for p in albox-compositor albox-dispatcher albox-ipc-broker albox-registry albox-spawn simple-graphics-controller; do pidof "$p" >/dev/null 2>&1 && fail "already running: $p"; done
  for p in albox albox-compositor albox-dispatcher albox-spawn; do [ ! -e "$RUN_ROOT/$p" ] || fail "runtime path already exists: $RUN_ROOT/$p"; done
  for root in $PLANT_ROOTS; do
   [ ! -e "$root/evil" ] || fail "plant path already exists: $root/evil"
@@ -765,44 +766,6 @@ check_registry_down(){
  report 'REGISTRY_DOWN_ERROR PASS'
  restore_launcher registry_down
 }
-# Isolate the real supervisor and its short-lived stub daemons from live /run.
-check_supervisor_give_up(){
- isolate=$RUN_DIR/supervisor; mkdir -p "$isolate/run" "$isolate/bin" "$isolate/data"
- : > "$isolate/mounts"
- for n in albox-ipc-broker albox-registry albox-dispatcher; do
-  printf '#!/bin/sh\necho $$ > %s/%s.pid\n[ "${STUB_MODE:-}" = supervisor_fifth_timeout ] && [ "$(wc -l < %s/%s.starts)" = 4 ] && exit 1\necho start >> %s/%s.starts\n[ "${STUB_MODE:-}" = supervisor_sixth ] && [ "$(wc -l < %s/%s.starts)" = 5 ] && echo start >> %s/%s.starts\n[ %s = albox-ipc-broker ] || { sleep %s & child=$!; trap "kill $child 2>/dev/null; wait $child 2>/dev/null" TERM; wait $child 2>/dev/null || :; }\nexit 1\n' "$isolate" "$n" "$isolate" "$n" "$isolate" "$n" "$isolate" "$n" "$isolate" "$n" "$n" "${SUPERVISOR_CLIENT_WAIT_S:-10}" > "$isolate/bin/$n"
-  chmod 0755 "$isolate/bin/$n"
- done
- for n in seatd albox-compositor albox-spawn; do
-  printf '#!/bin/sh\n[ "${STUB_MODE:-}" = supervisor_missing_pid ] && [ %s = seatd ] && exit 1\necho $$ > %s/%s.pid\n[ "${STUB_MODE:-}" = supervisor_stub_hang ] && [ %s = seatd ] && trap "" TERM\nexec sleep 60\n' "$n" "$isolate" "$n" "$n" > "$isolate/bin/$n"
-  chmod 0755 "$isolate/bin/$n"
- done
- # The production supervisor runs su; an isolated PATH stub only redirects
- # those three fixed daemon invocations without changing the host's accounts.
- printf '#!/bin/sh\nwhile [ "$1" != -c ]; do shift; done; shift; exec sh -c "$1"\n' > "$isolate/bin/su"
- printf '#!/bin/sh\nexit 0\n' > "$isolate/bin/chown"
- chmod 0755 "$isolate/bin/su" "$isolate/bin/chown"
- start_daemon supervisor as_root env "PATH=$isolate/bin:$PATH" "ALBOX_SUPERVISE_RUN_ROOT=$isolate/run" "ALBOX_SUPERVISE_BIN_DIR=$isolate/bin" "ALBOX_SUPERVISE_DATA_ROOT=$isolate/data" "ALBOX_SUPERVISE_PROC_MOUNTS=$isolate/mounts" "ALBOX_SUPERVISE_DEBUG_MARKER=$isolate/no-debug-capable" sh "${SUPERVISOR_BIN:-/sbin/albox-supervise}"
- deadline=$(( $(awk '{printf "%.0f",$1*1000}' /proc/uptime)+${SUPERVISOR_WAIT_S:-65000} ))
- while [ "$(count_in '^start$' "$isolate/albox-ipc-broker.starts")" -lt 5 ] || [ "$(count_in '^start$' "$isolate/albox-registry.starts")" -lt 5 ] || [ "$(count_in '^start$' "$isolate/albox-dispatcher.starts")" -lt 5 ]; do
-  if [ "$(awk '{printf "%.0f",$1*1000}' /proc/uptime)" -ge "$deadline" ]; then note "DIAG supervisor pid=$supervisor_PID alive=$(is_alive "$supervisor_PID" && echo yes || echo no) bin=${SUPERVISOR_BIN:-/sbin/albox-supervise}"; note "DIAG supervisor counts broker=$(count_in start "$isolate/albox-ipc-broker.starts") registry=$(count_in start "$isolate/albox-registry.starts") dispatcher=$(count_in start "$isolate/albox-dispatcher.starts")"; tail -n 10 "$RUN_DIR/supervisor.log"; fail 'supervisor fifth restart timed out'; fi; sleep .1
- done
- sleep 2
- for n in albox-ipc-broker albox-registry albox-dispatcher; do
-  [ "$(count_in '^start$' "$isolate/$n.starts")" = 5 ] || fail "supervisor restart count mismatch: $n"
- done
- mkdir -p "$isolate/run/albox"; : > "$isolate/run/albox/stop"
- for n in seatd albox-compositor albox-spawn albox-registry albox-dispatcher albox-ipc-broker; do
-  [ -r "$isolate/$n.pid" ] || fail "supervisor stub pid missing: $n"
-  pid=$(cat "$isolate/$n.pid"); is_alive "$pid" && signal_process TERM "$pid" || :
- done
- wait_until_gone "$supervisor_PID" "$STOP_WAIT_S"
- is_alive "$supervisor_PID" && fail 'supervisor did not finish after owned stub stop'
- rc=0; wait "$supervisor_PID" 2>/dev/null || rc=$?; supervisor_PID=
- [ "$rc" = 0 ] || fail 'supervisor exit nonzero'
- for n in seatd albox-compositor albox-spawn albox-registry albox-dispatcher albox-ipc-broker; do pid=$(cat "$isolate/$n.pid"); is_alive "$pid" && fail "supervisor stub leaked: $n"; done
- report 'SUPERVISOR_GIVE_UP PASS'
-}
 check_compositor_exit(){
  old_compositor=$compositor_PID
  is_alive "$old_compositor" || fail 'compositor not alive before SIGKILL'
@@ -847,12 +810,7 @@ check_clean_stop(){
 cleanup(){
  status=$?; trap - EXIT INT TERM
  if [ -n "${LOCK_PID:-}" ]; then kill_daemon "$LOCK_PID"; fi
- for n in input probe probe_app probe_root supervisor dispatcher registry broker compositor spawn seatd; do kill_daemon "$n"; done
- if [ "${isolate:-}" = "$RUN_DIR/supervisor" ] && [ -d "$isolate" ]; then
-  for n in seatd albox-compositor albox-spawn albox-registry albox-dispatcher albox-ipc-broker; do
-   if [ -r "$isolate/$n.pid" ]; then pid=$(cat "$isolate/$n.pid"); is_alive "$pid" && signal_process KILL "$pid" || :; fi
-  done
- fi
+ for n in input probe probe_app probe_root dispatcher registry broker compositor spawn seatd; do kill_daemon "$n"; done
   if [ "$STACK_STARTED" = 1 ]; then for p in $(fixture_pids) $(app_pids "$SECOND_PATH") $(app_pids "$ALPHA_PATH") $(plant_pids); do kill_daemon "$p"; done; fi
  remove_plants || :
  if [ "$RUNTIME_CREATED" = 1 ]; then rm -rf "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher" "$RUN_ROOT/albox-spawn"; fi
@@ -864,7 +822,7 @@ run_phases(){
  check_build; preflight; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; : > "$DETAILS"; detail "SEATD_STOCK_WAS_RUNNING=$SEATD_STOCK_WAS_RUNNING"
  setup_runtime; start_stack; check_uids; check_sockets; check_public_socket_off; check_fixture_up "$CONTENT_START_OFFSET"
  check_dispatcher_tiles_and_launch; restore_normal
- check_label_deny; check_spawn_kill_on_disconnect; check_backoff; check_registry_persistence; check_no_start_cycle; check_no_fallback; check_manifest_only; restore_normal; check_broker_down; check_registry_down; check_supervisor_give_up; check_compositor_exit
+ check_label_deny; check_spawn_kill_on_disconnect; check_backoff; check_registry_persistence; check_no_start_cycle; check_no_fallback; check_manifest_only; restore_normal; check_broker_down; check_registry_down; check_compositor_exit
  if [ "${SKIP_HUMAN_RECOVERY:-1}" = 1 ]; then note 'RECOVERY_SKIPPED chord+HDMI-tty1 (not tested)'; elif [ "$SKIP_HUMAN_RECOVERY" = 0 ]; then check_recovery; kill_daemon dispatcher; else fail 'invalid SKIP_HUMAN_RECOVERY switch'; fi
  check_clean_stop
  note "GRAPHICS_SMOKE_OK build=$EXPECTED_BUILD"; exit 0

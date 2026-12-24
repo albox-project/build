@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+
+description="Network interfaces from /etc/network/interfaces"
+
+depend() {
+	need localmount
+	after modules
+	provide net
+}
+
+start() {
+	ebegin "Starting network interfaces"
+	# No cable or no DHCP answer must not fail the services that use the network.
+	ifup -a || ewarn "not every interface came up"
+	eend 0
+}
+
+stop() {
+	ebegin "Stopping network interfaces"
+	ifdown -a
+	eend $?
+}

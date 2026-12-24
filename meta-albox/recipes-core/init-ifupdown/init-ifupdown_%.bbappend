@@ -1,8 +1,11 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
-do_install:append() {
-	install -d ${D}${sysconfdir}/rcS.d
-	ln -snf ../init.d/networking ${D}${sysconfdir}/rcS.d/S40networking
-}
+SRC_URI += "file://networking.initd"
 
-FILES:${PN} += "${sysconfdir}/rcS.d/S40networking"
+inherit openrc
+OPENRC_SERVICES:${PN} = "networking"
+OPENRC_AUTO_ENABLE:${PN} = "enable"
+
+do_install:append() {
+	openrc_install_initd ${WORKDIR}/networking.initd
+}

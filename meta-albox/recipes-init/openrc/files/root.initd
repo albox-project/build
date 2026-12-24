@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+# Replaces OpenRC's own root service, which remounts every fstab entry and so
+# would turn the writable overlay root read-only.
+
+description="Bring the root filesystem to the mode the image asks for"
+
+depend() {
+	after clock
+}
+
+start() {
+	if [ -x /sbin/albox-root-mount-policy ]; then
+		ebegin "Checking the overlay root"
+		/sbin/albox-root-mount-policy
+		eend $?
+		return
+	fi
+	local mode=rw
+	case ",$(fstabinfo -o /)," in
+		*,ro,*) mode=ro ;;
+	esac
+	ebegin "Remounting the root filesystem $mode"
+	mount -o remount,$mode /
+	eend $?
+}

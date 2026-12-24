@@ -22,3 +22,7 @@
 	path = meta-flutter
 	url = https://github.com/meta-flutter/meta-flutter.git
 	ignore = dirty
+[submodule "meta-openrc"]
+	path = meta-openrc
+	url = https://github.com/jsbronder/meta-openrc.git
+	ignore = dirty

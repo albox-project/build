@@ -728,3 +728,34 @@ def test_debug_capable_marker_packaging() -> None:
     assert "albox-launcher-smoke-tools" not in essential.read_text()
     for image in LAYER.rglob("albox-image-essential*"):
         assert "albox-launcher-smoke-tools" not in image.read_text()
+
+
+def test_debug_keys_service_is_ready_before_the_compositor(tmp_path: Path) -> None:
+    recipe = RECIPE.read_text()
+    assert 'OPENRC_SERVICES:albox-launcher-smoke-tools = "albox-debug-keys"' in recipe
+    keys = tmp_path / "albox-debug-keys"
+    service = tmp_path / "albox-debug-keys.initd"
+    source = (RECIPE_DIR / "files/albox-debug-keys.initd").read_text()
+    service.write_text(source.replace("/run/albox-debug-keys", str(keys)))
+    stubs = tmp_path / "stubs"
+    waits = tmp_path / "waits"
+    keys.mkdir()
+    (keys / "ready").touch()  # left by an earlier run
+
+    def start(sleep: str) -> subprocess.CompletedProcess:
+        waits.write_text("")
+        stubs.write_text(f"sleep() {{ echo wait >> '{waits}'; {sleep}; }}\n")
+        return subprocess.run(
+            ["busybox", "sh", str(LAYER / "recipes-init/openrc/tests/openrc_run.sh"), str(service), "start"],
+            env={"PATH": "/usr/bin:/bin", "STUBS": str(stubs)}, capture_output=True, text=True, timeout=30)
+
+    result = start(f"touch '{keys}/ready'")
+    assert result.returncode == 0, result.stderr
+    assert f"run /usr/apps/com.albox.app.launcher/launcher-smoke-input --serve {keys}/keys.fifo" in result.stdout
+    assert waits.read_text() == "wait\n"
+    assert (keys / "keys.fifo").is_fifo() and (keys / "keys.fifo").stat().st_mode & 0o777 == 0o600
+    assert keys.stat().st_mode & 0o777 == 0o700
+    # A keyboard that never gets ready must not keep the session down.
+    result = start(":")
+    assert result.returncode == 0, result.stderr
+    assert len(waits.read_text().splitlines()) == 50

@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+# Only for images that boot without the overlay initramfs, which runs
+# /sbin/grow-data itself.
+
+description="Grow the data partition to fill the card"
+
+depend() {
+	need localmount mdev
+	before volatiles modules hostname
+}
+
+start() {
+	ebegin "Checking the size of the data partition"
+	/sbin/grow-data
+	eend $?
+}

@@ -13,7 +13,7 @@ IMAGE_INSTALL:append = " seatd wayland wayland-utils libinput libdrm libgbm mesa
 inherit albox-spawn-table
 
 # The milestone forbids privilege bits; recovery is root-only, so base account tools become root-only.
-ALBOX_GRAPHICS_SUID_STRIP = "/bin/busybox.suid /bin/su.shadow /usr/bin/chage /usr/bin/chfn.shadow /usr/bin/chsh.shadow /usr/bin/expiry /usr/bin/gpasswd /usr/bin/newgidmap /usr/bin/newgrp.shadow /usr/bin/newuidmap /usr/bin/passwd.shadow"
+ALBOX_GRAPHICS_SUID_STRIP = "/bin/busybox.suid /bin/mount.util-linux /bin/su.shadow /bin/umount.util-linux /usr/bin/chage /usr/bin/chfn.shadow /usr/bin/chsh.shadow /usr/bin/expiry /usr/bin/gpasswd /usr/bin/newgidmap /usr/bin/newgrp.shadow /usr/bin/newuidmap /usr/bin/passwd.shadow"
 
 albox_graphics_strip_privilege_bits() {
     for p in ${ALBOX_GRAPHICS_SUID_STRIP}; do

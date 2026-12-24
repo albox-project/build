@@ -1,0 +1,64 @@
+#!/sbin/openrc-run
+# Settings are in /etc/default/dropbear.
+
+description="Dropbear SSH server"
+command=/usr/sbin/dropbear
+pidfile=/var/run/dropbear.pid
+
+DROPBEAR_RSAKEY_DIR=/etc/dropbear
+DROPBEAR_PORT=22
+[ ! -r /etc/default/dropbear ] || . /etc/default/dropbear
+: "${DROPBEAR_RSAKEY:=$DROPBEAR_RSAKEY_DIR/dropbear_rsa_host_key}"
+
+depend() {
+	need localmount
+	use net
+	after nftables
+}
+
+albox_persistent_identity_ready() {
+	awk '$2 == "/" && $3 == "overlay" && $4 ~ /(^|,)rw(,|$)/ { root=1 }
+	     $2 == "/mnt/data" && $3 == "ext4" && $4 ~ /(^|,)rw(,|$)/ { data=1 }
+	     END { exit !(root && data) }' /proc/mounts || return 1
+	awk '$5 == "/etc/dropbear" && $4 ~ /\/identity\/dropbear$/ &&
+	     $6 ~ /(^|,)rw(,|$)/ { found=1 }
+	     END { exit !found }' /proc/self/mountinfo
+}
+
+# Persistent overlay identity keeps the configured key. A plain read-only ext4
+# root with a writable tmpfs /run falls back to a per-boot RAM key. Anything
+# else (broken overlay, no /run) must not start the daemon.
+albox_select_host_key() {
+	albox_persistent_identity_ready && return 0
+	awk '$2 == "/" && $3 == "ext4" && $4 ~ /(^|,)ro(,|$)/ { root=1 }
+	     $2 == "/run" && $3 == "tmpfs" && $4 ~ /(^|,)rw(,|$)/ { run=1 }
+	     END { exit !(root && run) }' /proc/mounts || return 1
+	[ ! -h /run/dropbear ] || return 1
+	(umask 077; mkdir -p /run/dropbear) || return 1
+	[ -d /run/dropbear ] && [ ! -h /run/dropbear ] || return 1
+	chmod 700 /run/dropbear || return 1
+	DROPBEAR_RSAKEY=/run/dropbear/dropbear_rsa_host_key
+	[ ! -h "$DROPBEAR_RSAKEY" ]
+}
+
+gen_keys() {
+	[ ! -s "$DROPBEAR_RSAKEY" ] || return 0
+	(
+		umask 077
+		rm -f "$DROPBEAR_RSAKEY"
+		mkdir -p "${DROPBEAR_RSAKEY%/*}" &&
+			dropbearkey -t rsa -f "$DROPBEAR_RSAKEY" $DROPBEAR_RSAKEY_ARGS >/dev/null
+	)
+}
+
+start_pre() {
+	if [ -f /etc/albox-platform/boot-profile ] && ! albox_select_host_key; then
+		eerror "Dropbear skipped: persistent identity unavailable"
+		return 1
+	fi
+	if ! gen_keys; then
+		eerror "cannot create the host key $DROPBEAR_RSAKEY"
+		return 1
+	fi
+	command_args="-r $DROPBEAR_RSAKEY -p $DROPBEAR_PORT ${DROPBEAR_BANNER:+-b $DROPBEAR_BANNER} $DROPBEAR_EXTRA_ARGS"
+}
