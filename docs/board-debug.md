@@ -28,7 +28,7 @@ auth. Typical run: `enable`, `clear`, `keys "..."`, wait for `LAUNCHER_IDLE`,
 
 `enable` creates `/run/albox-debug` (root:root 0755) and then, each with mode
 0600: `compositor.log` and `dispatcher.log` (owner albox-sys), `launcher.log`
-(owner albox, resolved by name), `spawn.log`, `supervise.log` and `keys.log`
+(owner albox, resolved by name), `spawn.log` and `keys.log`
 (owner root). It is idempotent and re-asserts owner and mode. `registry.log` is
 not created. `clear` removes the files and recreates them through the same
 step; it never truncates, because the writers detect a replaced file by inode
@@ -76,7 +76,6 @@ cap + one marker line.
 | dispatcher.log | `DISPATCHER_OP` | `op= id= stage= result= ms_since_received=` |
 | dispatcher.log | `DISPATCHER_APP_EXIT` | `id= pid= status=` |
 | spawn.log | `SPAWN_START`, `SPAWN_STOP`, `SPAWN_EXIT` | app process lifecycle |
-| supervise.log | `SUPERVISE_START`, `SUPERVISE_EXIT` | daemon start and exit (`name= status=`) |
 | launcher.log | `LAUNCHER_ACTION`, `LAUNCHER_FOCUS`, `LAUNCHER_VIEW`, `LAUNCHER_DRAWER` | launcher decisions |
 | launcher.log | `LAUNCHER_ANIM` | intent marker only |
 | launcher.log | `LAUNCHER_FRAME_STATS` | aggregate since the last `LAUNCHER_ANIM`, written just before `LAUNCHER_IDLE`, only when frames were rendered: `frames= min_ms= median_ms= max_ms= over2= render_ms_{min,median,max}= api=` |
@@ -113,17 +112,15 @@ the action under test. With the file absent nothing is recorded or logged.
 
 ## Clock note
 
-Rust and C writers stamp `t_ms=` from `CLOCK_MONOTONIC`; the shell
-(`albox-supervise`) uses `/proc/uptime`. The two clocks differ by a small
-offset, so the merged order of `logs` is only trusted across processes for
-events at least 20 ms apart. Within one file the written order is kept (stable
-sort).
+Every writer stamps `t_ms=` from `CLOCK_MONOTONIC`. The merged order of `logs`
+is only trusted across processes for events at least 20 ms apart. Within one
+file the written order is kept (stable sort).
 
 ## Security notes
 
 - Debug-capable (graphics) images run a standing root-only virtual keyboard
-  (`albox-debug-keys`, started by `albox-supervise` when
-  `/etc/albox/debug-capable` and the helper binary exist). Only root can write
+  (the `albox-debug-keys` service, in the same package as the helper binary and
+  `/etc/albox/debug-capable`). Only root can write
   its FIFO; it is not present on images without the marker.
 - `launcher.log` is owned by uid 1500 (the app user) so the unprivileged
   launcher can write it, and is therefore readable and writable by that uid.
@@ -135,7 +132,9 @@ sort).
 
 The Albox session starts at boot, before debug is enabled. To catch start-up
 lines, and for window W1, run `enable` and then
-`/etc/init.d/albox-session restart` on the board.
+`rc-service albox-ipc-broker restart` on the board, which restarts every
+service that needs the broker. `rc-status` shows which daemons run, for how
+long, and how often each was restarted.
 
 Off-proof (two images): on an image with the debug dir absent, run a normal
 interaction and confirm no `/run/albox-debug` appears and the daemons log
@@ -145,8 +144,8 @@ confirm they stop and the directory is gone.
 
 Idle windows (measure on the enabled image after `clear`):
 
-- W1: boot to launcher idle, no input; expect `SUPERVISE_*` and the first
-  `LAUNCHER_IDLE`, then silence.
+- W1: boot to launcher idle, no input; expect the first `LAUNCHER_IDLE`, then
+  silence.
 - W2: after W1, 60 s with no input; expect no new lines (nothing periodic).
 - W3: `keys "Down Down Enter"`, wait for `LAUNCHER_IDLE`, then 60 s with no
   input; expect only the lines from the key sequence and its idle marker.

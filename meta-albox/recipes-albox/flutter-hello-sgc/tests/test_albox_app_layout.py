@@ -99,7 +99,7 @@ def check_static():
         require(package in image_text, f"graphics image lost {package}")
     launcher = ROOT / "meta-albox/recipes-albox/albox-launcher"
     require((launcher / "files/usr/bin/albox-launcher").is_file() or
-            any(launcher.rglob("albox-launcher")), "launcher tree unexpectedly changed")
+            (launcher / "files/albox-launcher.initd").is_file(), "launcher tree unexpectedly changed")
     print("static: classes, recipe, image and allowlist agree")
 
 

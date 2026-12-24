@@ -18,7 +18,7 @@ DEBUG_DIR=/run/albox-debug
 KEYS_DIR=/run/albox-debug-keys
 MARKER=/etc/albox/debug-capable
 # file:owner pairs; registry.log is intentionally absent.
-LOG_SPECS="compositor:albox-sys dispatcher:albox-sys launcher:albox spawn:root supervise:root keys:root"
+LOG_SPECS="compositor:albox-sys dispatcher:albox-sys launcher:albox spawn:root keys:root"
 
 usage() {
     cat >&2 <<EOF
@@ -111,7 +111,7 @@ cmd_logs() {
 # Package paths that pkg-install refuses, anchored at the package root: first
 # persistent storage outside the upper (reset would not undo it), then what
 # console login, ssh and the network need.
-PKG_REFUSE='^\./((boot|home|root|mnt|opt/apps|etc/dropbear)/|s?bin/(init|sh|getty|login|mount|busybox)(\..*)?$|lib/ld-musl|usr/lib/libc\.so$|usr/sbin/(ttyrun$|dropbear)|usr/bin/opkg$|etc/(inittab|fstab|passwd|group|shadow|securetty|login\..*|nftables\.conf)$|etc/network/|etc/init\.d/(rc[SK]|networking|nftables|dropbear)$)'
+PKG_REFUSE='^\./((boot|home|root|mnt|opt/apps|etc/dropbear)/|s?bin/(init|sh|getty|login|mount|busybox)(\..*)?$|lib/ld-musl|usr/lib/libc\.so$|usr/sbin/(ttyrun$|dropbear)|usr/bin/opkg$|etc/(inittab|fstab|passwd|group|shadow|securetty|login\..*|nftables\.conf)$|etc/network/|s?bin/(openrc(-run)?|supervise-daemon|start-stop-daemon)$|lib/rc/|etc/runlevels/(sysinit|boot|shutdown)/|etc/init\.d/(root|sysfs|devfs|mdev|localmount|volatiles|networking|nftables|dropbear)$)'
 
 # Prefix of every remote pkg script. The marker is read from the read-only
 # lower, so creating it on the running board does not open this path.

@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SETUP = ROOT / "scripts" / "setup-layers.sh"
-LAYERS = ("poky", "meta-openembedded", "meta-raspberrypi", "meta-lts-mixins", "meta-clang", "meta-flutter")
+LAYERS = ("poky", "meta-openembedded", "meta-raspberrypi", "meta-lts-mixins", "meta-clang", "meta-flutter", "meta-openrc")
 
 
 def run(*args, cwd=None, check=True):

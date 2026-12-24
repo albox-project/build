@@ -10,6 +10,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1] / "files"
 POLICY = (ROOT / "nftables.conf").read_text()
+SERVICE = ROOT / "nftables.initd"
+OPENRC_RUN = Path(__file__).resolve().parents[3] / "recipes-init/openrc/tests/openrc_run.sh"
 
 
 def check_policy(policy):
@@ -59,34 +61,32 @@ class FirewallTest(unittest.TestCase):
 
     def test_service_order_and_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
-            bindir = Path(tmp)
-            runner = bindir / "fake"
-            runner.write_text(
-                "#!/bin/sh\n"
-                "echo \"$(basename \"$0\") $*\" >> \"$TRACE\"\n"
-                "if [ -n \"$FAIL\" ]; then case \"$(basename \"$0\") $*\" in *\"$FAIL\"*) exit 1;; esac; fi\n"
+            stubs = Path(tmp) / "stubs"
+            stubs.write_text(
+                'fake() { echo "$*" >> "$TRACE"; [ -z "$FAIL" ] || case "$*" in *"$FAIL"*) return 1 ;; esac; }\n'
+                'modprobe() { fake modprobe "$@"; }\n'
+                'nft() { fake nft "$@"; }\n'
             )
-            runner.chmod(0o755)
-            (bindir / "modprobe").symlink_to(runner)
-            (bindir / "nft").symlink_to(runner)
-            # The service sets PATH; shadow it through a disposable script copy.
-            service = bindir / "service"
-            service.write_text((ROOT / "nftables").read_text().replace(
-                "PATH=/usr/sbin:/usr/bin:/sbin:/bin", f"PATH={tmp}:/usr/bin:/bin"
-            ))
-            trace = bindir / "trace"
-            for failure, expected_count in (("", 5), ("nf_tables", 1), ("-c -f", 4), ("nft -f", 5)):
+            trace = Path(tmp) / "trace"
+
+            def run(command, failure=""):
                 trace.write_text("")
-                env = dict(os.environ, TRACE=str(trace), FAIL=failure)
-                result = subprocess.run(["/bin/sh", str(service), "start"], env=env, capture_output=True, text=True)
-                calls = trace.read_text().splitlines()
-                self.assertEqual(len(calls), expected_count, calls)
-                self.assertEqual(result.returncode == 0, failure == "")
-                self.assertFalse(any("flush" in call for call in calls))
-                self.assertEqual(sum(call.startswith("nft -f") for call in calls), int(failure in ("", "nft -f")))
-            trace.write_text("")
-            subprocess.run(["/bin/sh", str(service), "stop"], env=env, check=True)
-            self.assertEqual(trace.read_text(), "")
+                env = dict(os.environ, TRACE=str(trace), FAIL=failure, STUBS=str(stubs))
+                result = subprocess.run(["busybox", "sh", str(OPENRC_RUN), str(SERVICE), command],
+                                        env=env, capture_output=True, text=True)
+                return result, trace.read_text().splitlines()
+
+            for command in ("start", "reload"):
+                for failure, expected_count in (("", 5), ("nf_tables", 1), ("-c -f", 4), ("nft -f", 5)):
+                    result, calls = run(command, failure)
+                    self.assertEqual(len(calls), expected_count, calls)
+                    self.assertEqual(result.returncode == 0, failure == "")
+                    self.assertFalse(any("flush" in call for call in calls))
+                    self.assertEqual(sum(call.startswith("nft -f") for call in calls), int(failure in ("", "nft -f")))
+            result, calls = run("stop")
+            self.assertEqual((result.returncode, calls), (0, []))
+            result, _ = run("depend")
+            self.assertIn("before networking", result.stdout.splitlines())
 
 
 if __name__ == "__main__":

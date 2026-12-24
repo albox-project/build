@@ -9,11 +9,16 @@ SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;br
            file://icon.svg \
            file://launcher-smoke-wrapper.c \
            file://launcher-smoke-probe.c \
-           file://launcher-smoke-input.c"
+           file://launcher-smoke-input.c \
+           file://albox-debug-keys.initd"
 SRCREV = "de271d9f2605ff096d4cf2bc00b6e8c48ac4a118"
 S = "${WORKDIR}/git"
 
-inherit cargo
+inherit cargo openrc
+OPENRC_PACKAGES = "albox-launcher-smoke-tools"
+OPENRC_SERVICES:albox-launcher-smoke-tools = "albox-debug-keys"
+OPENRC_AUTO_ENABLE:albox-launcher-smoke-tools = "enable"
+
 require ../albox-dispatcher/albox-dispatcher-crates.inc
 
 CARGO_BUILD_FLAGS:append = " -p launcher-fixture"
@@ -49,6 +54,7 @@ do_install:append() {
     install -m 0755 ${B}/launcher-smoke-input ${D}/usr/apps/com.albox.app.launcher/launcher-smoke-input
     install -d ${D}/etc/albox
     install -m 0644 /dev/null ${D}/etc/albox/debug-capable
+    openrc_install_initd ${WORKDIR}/albox-debug-keys.initd
 }
 
 PACKAGES =+ "albox-launcher-smoke-apps albox-launcher-smoke-tools"

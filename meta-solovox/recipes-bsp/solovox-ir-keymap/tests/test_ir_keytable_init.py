@@ -7,7 +7,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 RECIPE = ROOT / "meta-solovox/recipes-bsp/solovox-ir-keymap"
-SCRIPT = RECIPE / "files/ir-keytable"
+SCRIPT = RECIPE / "files/ir-keytable.initd"
+OPENRC_RUN = ROOT / "meta-albox/recipes-init/openrc/tests/openrc_run.sh"
 KEYMAP = RECIPE / "files/solovox-z8pro.toml"
 RC_MAPS_CFG = RECIPE / "files/rc_maps.cfg"
 MACHINE_CONF = ROOT / "meta-solovox/conf/machine/solovox-z8pro.conf"
@@ -69,7 +70,7 @@ def make_stub(path, body):
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-def run_script(tmp, args=(), proto="nec", rc_dev_present=True, modprobe_ok=True, keytable_ok=True):
+def run_script(tmp, command="start", proto="nec", rc_dev_present=True, modprobe_ok=True, keytable_ok=True):
     bindir = tmp / "bin"
     log = tmp / "log"
     bindir.mkdir(exist_ok=True)
@@ -94,7 +95,7 @@ def run_script(tmp, args=(), proto="nec", rc_dev_present=True, modprobe_ok=True,
         "RC_DEV_DIR": str(rc_dev),
         "MODPROBE": str(stub_modprobe),
     })
-    result = subprocess.run(["busybox", "sh", str(SCRIPT), *args], env=env, capture_output=True, text=True)
+    result = subprocess.run(["busybox", "sh", str(OPENRC_RUN), str(SCRIPT), command], env=env, capture_output=True, text=True)
     lines = log.read_text().splitlines() if log.exists() else []
     return result, lines, rc_maps
 
@@ -123,14 +124,14 @@ def check_runtime():
     if result.returncode == 0:
         fail("ir-keytable failure did not propagate")
 
-    for args in (("stop",), ("restart",)):
-        result, _, _ = run_script(Path(tempfile.mkdtemp()), args=args)
-        if result.returncode != 0:
-            fail(f"{args[0]} failed")
+    result, lines, _ = run_script(Path(tempfile.mkdtemp()), command="stop")
+    if result.returncode != 0 or lines:
+        fail("stop failed")
 
-    result, _, _ = run_script(Path(tempfile.mkdtemp()), args=("bogus",))
-    if result.returncode != 2:
-        fail("invalid argument did not exit 2")
+    # The keymap must be there before anything reads keys.
+    result, _, _ = run_script(Path(tempfile.mkdtemp()), command="depend")
+    if "before seatd" not in result.stdout.splitlines():
+        fail("not ordered before seatd")
 
 
 def main():

@@ -1,0 +1,34 @@
+#!/sbin/openrc-run
+# Debug images only: virtual keyboard fed through a root-only FIFO.
+
+description="Albox debug keyboard"
+supervisor=supervise-daemon
+KEYS_DIR=/run/albox-debug-keys
+command=/usr/apps/com.albox.app.launcher/launcher-smoke-input
+command_args="--serve $KEYS_DIR/keys.fifo"
+respawn_delay=1
+respawn_max=4
+respawn_period=60
+retry=TERM/5/KILL/3
+
+depend() {
+	need localmount
+	use dev
+}
+
+start_pre() {
+	checkpath -d -m 0700 -o root:root "$KEYS_DIR"
+	rm -f "$KEYS_DIR/ready"
+	checkpath -p -m 0600 -o root:root "$KEYS_DIR/keys.fifo"
+}
+
+# The compositor starts after this, and must find the keyboard.
+start_post() {
+	local tries=0
+	until [ -e "$KEYS_DIR/ready" ]; do
+		[ "$tries" -lt 50 ] || break
+		tries=$((tries + 1))
+		sleep 0.1
+	done
+	return 0
+}

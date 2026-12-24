@@ -1,0 +1,28 @@
+#!/sbin/openrc-run
+
+description="Albox launcher on simple-graphics-controller"
+command=/usr/bin/albox-launcher
+command_background=yes
+pidfile=/run/albox-launcher.pid
+retry=TERM/10/KILL/5
+
+SGC_SOCKET="${SGC_SOCKET:-@sgc}"
+SGC_PROC_UNIX="${SGC_PROC_UNIX:-/proc/net/unix}"
+SGC_WAIT_ATTEMPTS="${SGC_WAIT_ATTEMPTS:-50}"
+SGC_WAIT_INTERVAL="${SGC_WAIT_INTERVAL:-0.1}"
+
+depend() {
+	need simple-graphics-controller
+}
+
+start_pre() {
+	local i=0
+	until grep -qE "[[:space:]]${SGC_SOCKET}$" "$SGC_PROC_UNIX" 2>/dev/null; do
+		i=$((i + 1))
+		if [ "$i" -ge "$SGC_WAIT_ATTEMPTS" ]; then
+			eerror "simple-graphics-controller has no socket $SGC_SOCKET"
+			return 1
+		fi
+		sleep "$SGC_WAIT_INTERVAL"
+	done
+}

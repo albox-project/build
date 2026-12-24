@@ -3,11 +3,8 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 SRC_URI:append = " file://mdev-input-udev-db.sh"
 
 do_install:append() {
-	# The distro omits sysvinit, so update-rc.d does not create the coldplug link.
-	if [ "${VIRTUAL-RUNTIME_dev_manager}" = "busybox-mdev" ] && [ -x ${D}${sysconfdir}/init.d/mdev ]; then
-		install -d ${D}${sysconfdir}/rcS.d
-		ln -snf ../init.d/mdev ${D}${sysconfdir}/rcS.d/S04mdev
-	fi
+	# OpenRC runs these images; its mdev service comes with the openrc package.
+	rm -f ${D}${sysconfdir}/init.d/mdev ${D}${sysconfdir}/init.d/rcS ${D}${sysconfdir}/init.d/rcK ${D}${sysconfdir}/default/rcS
 
 	if [ "${VIRTUAL-RUNTIME_dev_manager}" = "busybox-mdev" ]; then
 		install -d ${D}${sysconfdir}/mdev
@@ -21,4 +18,5 @@ do_install:append() {
 	fi
 }
 
-FILES:${PN}-mdev:append = " ${sysconfdir}/rcS.d/S04mdev"
+# openrc needs openrc-inittab-busybox, which conflicts with this one.
+RDEPENDS:${PN}:remove = "busybox-inittab"

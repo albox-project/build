@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+
+. /usr/libexec/albox/albox-service.sh
+
+description="Albox dispatcher"
+command=/usr/bin/albox-dispatcher
+command_args="--bus $ALBOX_BUS"
+command_user=$ALBOX_USER
+# It waits up to 30 s for the registry before it exits.
+respawn_period=180
+
+depend() {
+	need albox-ipc-broker albox-registry albox-spawn
+	use albox-compositor
+}
+
+start_pre() {
+	checkpath -d -m 0750 -o "$ALBOX_USER" /run/albox-dispatcher
+}

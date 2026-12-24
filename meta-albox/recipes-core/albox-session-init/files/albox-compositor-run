@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs on every (re)start of the compositor, as albox-sys.
+
+# The recovery chord (Ctrl+Alt+Shift+Backspace) leaves this file. Exiting at once
+# uses up the restarts, so OpenRC gives up and tty1 stays free. A start or
+# restart of the service removes the file.
+[ ! -e /run/albox/stop ] || exit 0
+
+export XDG_RUNTIME_DIR=/run/albox-xdg
+export LIBSEAT_BACKEND=seatd
+export ALBOX_COMPOSITOR_CONFIG=/etc/albox-compositor/compositor-session.toml
+
+# A crashed compositor leaves these behind and could not bind again.
+rm -f "$XDG_RUNTIME_DIR/albox-compositor-0" "$XDG_RUNTIME_DIR/albox-compositor-0.lock"
+exec /usr/bin/albox-compositor

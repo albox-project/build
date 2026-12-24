@@ -3,22 +3,26 @@ LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
 
 SRC_URI = "file://grow-data \
+           file://grow-data.initd \
            file://mdev.default \
            "
 
 S = "${WORKDIR}"
 
-INITSCRIPT_NAME = "grow-data"
-INITSCRIPT_PARAMS = "defaults 06"
+inherit openrc
+# A package of its own, so that grow-data does not pull OpenRC into the initramfs.
+PACKAGES =+ "${PN}-openrc"
+OPENRC_PACKAGES = "${PN}-openrc"
+OPENRC_SERVICES:${PN}-openrc = "grow-data"
+OPENRC_AUTO_ENABLE:${PN}-openrc = "enable"
+OPENRC_RUNLEVEL:grow-data = "boot"
 
 do_install() {
-	install -d ${D}${sysconfdir}/init.d
-	install -m 0755 ${WORKDIR}/grow-data ${D}${sysconfdir}/init.d/grow-data
-	install -d ${D}${sysconfdir}/rcS.d
-	ln -snf ../init.d/grow-data ${D}${sysconfdir}/rcS.d/S06grow-data
-	install -d ${D}${sysconfdir}/default
-	install -m 0644 ${WORKDIR}/mdev.default ${D}${sysconfdir}/default/mdev
+	install -D -m 0755 ${WORKDIR}/grow-data ${D}${base_sbindir}/grow-data
+	openrc_install_initd ${WORKDIR}/grow-data.initd
+	install -D -m 0644 ${WORKDIR}/mdev.default ${D}${sysconfdir}/default/mdev
 }
 
-FILES:${PN} += "${sysconfdir}/init.d/grow-data ${sysconfdir}/rcS.d/S06grow-data ${sysconfdir}/default/mdev"
+FILES:${PN}-openrc = "${OPENRC_INITDIR}/grow-data"
+RDEPENDS:${PN}-openrc = "${PN}"
 CONFFILES:${PN} = "${sysconfdir}/default/mdev"

@@ -387,7 +387,7 @@ def test_real_launcher_archive_and_install():
     assert "${WORKDIR}/app.toml ${D}/usr/apps/com.albox.app.launcher/app.toml" in recipe
     assert "${S}/assets/home-wallpaper.jpg ${D}${datadir}/albox-launcher/home-wallpaper.jpg" in recipe
     assert "/usr/apps/com.albox.app.launcher/albox-launcher /usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.jpg" in recipe
-    assert "init.d/albox-launcher" not in recipe and "rc5.d/S91albox-launcher" not in recipe
+    assert "init.d/albox-launcher" not in recipe and "OPENRC_SERVICES" not in recipe
     import sys
     generator = ROOT / "meta-albox/files/generate-spawn-table.py"
     with tempfile.TemporaryDirectory() as tmp:
@@ -467,7 +467,7 @@ def test_simple_graphics_launcher_startup_remains_separate():
     common = (directory / "albox-launcher-common.inc").read_text()
     sgc = (directory / "albox-launcher-sgc_0.1.0.bb").read_text()
     assert "${S}/data/tiles.toml" in common
-    assert "${sysconfdir}/rc5.d/S91albox-launcher" in sgc
+    assert 'OPENRC_SERVICES:${PN} = "albox-launcher"' in sgc
     assert "albox-launcher-sgc" in (ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics-common.inc").read_text()
     assert "albox-launcher-fixture" not in IMAGE.read_text()
 
@@ -481,10 +481,10 @@ def sgc_check_script():
 	        + body.group(1) + "\n}\nalbox_graphics_check_no_sgc\n")
 
 def run_sgc_check(root, packages, script, link=False):
-	(root / "etc/rc5.d").mkdir(parents=True)
+	(root / "etc/runlevels/default").mkdir(parents=True)
 	if link:
-		# Dangling inside the test tree, as an absolute-less link is in a rootfs.
-		(root / "etc/rc5.d/S90simple-graphics-controller").symlink_to("../init.d/simple-graphics-controller")
+		# Dangling inside the test tree, as an absolute link is in a rootfs.
+		(root / "etc/runlevels/default/simple-graphics-controller").symlink_to("/etc/init.d/simple-graphics-controller")
 	if packages is not None:
 		status = root / "var/lib/opkg/status"
 		status.parent.mkdir(parents=True)
@@ -525,5 +525,5 @@ def test_simple_graphics_image_keeps_sgc():
 		assert package in installed, package
 	for package in ("seatd", "albox-compositor", "albox-dispatcher", "albox-registry", "albox-session-init"):
 		assert package not in installed, package
-	assert "ln -s ../init.d/simple-graphics-controller ${D}${sysconfdir}/rc5.d/S90simple-graphics-controller" in SGC_RECIPE.read_text()
+	assert 'OPENRC_SERVICES:${PN} = "simple-graphics-controller"' in SGC_RECIPE.read_text()
 	print("SIMPLE_KEEPS_SGC PASS")

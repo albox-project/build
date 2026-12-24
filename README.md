@@ -24,10 +24,10 @@ cd yocto
 ```
 
 An existing clone can skip `--recurse-submodules`: `setup-layers.sh` initializes
-the six external layers from the pinned gitlinks in `.gitmodules`, and absorbs
+the seven external layers from the pinned gitlinks in `.gitmodules`, and absorbs
 any standalone clone in place without re-downloading it. `poky`,
-`meta-openembedded`, `meta-raspberrypi`, `meta-lts-mixins`, `meta-clang` and
-`meta-flutter` are submodules; after switching branches that change a gitlink,
+`meta-openembedded`, `meta-raspberrypi`, `meta-lts-mixins`, `meta-clang`,
+`meta-flutter` and `meta-openrc` are submodules; after switching branches that change a gitlink,
 run `git submodule update --init --depth 1` (or `setup-layers.sh`) again. The
 Docker wrapper builds the host image on first use, mounts this workspace at the
 same path inside the container, and runs as your host UID/GID.
@@ -487,10 +487,9 @@ the verified `downloads/6.18.53.tar.gz` cache (and its `.done` metadata);
 do not delete it or run `cleanall` for `linux-solovox-bsp`.
 
 The machine boots with `extlinux.conf` from the root filesystem and uses
-BusyBox/mdev for device and init handling. This initial setup does not install
-OpenRC. OpenRC can be evaluated later if service compatibility becomes a
-requirement; existing Alpine OpenRC scripts need porting to Yocto packaging and
-service conventions first.
+BusyBox/mdev for device handling. As on Alpine, BusyBox init is PID 1 and only
+runs OpenRC (from `meta-openrc`) and the login prompts. Services are in
+`/etc/init.d`, and the links in `/etc/runlevels` say which ones start.
 
 The Raspberry Pi 5 machine is supplied by `meta-raspberrypi` and uses its
 kernel, boot files, WIC layout, and VC4/V3D Mesa configuration. Because this
@@ -508,34 +507,42 @@ overrides, then verify both generic image recipes with `bitbake -p`, `bitbake
 ## Optional graphics daemon
 
 The Solovox `albox-image-simple-graphics` includes `simple-graphics-controller` and
-starts it at boot through `/etc/rc5.d/S90simple-graphics-controller`. The recipe
+starts it at boot as the OpenRC service of that name. The recipe
 uses the pinned Scarthgap Rust layer from `meta-lts-mixins` and checked-in Cargo
 crate checksums. Raspberry Pi graphics images do not include the controller.
 
 ## Albox session
 
 The Solovox `albox-image-graphics` starts the Albox compositor and launcher at
-boot through `/etc/rc5.d/S90albox-session`. By hand, on the board:
+boot. Each daemon is an OpenRC service, and all of them need `albox-ipc-broker`:
+
+| Service | Starts after |
+|---|---|
+| `albox-ipc-broker` | the local filesystems |
+| `albox-registry`, `albox-spawn` | `albox-ipc-broker` |
+| `albox-compositor` | `albox-ipc-broker`, `seatd` |
+| `albox-dispatcher` | `albox-ipc-broker`, `albox-registry`, `albox-spawn`, `albox-compositor` |
+
+The broker counts as started once its socket exists. If it has none after 10 s,
+the start fails and the other services stay down. By hand, on the board:
 
 ```sh
-/etc/init.d/albox-session stop
-/etc/init.d/albox-session start
-/etc/init.d/albox-session restart
+rc-status                               # state, uptime and restart count
+rc-service albox-ipc-broker stop        # stops every Albox service
+openrc                                  # starts every service that is not running
+rc-service albox-ipc-broker restart     # restarts every Albox service
+rc-service albox-compositor restart     # restarts one, and what needs it
 ```
 
 | Situation | What to do or expect |
 |---|---|
-| Stop or start for a test | `stop`, later `start` |
-| Graphics smoke script | `stop`, run it, `start` |
-| A test kills one daemon | the running supervisor restarts it |
-| Recovery chord Ctrl+Alt+Shift+Backspace | the compositor ends and tty1 shows the login; use `restart`, not `start` |
-| Compositor fails 5 times in a row | the supervisor gives up on it and tty1 is free; use `restart` |
-| No display connected at boot | the same case: plugging one in later does not bring the launcher; use `restart` or reboot |
-| All supervisor processes killed | the daemons run on unsupervised; `start` cleans up and starts one new stack |
-| Only some supervisor processes killed | `start` says "already running"; use `restart` |
-| Black or hung screen | use ssh or the serial getty; neither depends on the stack |
-| The stack must stay off | `rm /etc/rc5.d/S90albox-session` and reboot; undo with `ln -s ../init.d/albox-session /etc/rc5.d/S90albox-session` |
-| Shutdown or reboot | `rcK` does not stop the stack; init's TERM and KILL end it |
+| Graphics smoke script | see `meta-albox/recipes-core/images/tests/README-graphics-smoke.md` |
+| A daemon crashes or is killed | OpenRC restarts it after 1 s |
+| Recovery chord Ctrl+Alt+Shift+Backspace | the compositor ends and tty1 shows the login; about 5 s later the service is stopped; `rc-service albox-compositor restart` brings the launcher back |
+| A daemon fails 5 times within 1 minute (registry and dispatcher: 3 minutes) | OpenRC gives up on it, and `rc-status` shows it as failed; `rc-service <name> restart` |
+| No display connected at boot | the same case for the compositor: plugging one in later does not bring the launcher |
+| Black or hung screen | use ssh or the serial getty; neither depends on the session |
+| A service must stay off | `rc-update del <name>` and reboot; undo with `rc-update add <name>` |
 
 ## Setup checks without building an image
 

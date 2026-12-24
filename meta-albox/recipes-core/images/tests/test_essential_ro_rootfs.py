@@ -52,7 +52,7 @@ def check_recipes_and_configs() -> None:
             assert " ro " in line and " rw " not in line, f"extlinux-duo.conf not ro: {line}"
 
     qemu_test = read_text("meta-solovox/tests/test_overlay_boot_qemu.py")
-    assert "::sysinit:/sbin/albox-root-mount-policy" in qemu_test, "test_overlay_boot_qemu.py missing shared overlay policy"
+    assert "/sbin/albox-root-mount-policy" in qemu_test, "test_overlay_boot_qemu.py missing shared overlay policy"
 
 
 def run_postprocess_sim(root: Path, machine: str = "", profile: str = "") -> subprocess.CompletedProcess[str]:
@@ -69,11 +69,10 @@ def run_postprocess_sim(root: Path, machine: str = "", profile: str = "") -> sub
 
 
 def check_postprocess_and_mutations() -> None:
-    # 1. Solovox duo/single fstab + dropbear + resolv.conf + rcS
+    # 1. Solovox duo/single fstab + dropbear + resolv.conf
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "etc/default").mkdir(parents=True)
-        (root / "etc/inittab").write_text("::sysinit:/bin/mount -o remount,ro /\n::sysinit:/bin/mount -a\n")
         (root / "etc/fstab").write_text(
             "# comment\n"
             "PARTUUID=abcd1234-02 / ext4 noatime,errors=remount-ro 0 1\n"
@@ -83,7 +82,6 @@ def check_postprocess_and_mutations() -> None:
         (root / "etc/default/dropbear").write_text(
             'DROPBEAR_EXTRA_ARGS="-B"\nDROPBEAR_RSAKEY_DIR=/var/lib/dropbear\n'
         )
-        (root / "etc/default/rcS").write_text("ROOTFS_READ_ONLY=no\n")
 
         res = run_postprocess_sim(root)
         assert res.returncode == 0, f"postprocess failed: {res.stderr}"
@@ -102,27 +100,17 @@ def check_postprocess_and_mutations() -> None:
         db = (root / "etc/default/dropbear").read_text()
         assert "DROPBEAR_RSAKEY_DIR=/run/dropbear" in db
         assert 'DROPBEAR_EXTRA_ARGS="-B"' in db
-        assert "ROOTFS_READ_ONLY=yes" in (root / "etc/default/rcS").read_text()
 
         # Solovox dev graphics delegates root policy to the shared overlay boot.
-        (root / "etc/inittab").write_text("::sysinit:/bin/mount -o remount,ro /\n::sysinit:/bin/mount -a\n")
         (root / "etc/fstab").write_text("PARTUUID=abcd1234-02 / ext4 noatime,errors=remount-ro 0 1\n")
         (root / "etc/default/dropbear").write_text('DROPBEAR_EXTRA_ARGS="-B"\nDROPBEAR_RSAKEY_DIR=/etc/dropbear\n')
         direct_root_fstab = (root / "etc/fstab").read_text()
-        direct_root_inittab = (root / "etc/inittab").read_text()
         result = run_postprocess_sim(root, "solovox-z8pro", "dev")
         assert result.returncode == 0
         assert (root / "etc/fstab").read_text() == direct_root_fstab
-        assert (root / "etc/inittab").read_text() == direct_root_inittab
         assert "DROPBEAR_RSAKEY_DIR=/run/dropbear" not in (root / "etc/default/dropbear").read_text()
 
-        # Mutation: missing remount,ro in inittab must fail
-        (root / "etc/inittab").write_text("::sysinit:/bin/mount -o remount,rw /\n")
-        bad = run_postprocess_sim(root)
-        assert bad.returncode != 0, "mutation: remount,rw inittab should fail"
-
         # Mutation: missing / in fstab must fail
-        (root / "etc/inittab").write_text("::sysinit:/bin/mount -o remount,ro /\n")
         (root / "etc/fstab").write_text("proc /proc proc defaults 0 0\n")
         bad2 = run_postprocess_sim(root)
         assert bad2.returncode != 0, "mutation: missing / in fstab should fail"
@@ -153,7 +141,6 @@ def check_postprocess_and_mutations() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "etc/default").mkdir(parents=True)
-        (root / "etc/inittab").write_text("::sysinit:/bin/mount -o remount,ro /\n")
         (root / "etc/fstab").write_text("LABEL=rootfs / ext4 noatime,errors=remount-ro 0 1\n")
         assert run_postprocess_sim(root).returncode == 0
         single_fstab = (root / "etc/fstab").read_text()
@@ -168,7 +155,6 @@ def check_postprocess_and_mutations() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "etc/default").mkdir(parents=True)
-        (root / "etc/inittab").write_text("::sysinit:/bin/mount -o remount,ro /\n")
         (root / "etc/fstab").write_text("/dev/root / auto defaults 1 1\n")
         assert run_postprocess_sim(root).returncode == 0
         rpi_lines = [l for l in (root / "etc/fstab").read_text().splitlines() if l.startswith("/dev/root ")]
@@ -231,8 +217,11 @@ def check_rootfs_tarball(tar_path: Path) -> list[str]:
                     failures.append(f"extlinux.conf has rw or lacks ro: {line.strip()}")
 
         inittab = read_member("etc/inittab")
-        if inittab is None or "::sysinit:/bin/mount -o remount,ro /" not in inittab:
-            failures.append("etc/inittab missing ::sysinit:/bin/mount -o remount,ro /")
+        if inittab is None or "::sysinit:/sbin/openrc boot" not in inittab:
+            failures.append("etc/inittab missing ::sysinit:/sbin/openrc boot")
+        # Its root service keeps / read-only because fstab says so.
+        if "etc/runlevels/boot/root" not in members:
+            failures.append("missing etc/runlevels/boot/root")
 
         fstab = read_member("etc/fstab")
         if fstab is None:

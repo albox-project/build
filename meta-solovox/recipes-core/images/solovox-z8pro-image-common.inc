@@ -34,8 +34,8 @@ albox_install_overlay_initramfs() {
 		END { if (count < 1 || count > 2 || initrd_count != count) exit 1 }
 	' "$conf" > "$conf.overlay" || bbfatal "Overlay extlinux anchor changed"
 	mv "$conf.overlay" "$conf"
-	[ -L ${IMAGE_ROOTFS}/etc/rcS.d/S06grow-data ] || bbfatal "Overlay grow-data rcS anchor changed"
-	rm ${IMAGE_ROOTFS}/etc/rcS.d/S06grow-data
+	# The initramfs grows the data partition; doing it under an overlay is refused.
+	[ ! -e ${IMAGE_ROOTFS}/etc/init.d/grow-data ] || bbfatal "grow-data service in an overlay image"
 }
 
 albox_install_duo_selector() {

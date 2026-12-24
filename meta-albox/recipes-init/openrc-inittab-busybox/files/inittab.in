@@ -1,0 +1,6 @@
+# BusyBox init only starts OpenRC and the login prompts. Services are in
+# /etc/init.d and /etc/runlevels.
+::sysinit:${sbindir}/openrc sysinit
+::sysinit:${sbindir}/openrc boot
+::wait:${sbindir}/openrc default
+::shutdown:${sbindir}/openrc shutdown

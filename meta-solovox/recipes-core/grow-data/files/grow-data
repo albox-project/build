@@ -1,13 +1,5 @@
 #!/bin/sh
-### BEGIN INIT INFO
-# Provides:          grow-data
-# Required-Start:    checkroot
-# Should-Start:
-# Required-Stop:
-# Default-Start:     S
-# Default-Stop:
-# Short-Description: Grow the data partition to fill the card
-### END INIT INFO
+# Grow the data partition to fill the card.
 
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
 OVERLAY_INITRAMFS=0

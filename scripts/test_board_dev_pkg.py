@@ -458,6 +458,8 @@ class DevPkgTest(unittest.TestCase):
             **special,
             "boot": self.ipk("boot", {"boot/x": "x"}),
             "inittab": self.ipk("inittab", {"etc/inittab": "x"}),
+            "root service": self.ipk("rootsvc", {"etc/init.d/root": "x"}),
+            "openrc": self.ipk("openrc", {"lib/rc/sh/functions.sh": "x"}),
             "truncated": truncated,
             "dropbear": self.ipk("dropbear", {"usr/sbin/dropbearmulti": "x",
                                               "etc/init.d/dropbear": "x"}),

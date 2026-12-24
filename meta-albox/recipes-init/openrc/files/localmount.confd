@@ -1,0 +1,2 @@
+# The images ship no fsck helpers and never checked filesystems at boot.
+rc_need="!fsck"

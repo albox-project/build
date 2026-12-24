@@ -6,7 +6,7 @@ CORE_IMAGE_BASE_INSTALL = "packagegroup-core-boot"
 IMAGE_INSTALL:append = " tzdata e2fsprogs-resize2fs init-ifupdown busybox-udhcpc ca-certificates wireless-regdb-static"
 IMAGE_INSTALL:append:rpi = " kernel-modules"
 IMAGE_INSTALL:append:solovox-z8pro = " firmware-aic8800"
-IMAGE_INSTALL:append:solovox-z8pro = " grow-data"
+IMAGE_INSTALL:append:solovox-z8pro = " grow-data ${@'' if d.getVar('ALBOX_OVERLAY_ENABLED') else 'grow-data-openrc'}"
 IMAGE_INSTALL:append:solovox-z8pro = " albox-nftables"
 
 # The former MP image/reset/feed recipes were removed at commit b5d2c83adf7ffc759bd114d2d826e2b112329ce3 (T789-C2); restore them from git history if needed.
@@ -65,15 +65,9 @@ albox_overlay_rootfs() {
 	[ "${ALBOX_OVERLAY_ENABLED}" = 1 ] || bbfatal "Overlay rootfs hook ran without an overlay profile"
 	[ "${ALBOX_BOOT_PROFILE}" = dev ] || bbfatal "Invalid overlay boot profile"
 	[ -f "$inittab" ] && [ -f "$fstab" ] || bbfatal "Overlay image requires inittab and fstab"
-	for entry in '::sysinit:/bin/mount -t proc proc /proc' '::sysinit:/bin/mount -t sysfs sysfs /sys' '::sysinit:/bin/mount -t devtmpfs devtmpfs /dev'; do
-		[ "$(grep -Fxc "$entry" "$inittab")" -eq 1 ] || bbfatal "Overlay BusyBox mount anchor changed: $entry"
-		sed -i "\\|^$entry$|d" "$inittab"
-	done
-	ro_count=$(grep -Fxc '::sysinit:/bin/mount -o remount,ro /' "$inittab" || true)
-	rw_count=$(grep -Fxc '::sysinit:/bin/mount -o remount,rw /' "$inittab" || true)
-	{ [ "$ro_count" -eq 1 ] && [ "$rw_count" -eq 0 ]; } || { [ "$ro_count" -eq 0 ] && [ "$rw_count" -eq 1 ]; } || bbfatal "Overlay BusyBox root remount anchor changed"
-	[ "$(grep -Fxc '::sysinit:/bin/mount -a' "$inittab")" -eq 1 ] || bbfatal "Overlay BusyBox mount -a anchor changed"
-	sed -i 's|^::sysinit:/bin/mount -o remount,r[ow] /$|::sysinit:/sbin/albox-root-mount-policy|' "$inittab"
+	# OpenRC mounts everything; its root service runs the mount policy below.
+	grep -Fqx '::sysinit:/sbin/openrc boot' "$inittab" || bbfatal "Overlay image does not boot with OpenRC"
+	grep -Fq /sbin/albox-root-mount-policy "$root/etc/init.d/root" || bbfatal "Overlay root service changed"
 	awk -v root_type="${ALBOX_ROOTFS_FSTYPE}" '
 		BEGIN { root=0; data=0; tmp=0 }
 		/^[[:space:]]*#/ { print; next }

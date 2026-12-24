@@ -11,4 +11,5 @@ BBLAYERS ?= " \
   ##OEROOT##/../meta-lts-mixins \
   ##OEROOT##/../meta-clang \
   ##OEROOT##/../meta-flutter \
+  ##OEROOT##/../meta-openrc \
   "
