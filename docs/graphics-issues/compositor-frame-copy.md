@@ -82,9 +82,17 @@ program. New and old compositor took turns, 60 s for each run:
 - **Switching** 20 times between two apps and the launcher gave no missing pixels.
   Each compositor restart gives one bad frame, with the old compositor too.
 
+The launcher gained too. Three rounds each, image 20261225173513, 3 tiles:
+
+| Mean time for each picture | Old | New |
+| --- | --- | --- |
+| Drawer opens and closes | 66 ms | 45 ms |
+| Moving in the app grid | 60 ms | 39 ms |
+
+The launcher itself needs about 44-48 ms of GPU time for each picture, so its
+[own drawing](launcher-gpu-cost.md) is the next limit.
+
 Not tested: video playback, HDMI unplug, other screen modes and runs of many hours.
-The launcher's own animations were not measured. The numbers calculated before (45-48
-instead of 35 frames per second for its drawer) are still only a calculation.
 
 ## What to remember
 
