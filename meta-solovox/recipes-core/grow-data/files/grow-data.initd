@@ -5,7 +5,7 @@
 description="Grow the data partition to fill the card"
 
 depend() {
-	need localmount mdev
+	need localmount dev
 	before volatiles modules hostname
 }
 

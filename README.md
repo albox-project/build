@@ -486,10 +486,11 @@ The upstream Ophub download URL for kernel 6.18.53 currently returns 404. Keep
 the verified `downloads/6.18.53.tar.gz` cache (and its `.done` metadata);
 do not delete it or run `cleanall` for `linux-solovox-bsp`.
 
-The machine boots with `extlinux.conf` from the root filesystem and uses
-BusyBox/mdev for device handling. As on Alpine, BusyBox init is PID 1 and only
-runs OpenRC (from `meta-openrc`) and the login prompts. Services are in
-`/etc/init.d`, and the links in `/etc/runlevels` say which ones start.
+The machine boots with `extlinux.conf` from the root filesystem and uses eudev
+for device handling (the initramfs runs BusyBox `mdev -s`). As on Alpine,
+BusyBox init is PID 1 and only runs OpenRC (from `meta-openrc`) and the login
+prompts. Services are in `/etc/init.d`, and the links in `/etc/runlevels` say
+which ones start.
 
 The Raspberry Pi 5 machine is supplied by `meta-raspberrypi` and uses its
 kernel, boot files, WIC layout, and VC4/V3D Mesa configuration. Because this

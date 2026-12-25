@@ -205,7 +205,7 @@ def test_recipe_enables_every_service() -> None:
     assert set(enabled.split()) == set(SERVICES)
     assert 'OPENRC_SERVICES:${PN} = "${ALBOX_SERVICES}"' in RECIPE_TEXT
     assert 'OPENRC_AUTO_ENABLE:${PN} = "enable"' in RECIPE_TEXT
-    assert 'RDEPENDS:${PN} = "busybox busybox-mdev seatd base-passwd albox-ipc-broker"' in RECIPE_TEXT
+    assert 'RDEPENDS:${PN} = "busybox seatd base-passwd albox-ipc-broker"' in RECIPE_TEXT
 
 
 def test_static_ids_in_built_ipk(tmp_path: pathlib.Path) -> None:
@@ -304,64 +304,6 @@ def _check_static_ids(tmp_path: pathlib.Path, seed_group: str) -> None:
     ]
     print("\n".join(f"PASSWD {line}" for line in installed_passwd))
     print("\n".join(f"GROUP {line}" for line in installed_groups))
-
-
-def _control_script(tmp_path: pathlib.Path, name: str) -> pathlib.Path:
-    ipks = sorted((ROOT / "tmp/deploy/ipk").glob("**/albox-session-init_*.ipk"))
-    assert ipks, "build albox-session-init before checking its package scripts"
-    archive = subprocess.run(
-        ["ar", "p", str(ipks[-1]), "control.tar.gz"], check=True, capture_output=True
-    ).stdout
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as control:
-        member = next(n for n in control.getnames() if n.endswith("/" + name))
-        script = tmp_path / name
-        script.write_bytes(control.extractfile(member).read())
-    return script
-
-
-def test_mdev_dri_rule_in_built_ipk(tmp_path: pathlib.Path) -> None:
-    postinst = _control_script(tmp_path, "postinst")
-    root = tmp_path / "root"
-    (root / "etc").mkdir(parents=True)
-    conf = root / "etc/mdev.conf"
-    # Generate the session config the way busybox_%.bbappend does: insert the
-    # udev-db line before the find-touchscreen anchor.
-    anchor = "input/event.* 0:0 0660 @/etc/mdev/find-touchscreen.sh"
-    bbappend = "-input/event.* 0:0 0660 */etc/mdev/mdev-input-udev-db.sh"
-    assert bbappend in (ROOT / "meta-albox/recipes-core/busybox/busybox_%.bbappend").read_text()
-    base = (ROOT / "poky/meta/recipes-core/busybox/files/mdev.conf").read_text().splitlines()
-    base.insert(base.index(anchor), bbappend)
-    conf.write_text("\n".join(base) + "\n")
-    env = {"PATH": "/usr/bin:/bin", "D": str(root)}
-
-    def run():
-        return subprocess.run(
-            [BUSYBOX, "sh", str(postinst)], env=env, capture_output=True, text=True, timeout=15
-        )
-
-    assert run().returncode == 0
-    assert run().returncode == 0  # idempotent
-    render_rule = "dri/renderD[0-9]+ 0:44 0666"
-    catchall_rule = "dri/.* 0:44 0660"
-    lines = conf.read_text().splitlines()
-    assert lines.count(render_rule) == 1
-    assert lines.count(catchall_rule) == 1
-    assert lines[-2:] == [render_rule, catchall_rule]
-    assert lines.index(bbappend) + 1 == lines.index(anchor) < len(lines) - 2
-    # Upgrade case: pre-existing catchall without render rule, plus sentinel.
-    sentinel = "zz-sentinel 0:0 0600"
-    upgrade_lines = base + [catchall_rule, sentinel]
-    conf.write_text("\n".join(upgrade_lines) + "\n")
-    assert run().returncode == 0
-    assert run().returncode == 0  # idempotent
-    lines = conf.read_text().splitlines()
-    assert lines.count(render_rule) == 1
-    assert lines.count(catchall_rule) == 1
-    assert lines[-3:] == [render_rule, catchall_rule, sentinel]
-    assert lines[:-3] == base
-    conf.unlink()
-    assert run().returncode != 0
-    print("MDEV_DRI_RULE PASS")
 
 
 def test_video_group_membership_in_group_file() -> None:

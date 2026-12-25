@@ -1,0 +1,17 @@
+# Albox device policy, read after eudev's own rules.
+
+# seatd (root) opens the input devices for the compositor. No other user may
+# read keys.
+SUBSYSTEM=="input", GROUP="root", MODE="0660"
+
+# eudev gives these to group video, which albox-sys is in. Nothing here needs it.
+SUBSYSTEM=="video4linux|media|cec|dvb", GROUP="root", MODE="0660"
+
+# Render nodes are open to every local user on purpose: albox-spawn drops all
+# groups and clients open them directly, because seatd does not hand them out.
+SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="video", MODE="0666"
+SUBSYSTEM=="drm", KERNEL!="renderD*", GROUP="video", MODE="0660"
+
+# Mount the filesystems of SD cards and USB storage under /run/media.
+SUBSYSTEM=="block", KERNEL=="sd[a-z]*|mmcblk[0-9]*", ACTION=="add", ENV{ID_FS_USAGE}=="filesystem", RUN+="/etc/udev/scripts/albox-automount.sh"
+SUBSYSTEM=="block", KERNEL=="sd[a-z]*|mmcblk[0-9]*", ACTION=="remove", RUN+="/etc/udev/scripts/albox-automount.sh"

@@ -4,7 +4,7 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda
 
 SRC_URI = "file://grow-data \
            file://grow-data.initd \
-           file://mdev.default \
+           file://automount.default \
            "
 
 S = "${WORKDIR}"
@@ -20,9 +20,9 @@ OPENRC_RUNLEVEL:grow-data = "boot"
 do_install() {
 	install -D -m 0755 ${WORKDIR}/grow-data ${D}${base_sbindir}/grow-data
 	openrc_install_initd ${WORKDIR}/grow-data.initd
-	install -D -m 0644 ${WORKDIR}/mdev.default ${D}${sysconfdir}/default/mdev
+	install -D -m 0644 ${WORKDIR}/automount.default ${D}${sysconfdir}/default/automount
 }
 
 FILES:${PN}-openrc = "${OPENRC_INITDIR}/grow-data"
 RDEPENDS:${PN}-openrc = "${PN}"
-CONFFILES:${PN} = "${sysconfdir}/default/mdev"
+CONFFILES:${PN} = "${sysconfdir}/default/automount"
