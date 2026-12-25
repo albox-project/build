@@ -365,6 +365,14 @@ Rows: T-numbers in the board.
   broken builds and ssh before; do not leave multi-GB trees behind. A
   reviewer or coder that cannot clean up says so in its report, with the path.
 
+## Branches and pull requests
+
+- Never push to `main` in this repository. Commit on a branch, push the branch
+  and open a pull request against `main`. A GitHub ruleset rejects direct pushes
+  for everyone, with no bypass; do not disable or work around it.
+- This rule covers this repository only. The other Albox repositories accept
+  direct pushes. The push permission rules above still apply everywhere.
+
 ## Git commit messages
 
 - Use Conventional Commits: `type(scope): subject`, with `feat`, `fix`,
