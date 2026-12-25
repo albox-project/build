@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+# The overlay root keeps its upper on the data partition, so unmounting
+# /mnt/data only hides the filesystem: it stays open for writing until the
+# reset, and its journal needs a recovery at the next boot. Make it read-only
+# while the mount point is still there.
+
+description="Close the data partition before a reboot"
+
+depend() {
+	after killprocs
+	before mount-ro
+}
+
+start() {
+	mountinfo -q /mnt/data || return 0
+	sync
+	ebegin "Remounting /mnt/data read-only"
+	mount -o remount,ro /mnt/data
+	eend $?
+}
