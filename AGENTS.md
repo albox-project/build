@@ -199,6 +199,30 @@ Rows: T-numbers in the board.
   counter-analyst, then coder. The manager never sends a quick fix straight to
   the coder. Each quick fix this session introduced the next defect.
 
+### Test hygiene
+- **Only image-build verification tests belong in this repository.** Keep tests
+  limited to image contents and layout, partitions and WIC geometry, artifact
+  names and manifests, rootfs/overlay/boot-asset layout, recipe pins and build
+  QA flags, package lists, build-time checks, upgrade artifact checks, OpenRC
+  packaging/init-script contracts (`openrc_run.sh` covers image/boot/packaging
+  scripts and `.initd` contracts, not daemon or application logic), and
+  layer-setup tooling (`scripts/test_setup_layers.py`).
+- **No application or service behavior tests in this repo.** Tests that exercise
+  daemons, IPC/broker behavior, dispatcher/compositor/launcher simulations,
+  uinput/helper logic, or `albox-install` relocation belong in the owning
+  service repository (`albox-compositor`, `albox-dispatcher`, `albox-launcher`,
+  `albox-ipc`, `albox-registry`, `albox-install`, `albox-flutter-plugins`).
+  Yocto-owned tooling (`albox-common-writer`, `albox-upgrade`, `flash-mode`,
+  `scripts/board-debug.sh`) has no separate service repository; verify it with
+  image/WIC/artifact checks and on-board proofs (such as
+  `scripts/on-board/smoke_graphics_z8.sh` or `albox-upgrade --test`), never with
+  logic simulations or Python stub harnesses in this repo.
+- **Reuse or modify before adding a test.** Before creating a new test file or
+  case, check existing tests under the recipe,
+  `meta-albox/recipes-core/images/tests/`, and `meta-solovox/tests/`; extend or
+  modify the existing check instead of adding a parallel file. Never add
+  privileged Docker or host `/dev/loop` tests.
+
 ### Boot and init
 - **OpenRC runs the services** (`INIT_MANAGER = "openrc"`), on top of BusyBox
   init. `/etc/inittab` holds only OpenRC and the login prompts: no mounts and no
