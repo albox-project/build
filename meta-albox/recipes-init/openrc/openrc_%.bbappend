@@ -1,6 +1,8 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
 SRC_URI += "file://root.initd file://localmount.confd file://data-ro.initd"
+# Drop it when OpenRC no longer waits in a blocking open() of its control fifo.
+SRC_URI += "file://0001-supervise-daemon-do-not-miss-a-daemon-that-dies-earl.patch"
 
 # networking (ifup) comes from init-ifupdown, whose append has an OpenRC service.
 PACKAGECONFIG:remove = "newnet"

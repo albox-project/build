@@ -1,0 +1,218 @@
+From 9996e7eda5715615a75888b812c37510b05ac994 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 15:10:54 +0000
+Subject: [PATCH] supervise-daemon: do not miss a daemon that dies early
+
+The main loop slept in open() on the control fifo and relied on SIGCHLD to
+interrupt it. When the daemon died before the open() started, the handler
+had already run and nothing ended the open(): the exit was never collected,
+the daemon was not started again and the service stayed "started". A
+SIGTERM in the same window made --stop wait forever, and a signal sent with
+--signal was refused because nobody had the fifo open.
+
+Keep the fifo open and wait in ppoll(), with our signals blocked from the
+moment we look for work until ppoll() lets them in. Leave the loop only
+after the daemon was stopped, so a SIGTERM that arrives between two waits
+cannot leave the daemon running.
+
+Also collect a daemon that is already dead before the stop schedule runs.
+A zombie looks alive to the schedule, which then ran through all its
+timeouts.
+
+Upstream-Status: Pending
+---
+ src/supervise-daemon/supervise-daemon.c | 108 +++++++++++++++++-------
+ 1 file changed, 77 insertions(+), 31 deletions(-)
+
+diff --git a/src/supervise-daemon/supervise-daemon.c b/src/supervise-daemon/supervise-daemon.c
+index adf35630..b018a155 100644
+--- a/src/supervise-daemon/supervise-daemon.c
++++ b/src/supervise-daemon/supervise-daemon.c
+@@ -16,6 +16,11 @@
+  *    except according to the terms contained in the LICENSE file.
+  */
+ 
++/* For ppoll(2) */
++#ifndef _GNU_SOURCE
++# define _GNU_SOURCE
++#endif
++
+ /* nano seconds */
+ #define POLL_INTERVAL   20000000
+ #define WAIT_PIDFILE   500000000
+@@ -27,6 +32,7 @@
+ #include <getopt.h>
+ #include <limits.h>
+ #include <grp.h>
++#include <poll.h>
+ #include <pwd.h>
+ #include <signal.h>
+ #include <stddef.h>
+@@ -600,20 +606,69 @@ RC_NORETURN static void child_process(char *exec, char **argv)
+ 	eerrorx("%s: failed to exec `%s': %s", applet, exec,strerror(errno));
+ }
+ 
++/* Sends the daemon each signal requested in a message from the control fifo.
++ * Several messages can arrive in one read. */
++static void handle_fifo(void)
++{
++	char buf[2048];
++	const char *p = buf;
++	ssize_t count;
++	int len;
++	int sig_send;
++
++	count = read(fifo_fd, buf, sizeof(buf) - 1);
++	if (count <= 0)
++		return;
++	buf[count] = '\0';
++	if (verbose)
++		syslog(LOG_DEBUG, "Received %s from fifo", buf);
++	while (sscanf(p, " %*[sSiIgG] %d%n", &sig_send, &len) == 1) {
++		p += len;
++		if (sig_send < 0 || sig_send >= NSIG)
++			continue;
++		syslog(LOG_INFO, "Sending signal %d to %d", sig_send, child_pid);
++		if (kill(child_pid, sig_send) == -1)
++			syslog(LOG_ERR, "Unable to send signal %d to %d",
++					sig_send, child_pid);
++	}
++}
++
++/* Sleeps until there is something to do: the daemon has exited, a signal has
++ * arrived or the control fifo has a message.
++ *
++ * Our signals are blocked while we look for work, and only ppoll() lets them
++ * in. One that arrives after the look therefore ends the ppoll() at once,
++ * instead of being handled just before a sleep that nothing would end. */
++static void wait_for_event(const sigset_t *blocked, const sigset_t *unblocked)
++{
++	struct pollfd pfd = { .fd = fifo_fd, .events = POLLIN };
++	siginfo_t info;
++	int ready = 0;
++
++	sigprocmask(SIG_SETMASK, blocked, NULL);
++	/* Only look, the main loop collects the exit status. */
++	info.si_pid = 0;
++	if (waitid(P_PID, child_pid, &info, WEXITED | WNOHANG | WNOWAIT) == -1)
++		info.si_pid = 0;
++	if (!exiting && !do_healthcheck && info.si_pid == 0)
++		ready = ppoll(&pfd, 1, NULL, unblocked);
++	sigprocmask(SIG_SETMASK, unblocked, NULL);
++
++	if (ready > 0 && (pfd.revents & POLLIN))
++		handle_fifo();
++}
++
+ RC_NORETURN static void supervisor(char *exec, char **argv)
+ {
+ 	FILE *fp;
+-	char buf[2048];
+-	char cmd[2048];
+-	int count;
+ 	int failing;
+ 	int health_status;
+ 	int healthcheck_respawn;
+ 	int i;
+ 	int nkilled;
+-	int sig_send;
+ 	pid_t health_pid;
+ 	pid_t wait_pid;
++	sigset_t all_signals;
+ 	sigset_t old_signals;
+ 	sigset_t signals;
+ 	struct sigaction sa;
+@@ -621,6 +676,7 @@ RC_NORETURN static void supervisor(char *exec, char **argv)
+ 	time_t respawn_now= 0;
+ 	time_t first_spawn= 0;
+ 
++	sigfillset(&all_signals);
+ 	/* block all signals we do not handle */
+ 	sigfillset(&signals);
+ 	sigdelset(&signals, SIGALRM);
+@@ -651,6 +707,13 @@ RC_NORETURN static void supervisor(char *exec, char **argv)
+ 	close(tty_fd);
+ #endif
+ 
++	/* We open it for writing too, so that there is always a writer. Without
++	 * one, poll() would return at once with POLLHUP. */
++	fifo_fd = open(fifopath, O_RDWR | O_NONBLOCK | O_CLOEXEC);
++	if (fifo_fd == -1)
++		syslog(LOG_ERR, "unable to open control fifo %s: %s", fifopath,
++				strerror(errno));
++
+ 	/*
+ 	 * Supervisor main loop
+ 	 */
+@@ -659,31 +722,9 @@ RC_NORETURN static void supervisor(char *exec, char **argv)
+ 	else if (healthchecktimer)
+ 		alarm(healthchecktimer);
+ 	failing = 0;
+-	while (!exiting) {
++	for (;;) {
+ 		healthcheck_respawn = 0;
+-		fifo_fd = open(fifopath, O_RDONLY);
+-		if (fifo_fd > 0) {
+-			memset(buf, 0, sizeof(buf));
+-			count = read(fifo_fd, buf, sizeof(buf) - 1);
+-			close(fifo_fd);
+-			if (count != -1)
+-				buf[count] = 0;
+-			if (count == 0)
+-				continue;
+-			if (verbose)
+-				syslog(LOG_DEBUG, "Received %s from fifo", buf);
+-			if (strncasecmp(buf, "sig", 3) == 0) {
+-				if ((sscanf(buf, "%s %d", cmd, &sig_send) == 2)
+-						&& (sig_send >= 0 && sig_send < NSIG)) {
+-					syslog(LOG_INFO, "Sending signal %d to %d", sig_send,
+-							child_pid);
+-					if (kill(child_pid, sig_send) == -1)
+-						syslog(LOG_ERR, "Unable to send signal %d to %d",
+-								sig_send, child_pid);
+-				}
+-			}
+-			continue;
+-		}
++		wait_for_event(&all_signals, &signals);
+ 		if (do_healthcheck) {
+ 			do_healthcheck = 0;
+ 			alarm(0);
+@@ -709,12 +750,17 @@ RC_NORETURN static void supervisor(char *exec, char **argv)
+ 		}
+ 		if (exiting) {
+ 			alarm(0);
++			/* If the daemon is dead already there is nothing to stop.
++			 * Until we collect it, it would look alive to the stop
++			 * schedule, which would then run to its end. */
++			if (waitpid(child_pid, NULL, WNOHANG) != 0)
++				break;
+ 			syslog(LOG_INFO, "stopping %s, pid %d", exec, child_pid);
+ 			nkilled = run_stop_schedule(applet, NULL, NULL, child_pid, 0,
+ 					false, false, true);
+ 			if (nkilled > 0)
+ 				syslog(LOG_INFO, "killed %d processes", nkilled);
+-			continue;
++			break;
+ 		}
+ 		wait_pid = waitpid(child_pid, &i, WNOHANG);
+ 		if (wait_pid == child_pid) {
+@@ -743,13 +789,13 @@ RC_NORETURN static void supervisor(char *exec, char **argv)
+ 						exec);
+ 				exiting = 1;
+ 				failing = 1;
+-				continue;
++				break;
+ 			}
+ 			ts.tv_sec = respawn_delay;
+ 			ts.tv_nsec = 0;
+ 			nanosleep(&ts, NULL);
+ 			if (exiting)
+-				continue;
++				break;
+ 			child_pid = fork();
+ 			if (child_pid == -1) {
+ 				syslog(LOG_ERR, "%s: fork: %s", applet, strerror(errno));
+-- 
+2.43.0
+
