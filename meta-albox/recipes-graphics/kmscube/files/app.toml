@@ -1,0 +1,4 @@
+id = "com.albox.app.kmscube"
+name = "kmscube"
+icon = "icon.svg"
+command = "/opt/apps/com.albox.app.kmscube/kmscube"
