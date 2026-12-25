@@ -564,8 +564,8 @@ check_backoff(){
 wait_chord(){ note 'CHORD_PROMPT press ctrl+alt+shift+backspace on the board keyboard'; deadline=$(( $(now_ms)+CHORD_WAIT_S*1000 )); while [ ! -e "$RUN_ROOT/albox/stop" ] && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; [ -e "$RUN_ROOT/albox/stop" ] || fail 'chord timeout'; }
 getty_pids(){
  for pid in $(pidof getty 2>/dev/null || :); do
-  [ -r "/proc/$pid/cmdline" ] || continue
-  tr '\000' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qx tty1 && printf '%s\n' "$pid"
+  # init opens the terminal and runs "getty 38400 -", so the name is not in cmdline.
+  [ "$(readlink "/proc/$pid/fd/0" 2>/dev/null)" = /dev/tty1 ] && printf '%s\n' "$pid"
  done
 }
 tty_active(){ cat /sys/class/tty/tty0/active 2>/dev/null || :; }
