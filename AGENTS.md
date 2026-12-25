@@ -278,6 +278,10 @@ Rows: T-numbers in the board.
 - **The board has no battery clock.** `albox-clock` starts at the last saved time
   or the image build time, then `ntpd` steps to the network time. So wall time
   can jump by weeks while services run: use monotonic time for timeouts.
+- **Time zone:** the default is `DEFAULT_TIMEZONE` in `albox.conf`. On the board
+  `albox-timezone Asia/Tokyo` changes it. The choice is on the data partition and
+  is applied at boot, so it survives updates; a change made by hand in `/etc`
+  does not.
 - **Do not enable OpenRC's own `root` service.** It remounts every `fstab` entry
   and so turns the overlay root read-only; ours replaces it.
 - **eudev manages `/dev`**; the rules are in `90-albox.rules`. libinput and the

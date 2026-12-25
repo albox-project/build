@@ -1,0 +1,48 @@
+#!/bin/sh
+# The time zone of the box.
+#   albox-timezone            print it
+#   albox-timezone ZONE       change it, for example to Asia/Tokyo
+#   albox-timezone --apply    at boot: use the saved zone
+# The choice is saved on the data partition, because an update starts with the
+# /etc of the new image. The default is DEFAULT_TIMEZONE in albox.conf.
+SAVED=/mnt/data/.albox-timezone
+ZONES=/usr/share/zoneinfo
+
+fail() {
+	echo "albox-timezone: $*" >&2
+	exit 1
+}
+
+valid() {
+	case "$1" in
+		'' | /* | *..* | *[!A-Za-z0-9_+/-]*) return 1 ;;
+	esac
+	[ -f "$ZONES/$1" ] && [ "$(dd if="$ZONES/$1" bs=4 count=1 2>/dev/null)" = TZif ]
+}
+
+apply() {
+	[ "$(readlink /etc/localtime)" != "$ZONES/$1" ] || return 0
+	ln -s "$ZONES/$1" /etc/localtime.new && mv -f /etc/localtime.new /etc/localtime &&
+		echo "$1" > /etc/timezone
+}
+
+case "${1:-}" in
+	'')
+		cat /etc/timezone
+		;;
+	--apply)
+		[ -f "$SAVED" ] || exit 0
+		zone=$(cat "$SAVED")
+		valid "$zone" || fail "ignoring the saved time zone '$zone'"
+		rm -f /etc/localtime.new
+		apply "$zone" || fail "cannot change /etc/localtime"
+		;;
+	*)
+		valid "$1" || fail "unknown time zone '$1', see $ZONES"
+		grep -q '^[^ ]* /mnt/data ext4 rw' /proc/mounts || fail "the data partition is not writable"
+		{ echo "$1" > "$SAVED.new" && sync && mv -f "$SAVED.new" "$SAVED"; } || fail "cannot save the time zone"
+		rm -f /etc/localtime.new
+		apply "$1" || fail "cannot change /etc/localtime"
+		echo "Time zone is $1. Programs that are running use it after a reboot."
+		;;
+esac
