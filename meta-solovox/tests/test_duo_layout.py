@@ -118,8 +118,8 @@ def boot_tree(path):
         target.write_bytes(("boot-asset:" + reference + "\n").encode())
     (path / "boot/boot-extra.txt").write_text("extra-boot-asset\n")
     (path / "boot/albox-slot-boot.env").write_text(
-        "albox_kernel=/boot/vmlinuz-6.18.53-ophub\n"
-        "albox_fdt=/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb\n"
+        "albox_kernel=/boot/Image\n"
+        "albox_fdt=/boot/sun50i-h618-solovox-z8pro.dtb\n"
         "albox_bootargs_tail=ro rootfstype=ext4 rootwait console=ttyS0,115200 console=tty0 panic=30 clk_ignore_unused\n"
     )
     return path
@@ -244,8 +244,8 @@ reset() {
         return res
 
     base_env = (
-        "albox_kernel=/boot/vmlinuz-6.18.53-ophub\n"
-        "albox_fdt=/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb\n"
+        "albox_kernel=/boot/Image\n"
+        "albox_fdt=/boot/sun50i-h618-solovox-z8pro.dtb\n"
         "albox_bootargs_tail='ro rootfstype=ext4 rootwait'\n"
     )
     overlay_env = base_env + "albox_initrd=/boot/albox-overlay-initramfs.cpio.gz\n"
@@ -254,8 +254,8 @@ reset() {
     r_a = run_stub({
         "0:1:/albox-slot": "albox_slot=A\n",
         "0:2:/boot/albox-slot-boot.env": base_env,
-        "0:2:/boot/vmlinuz-6.18.53-ophub": "K",
-        "0:2:/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb": "F",
+        "0:2:/boot/Image": "K",
+        "0:2:/boot/sun50i-h618-solovox-z8pro.dtb": "F",
     })
     assert r_a.returncode == 0 and "BOOTI 0x40080000 - 0x4fa00000 [root=PARTUUID=abcd1234-02 ro rootfstype=ext4 rootwait]" in r_a.stdout, (r_a.returncode, r_a.stdout, r_a.stderr)
 
@@ -263,8 +263,8 @@ reset() {
     r_b = run_stub({
         "0:1:/albox-slot": "albox_slot=B\n",
         "0:3:/boot/albox-slot-boot.env": overlay_env,
-        "0:3:/boot/vmlinuz-6.18.53-ophub": "K",
-        "0:3:/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb": "F",
+        "0:3:/boot/Image": "K",
+        "0:3:/boot/sun50i-h618-solovox-z8pro.dtb": "F",
         "0:3:/boot/albox-overlay-initramfs.cpio.gz": "INITRD12",
     })
     assert r_b.returncode == 0 and "BOOTI 0x40080000 0x4ff00000:8 0x4fa00000 [root=PARTUUID=abcd1234-03 ro rootfstype=ext4 rootwait]" in r_b.stdout, (r_b.returncode, r_b.stdout, r_b.stderr)
@@ -274,9 +274,9 @@ reset() {
         "missing_selector": {"0:2:/boot/albox-slot-boot.env": base_env},
         "invalid_selector": {"0:1:/albox-slot": "albox_slot=C\n", "0:2:/boot/albox-slot-boot.env": base_env},
         "missing_metadata": {"0:1:/albox-slot": "albox_slot=A\n"},
-        "missing_kernel": {"0:1:/albox-slot": "albox_slot=A\n", "0:2:/boot/albox-slot-boot.env": base_env, "0:2:/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb": "F"},
-        "missing_fdt": {"0:1:/albox-slot": "albox_slot=A\n", "0:2:/boot/albox-slot-boot.env": base_env, "0:2:/boot/vmlinuz-6.18.53-ophub": "K"},
-        "missing_initrd": {"0:1:/albox-slot": "albox_slot=B\n", "0:3:/boot/albox-slot-boot.env": overlay_env, "0:3:/boot/vmlinuz-6.18.53-ophub": "K", "0:3:/boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb": "F"},
+        "missing_kernel": {"0:1:/albox-slot": "albox_slot=A\n", "0:2:/boot/albox-slot-boot.env": base_env, "0:2:/boot/sun50i-h618-solovox-z8pro.dtb": "F"},
+        "missing_fdt": {"0:1:/albox-slot": "albox_slot=A\n", "0:2:/boot/albox-slot-boot.env": base_env, "0:2:/boot/Image": "K"},
+        "missing_initrd": {"0:1:/albox-slot": "albox_slot=B\n", "0:3:/boot/albox-slot-boot.env": overlay_env, "0:3:/boot/Image": "K", "0:3:/boot/sun50i-h618-solovox-z8pro.dtb": "F"},
     }
     for name, files in refusals.items():
         res = run_stub(files)

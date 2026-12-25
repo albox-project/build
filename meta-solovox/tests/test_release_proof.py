@@ -33,8 +33,8 @@ UUIDS = {
     "data": "d0000000-0000-4000-8000-000000000004",
 }
 GRAPHICS_PACKAGES = ("libgbm1", "libegl-mesa", "libgles2-mesa", "mesa-megadriver", "ttf-dejavu-sans")
-KERNEL = "boot/vmlinuz-6.18.53-ophub"
-DTB = "boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb"
+KERNEL = "boot/Image"
+DTB = "boot/sun50i-h618-solovox-z8pro.dtb"
 
 
 def command(argv, capture=True):

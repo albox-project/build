@@ -12,7 +12,8 @@ and image overview is in [`README.md`](README.md).
   `simple-graphics-controller` recipe. Its default build template is in
   `conf/templates/default/`.
 - `meta-solovox/` is the Solovox Z8Pro BSP (priority 8; depends on `core`,
-  `openembedded-layer`, and `albox`). It contains the Ophub 6.18.53 kernel,
+  `openembedded-layer`, and `albox`). It contains the `linux-solovox` 6.18 kernel,
+  the prebuilt Ophub 6.18.53 kernel as a fallback,
   X98H U-Boot, Panfrost/KMSRO Mesa settings, WIC layout and disk ID class,
   hostname/fstab settings, and Solovox image layout and early-boot wiring
   applied to the albox-image-* images. `conf/machine/include/soc-allwinner-h618.inc`
@@ -160,11 +161,14 @@ branch.
   This workspace has a SHA-256-verified copy in `downloads/6.18.53.tar.gz`
   and its `.done` metadata. Do not delete or tidy these downloads, including
   temporary files, or run `cleanall` on `linux-solovox-bsp`.
-- `linux-solovox-bsp` is a monolithic recipe, not a kernel-class build. It
-  packages the prebuilt kernel, DTBs (including the Z8Pro Ethernet PHY overlay),
-  extlinux configuration, and `/lib/modules/6.18.53-ophub` together. It provides
-  the kernel virtual packages but does not produce `kernel-module-*`
-  subpackages or support `KERNEL_MODULE_AUTOLOAD`.
+- `linux-solovox-bsp` is the fallback kernel: a monolithic recipe, not a
+  kernel-class build. It packages the prebuilt kernel, DTBs and
+  `/lib/modules/6.18.53-ophub` together. It provides the kernel virtual packages
+  but does not produce `kernel-module-*` subpackages or support
+  `KERNEL_MODULE_AUTOLOAD`.
+- Both kernels install `/boot/Image` and `/boot/sun50i-h618-solovox-z8pro.dtb`,
+  the names in the extlinux files. They must be regular files: `albox-upgrade`
+  and `albox-duo-finalize.sh` refuse a symlink.
 - Keep the Solovox boot identifiers synchronized if they change: machine config
   and `solovox-wic-diskid.bbclass` set MBR ID `abcd1234`; extlinux uses
   `PARTUUID=abcd1234-01`; the WIC layout and `base-files` fstab use rootfs UUID
@@ -269,8 +273,7 @@ Rows: T-numbers in the board.
   blaming the GPU driver.
 - **Panfrost is a module (`CONFIG_DRM_PANFROST=m`)** and nothing loaded it at
   boot. udev loads the modules of the devices it finds; the
-  `modules` service also reads `/etc/modules-load.d/`. `linux-solovox-bsp` does not
-  support `KERNEL_MODULE_AUTOLOAD`.
+  `modules` service also reads `/etc/modules-load.d/`.
 - **Hardware graphics proof means `GL_RENDERER: Mali-G31 (Panfrost)` and a
   score** (about 140 for `glmark2-es2-drm -b build`), never softpipe.
   `glmark2` is only in `albox-image-simple-graphics`. There

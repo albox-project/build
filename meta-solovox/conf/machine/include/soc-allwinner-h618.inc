@@ -7,8 +7,10 @@ MACHINEOVERRIDES =. "sun50i:allwinner:h618:"
 MACHINE_FEATURES = "usbhost usbgadget alsa screen"
 SERIAL_CONSOLES ?= "115200;ttyS0"
 
-PREFERRED_PROVIDER_virtual/kernel ?= "linux-solovox-bsp"
-MACHINE_ESSENTIAL_EXTRA_RDEPENDS += "${PREFERRED_PROVIDER_virtual/kernel}"
+PREFERRED_PROVIDER_virtual/kernel ?= "linux-solovox"
+# NO_RECOMMENDATIONS drops what the kernel only recommends, so name it here. The
+# config fragments choose the modules; all of them go into the image.
+MACHINE_ESSENTIAL_EXTRA_RDEPENDS += "kernel-base kernel-image kernel-devicetree kernel-modules"
 
 # Mali-G31 with the sun4i display engine.
 PACKAGECONFIG:append:pn-mesa = " panfrost kmsro"

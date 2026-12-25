@@ -25,4 +25,11 @@ SRC_URI += " \
 DEPENDS += "elfutils-native flex-native openssl-native util-linux-native"
 
 KERNEL_IMAGETYPE = "Image"
+# U-Boot loads /boot/Image, and the update tools refuse a boot file that is a
+# symlink. Install the image under that name instead of linking to it.
+KERNEL_IMAGETYPE_SYMLINK = "0"
 KERNEL_DEVICETREE = "allwinner/sun50i-h618-solovox-z8pro.dtb"
+
+do_install:append() {
+	mv ${D}/${KERNEL_IMAGEDEST}/${KERNEL_IMAGETYPE}-${KERNEL_VERSION} ${D}/${KERNEL_IMAGEDEST}/${KERNEL_IMAGETYPE}
+}

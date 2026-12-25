@@ -449,13 +449,22 @@ duo and single stamps and their SHA-256 hashes).
 
 `meta-solovox/conf/machine/include/soc-allwinner-h618.inc` holds what every
 Allwinner H618 board shares, and `solovox-z8pro.conf` holds only what is
-particular to that board. Together they select the Cortex-A53 tuning, Ophub's pinned 6.18.53 BSP
-kernel and X98H U-Boot. Mainline kernel support is not substituted: the board's
-wired Ethernet relies on H618 vendor BSP support. The layer compiles and applies
-the Z8Pro overlay that changes the Ethernet PHY's MDIO address to zero. Its
-kernel recipe packages the prebuilt kernel, DTBs, and module tree; it does not
-inherit the kernel build class, so it does not create `kernel-module-*`
-subpackage output or support `KERNEL_MODULE_AUTOLOAD`.
+particular to that board. Together they select the Cortex-A53 tuning, the
+`linux-solovox` kernel and X98H U-Boot. `linux-solovox` builds Linux 6.18 from
+the source tree that the Ophub kernels use, because mainline lacks the H618
+display, audio, Ethernet and Wi-Fi drivers. Its configuration is made of small
+fragments, and every module they select is installed. The image boots
+`/boot/Image` with `/boot/sun50i-h618-solovox-z8pro.dtb`; the boot menus are
+`extlinux-single.conf` and `extlinux-duo.conf` in
+`meta-solovox/recipes-core/images/files/`.
+
+`linux-solovox-bsp` packages Ophub's prebuilt 6.18.53 kernel and is kept as a
+fallback. It installs the same boot file names, so one line in
+`conf/local.conf` goes back to it:
+
+```conf
+PREFERRED_PROVIDER_virtual/kernel = "linux-solovox-bsp"
+```
 
 The upstream Ophub download URL for kernel 6.18.53 currently returns 404. Keep
 the verified `downloads/6.18.53.tar.gz` cache (and its `.done` metadata);

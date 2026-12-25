@@ -5,7 +5,8 @@ ALBOX_SINGLE_FLASH_DEPEND = "${@'albox-flash-initramfs:do_image_complete' if d.g
 ALBOX_SINGLE_FLASH_POSTPROCESS = "${@'albox_install_flash_initramfs;' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'single' else ''}"
 ALBOX_DUO_UPGRADE_PACKAGES = "${@'albox-upgrade' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
 ALBOX_DUO_WIC_DEPEND = "${@'u-boot-mkimage-native:do_populate_sysroot' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
-ALBOX_DUO_PREPROCESS = "${@'albox_install_duo_selector; albox_set_duo_fstab;' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
+ALBOX_EXTLINUX_PREPROCESS = "${@'albox_install_extlinux;' if d.getVar('ALBOX_ROOTFS_LAYOUT') else ''}"
+ALBOX_DUO_PREPROCESS = "${@'albox_set_duo_fstab;' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
 ALBOX_DUO_BOOT_METADATA = "${@'albox_install_duo_boot_metadata;' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
 ALBOX_OVERLAY_INITRAMFS_DEPEND = "${@'albox-overlay-initramfs:do_image_complete' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
 ALBOX_OVERLAY_INITRAMFS_POSTPROCESS = "${@'albox_install_overlay_initramfs;' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
@@ -16,7 +17,7 @@ IMAGE_INSTALL:append:solovox-z8pro = " ${ALBOX_SINGLE_FLASH_PACKAGES} ${ALBOX_DU
 IMAGE_INSTALL:append:solovox-z8pro = " grow-data ${@'' if d.getVar('ALBOX_OVERLAY_ENABLED') else 'grow-data-openrc'}"
 do_rootfs[depends] += " ${ALBOX_SINGLE_FLASH_DEPEND} ${ALBOX_OVERLAY_INITRAMFS_DEPEND}"
 do_image_wic[depends] += " ${ALBOX_DUO_WIC_DEPEND}"
-ROOTFS_POSTPROCESS_COMMAND:prepend = "${ALBOX_DUO_PREPROCESS}"
+ROOTFS_POSTPROCESS_COMMAND:prepend = "${ALBOX_EXTLINUX_PREPROCESS} ${ALBOX_DUO_PREPROCESS}"
 ROOTFS_POSTPROCESS_COMMAND += " ${ALBOX_SINGLE_FLASH_POSTPROCESS} ${ALBOX_OVERLAY_INITRAMFS_POSTPROCESS} ${ALBOX_DUO_BOOT_METADATA} albox_record_build_stamp;"
 
 albox_install_overlay_initramfs() {
@@ -40,10 +41,11 @@ albox_install_overlay_initramfs() {
 	[ ! -e ${IMAGE_ROOTFS}/etc/init.d/grow-data ] || bbfatal "grow-data service in an overlay image"
 }
 
-albox_install_duo_selector() {
-	[ -f "${WORKDIR}/extlinux-duo.conf" ] || bbfatal "Missing duo extlinux template"
+# The kernel packages carry no boot menu: it depends on the disk layout.
+albox_install_extlinux() {
+	[ -f "${WORKDIR}/extlinux-${ALBOX_ROOTFS_LAYOUT}.conf" ] || bbfatal "Missing ${ALBOX_ROOTFS_LAYOUT} extlinux template"
 	install -d ${IMAGE_ROOTFS}/boot/extlinux
-	install -m 0644 "${WORKDIR}/extlinux-duo.conf" ${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf
+	install -m 0644 "${WORKDIR}/extlinux-${ALBOX_ROOTFS_LAYOUT}.conf" ${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf
 	if [ "${ALBOX_ROOTFS_FSTYPE}" = squashfs ]; then
 		[ "${ALBOX_ROOTFS_LAYOUT}" = duo ] || bbfatal "SquashFS rootfs requires duo"
 		sed -i 's/rootfstype=ext4/rootfstype=squashfs/g' ${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf
