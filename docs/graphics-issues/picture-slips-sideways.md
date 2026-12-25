@@ -139,3 +139,5 @@ correct picture is the better choice here.
 
 - Tested only at 3440x1440, 100 Hz. Not with video playback, and not for hours.
 - Other modes may behave differently.
+- The display IOMMU also reduces the bad frames, but not under full load. It can't
+  replace the priority bit ([measurements](display-iommu-slowdown.md#can-the-iommu-replace-the-priority-bit)).
