@@ -103,6 +103,10 @@ echo 0 > "$P"
 The values are nanoseconds. Subtract, then divide by the number of frames that
 were drawn in that time. Count a client id that appears twice only once.
 
+If two programs use the GPU at the same time, their times can overlap and include
+waiting. Add them up: if the sum is more than the frame time, don't read them as the
+cost of each program.
+
 ### 4. Is the display keeping up?
 
 [`tools/mbus.c`](tools/mbus.c) counts the frames in which the display ran out of
