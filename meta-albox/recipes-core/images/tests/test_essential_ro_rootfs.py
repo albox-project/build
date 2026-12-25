@@ -41,7 +41,7 @@ def check_recipes_and_configs() -> None:
     albox_conf = read_text("meta-albox/conf/distro/albox.conf")
     assert 'CMDLINE_ROOTFS:append:rpi = " ro"' in albox_conf, "albox.conf missing rpi ro cmdline"
 
-    extlinux = read_text("meta-solovox/recipes-kernel/linux/files/extlinux.conf")
+    extlinux = read_text("meta-solovox/recipes-core/images/files/extlinux-single.conf")
     for line in extlinux.splitlines():
         if "APPEND root=" in line:
             assert " ro " in line and " rw " not in line, f"extlinux.conf not ro: {line}"

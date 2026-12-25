@@ -19,7 +19,7 @@ WIC_CLASS = ROOT / "poky/meta/classes-recipe/image_types_wic.bbclass"
 P1_CLASS = ROOT / "meta-solovox/classes/solovox-p1-image.bbclass"
 INITRAMFS = ROOT / "meta-solovox/recipes-core/images/albox-flash-initramfs.bb"
 INITRAMFS_ARCHIVE = ROOT / "tmp/deploy/images/solovox-z8pro/albox-flash-initramfs-solovox-z8pro.cpio.gz"
-EXTLINUX = ROOT / "meta-solovox/recipes-kernel/linux/files/extlinux.conf"
+EXTLINUX = ROOT / "meta-solovox/recipes-core/images/files/extlinux-single.conf"
 COMMON = ROOT / "meta-solovox/recipes-core/albox-common-writer"
 LIB = COMMON / "files/albox-writer-lib.sh"
 STREAM = COMMON / "files/albox-flash-stream.c"
@@ -261,10 +261,10 @@ def check_extlinux_source():
     assert "root=" not in flash, flash
     assert "clk_ignore_unused" in flash, flash
     assert "console=ttyS0,115200" in flash, flash
-    assert "  LINUX /boot/vmlinuz-6.18.53-ophub\n" in bsp, bsp
-    assert "  LINUX /boot/vmlinuz-6.18.53-ophub\n" in flash, flash
-    assert "  FDT /boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb\n" in bsp, bsp
-    assert "  FDT /boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb\n" in flash, flash
+    assert "  LINUX /boot/Image\n" in bsp, bsp
+    assert "  LINUX /boot/Image\n" in flash, flash
+    assert "  FDT /boot/sun50i-h618-solovox-z8pro.dtb\n" in bsp, bsp
+    assert "  FDT /boot/sun50i-h618-solovox-z8pro.dtb\n" in flash, flash
     print("PASS extlinux.conf: DEFAULT bsp unchanged, flash label INITRD without root=")
 
 
@@ -419,11 +419,11 @@ def main():
     append = IMAGE_APPEND.read_text()
     image_common = IMAGE_COMMON.read_text()
     check_duo_fstab_hook(image_common)
-    assert "albox-duo-finalize.sh" in append and "extlinux-duo.conf" in append
+    assert "albox-duo-finalize.sh" in append and "extlinux-${ALBOX_ROOTFS_LAYOUT}.conf" in append
     assert "'albox-flash util-linux-findmnt' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'single'" in image_common
     assert "ALBOX_DUO_UPGRADE_PACKAGES = \"${@'albox-upgrade' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}\"" in image_common
     assert 'IMAGE_INSTALL:append:solovox-z8pro = " ${ALBOX_SINGLE_FLASH_PACKAGES} ${ALBOX_DUO_UPGRADE_PACKAGES}"' in image_common
-    assert "albox_install_duo_selector" in image_common and "albox_set_duo_fstab" in image_common
+    assert "albox_install_extlinux" in image_common and "albox_set_duo_fstab" in image_common
     assert "albox_install_duo_boot_metadata" in image_common
     selector = DUO_SELECTOR.read_text()
     assert selector.startswith("DEFAULT bsp-A")
