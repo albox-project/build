@@ -3,13 +3,16 @@
 # the last saved time or the time of the image build, whichever is later. The
 # clock never goes back here; ntpd corrects it once there is a network.
 
-description="Set the clock to the last known time"
+description="Set the time zone, and the clock to the last known time"
 
 depend() {
 	provide clock
 }
 
 start() {
+	# Before the first service that prints a local time.
+	/usr/bin/albox-timezone --apply || ewarn "using the time zone of the image"
+
 	local now best saved stamp built= t
 	now=$(date +%s)
 	best=$now
