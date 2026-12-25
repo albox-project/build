@@ -4,8 +4,6 @@ SUMMARY = "Ophub Allwinner BSP kernel and H618 Z8Pro device trees"
 LICENSE = "CLOSED"
 inherit deploy
 COMPATIBLE_MACHINE = "^solovox-z8pro$"
-# The project ethfix .dtso is superseded by the pinned x98h-100mb DTB below;
-# it stays in the layer so this change can be reverted with one recipe edit.
 SRC_URI = "https://github.com/ophub/kernel/releases/download/kernel_stable/6.18.53.tar.gz;downloadfilename=6.18.53.tar.gz \
            https://raw.githubusercontent.com/ophub/amlogic-s9xxx-armbian/92b3255e030d19bb1c21f50f3b5a0794ab1155b5/build-armbian/armbian-files/platform-files/allwinner/bootfs/dtb/allwinner/sun50i-h618-x98h-100mb.dtb;downloadfilename=sun50i-h618-x98h-100mb.dtb;name=x98h100mb"
 SRC_URI[sha256sum] = "269dd8ded019f829723968a236bac40335dc9488aac8f22cf1afd5b9f3a20bb7"
