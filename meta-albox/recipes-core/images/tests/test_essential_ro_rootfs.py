@@ -46,7 +46,7 @@ def check_recipes_and_configs() -> None:
         if "APPEND root=" in line:
             assert " ro " in line and " rw " not in line, f"extlinux.conf not ro: {line}"
 
-    extlinux_duo = read_text("meta-solovox/recipes-core/images/files/extlinux-duo.conf")
+    extlinux_duo = read_text("meta-albox/recipes-core/images/files/extlinux-duo.conf")
     for line in extlinux_duo.splitlines():
         if "APPEND root=" in line:
             assert " ro " in line and " rw " not in line, f"extlinux-duo.conf not ro: {line}"
@@ -72,7 +72,7 @@ def check_postprocess_and_mutations() -> None:
         (root / "etc/default").mkdir(parents=True)
         (root / "etc/fstab").write_text(
             "# comment\n"
-            "PARTUUID=abcd1234-02 / ext4 noatime,errors=remount-ro 0 1\n"
+            "PARTUUID=0badc0de-02 / ext4 noatime,errors=remount-ro 0 1\n"
             "proc /proc proc defaults 0 0\n"
             "tmpfs /run tmpfs mode=0755,nodev,nosuid,strictatime 0 0\n"
         )
@@ -99,7 +99,7 @@ def check_postprocess_and_mutations() -> None:
         assert 'DROPBEAR_EXTRA_ARGS="-B"' in db
 
         # An overlay image delegates root policy to the shared overlay boot.
-        (root / "etc/fstab").write_text("PARTUUID=abcd1234-02 / ext4 noatime,errors=remount-ro 0 1\n")
+        (root / "etc/fstab").write_text("PARTUUID=0badc0de-02 / ext4 noatime,errors=remount-ro 0 1\n")
         (root / "etc/default/dropbear").write_text('DROPBEAR_EXTRA_ARGS="-B"\nDROPBEAR_RSAKEY_DIR=/etc/dropbear\n')
         direct_root_fstab = (root / "etc/fstab").read_text()
         result = run_postprocess_sim(root, "1")
@@ -114,8 +114,8 @@ def check_postprocess_and_mutations() -> None:
 
         # Mutation: duplicate / in fstab must fail (root_seen != 1)
         (root / "etc/fstab").write_text(
-            "PARTUUID=abcd1234-02 / ext4 noatime,errors=remount-ro 0 1\n"
-            "PARTUUID=abcd1234-03 / ext4 noatime,errors=remount-ro 0 1\n"
+            "PARTUUID=0badc0de-02 / ext4 noatime,errors=remount-ro 0 1\n"
+            "PARTUUID=0badc0de-03 / ext4 noatime,errors=remount-ro 0 1\n"
         )
         bad3 = run_postprocess_sim(root)
         assert bad3.returncode != 0, "mutation: duplicate / in fstab should fail"
@@ -125,7 +125,7 @@ def check_postprocess_and_mutations() -> None:
         fn_body = extract_shell_fn(essential, "albox_essential_read_only_rootfs")
         mutated_fn = fn_body.replace("$4 !~ /(^|,)ro(,|$)/", "$4 !~ /ro/")
         assert mutated_fn != fn_body
-        (root / "etc/fstab").write_text("PARTUUID=abcd1234-02 / ext4 noatime,errors=remount-ro 0 1\n")
+        (root / "etc/fstab").write_text("PARTUUID=0badc0de-02 / ext4 noatime,errors=remount-ro 0 1\n")
         mut_res = subprocess.run(
             ["sh", "-c", f'set -eu\nbbfatal() {{ exit 1; }}\nALBOX_OVERLAY_ENABLED=\nIMAGE_ROOTFS="{root}"\n' + mutated_fn],
             capture_output=True, text=True,
@@ -143,10 +143,10 @@ def check_postprocess_and_mutations() -> None:
         single_fstab = (root / "etc/fstab").read_text()
         assert "ro,noatime,errors=remount-ro 0 0" in single_fstab
         slot_b = subprocess.run(
-            ["sed", "1s|^[^ ]* |PARTUUID=abcd1234-03 |"],
+            ["sed", "1s|^[^ ]* |PARTUUID=0badc0de-03 |"],
             input=single_fstab, capture_output=True, text=True, check=True,
         ).stdout
-        assert slot_b.startswith("PARTUUID=abcd1234-03 / ext4 ro,noatime,errors=remount-ro 0 0")
+        assert slot_b.startswith("PARTUUID=0badc0de-03 / ext4 ro,noatime,errors=remount-ro 0 0")
 
     # 3. RPi (/dev/root / auto defaults 1 1 -> ro 1 0)
     with tempfile.TemporaryDirectory() as tmp:

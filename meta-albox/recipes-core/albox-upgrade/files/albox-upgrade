@@ -24,8 +24,9 @@ P1_RESERVE_KB=131072
 DATA_SIZE_BYTES=268435456
 DATA_START_SECTOR=$((2048 + (BOOT_SIZE_BYTES + 2 * SLOT_SIZE_BYTES) / 512))
 DATA_MIN_SECTORS=$((DATA_SIZE_BYTES / 512))
-DISK_ID=abcd1234
-DISK_ID_OD=1234abcd
+DISK_ID=@ALBOX_DISK_ID@
+# The same ID as od prints it: two little-endian halves, the low one first.
+DISK_ID_OD=${DISK_ID#????}${DISK_ID%????}
 
 USAGE="usage: albox-upgrade <http-url> [--test] | --status"
 
@@ -307,8 +308,8 @@ overlay_lower_source() {
 check_overlay_lower() {
 	part=$1
 	case "$part" in
-		mmcblk*p2) expected_slot=A; expected_partuuid=abcd1234-02 ;;
-		mmcblk*p3) expected_slot=B; expected_partuuid=abcd1234-03 ;;
+		mmcblk*p2) expected_slot=A; expected_partuuid=@ALBOX_DISK_ID@-02 ;;
+		mmcblk*p3) expected_slot=B; expected_partuuid=@ALBOX_DISK_ID@-03 ;;
 		*) die "root is not a duo slot: /dev/$part" ;;
 	esac
 	[ -r "$PROC/cmdline" ] || die "cannot read kernel cmdline: $PROC/cmdline"
@@ -367,16 +368,16 @@ resolve_root_slot() {
 			INACTIVE_SLOT=B
 			ACTIVE_PART=2
 			INACTIVE_PART=3
-			ACTIVE_PARTUUID=abcd1234-02
-			INACTIVE_PARTUUID=abcd1234-03
+			ACTIVE_PARTUUID=@ALBOX_DISK_ID@-02
+			INACTIVE_PARTUUID=@ALBOX_DISK_ID@-03
 			;;
 		mmcblk*p3)
 			ACTIVE_SLOT=B
 			INACTIVE_SLOT=A
 			ACTIVE_PART=3
 			INACTIVE_PART=2
-			ACTIVE_PARTUUID=abcd1234-03
-			INACTIVE_PARTUUID=abcd1234-02
+			ACTIVE_PARTUUID=@ALBOX_DISK_ID@-03
+			INACTIVE_PARTUUID=@ALBOX_DISK_ID@-02
 			;;
 		*) die "root is not a duo slot: $root_src" ;;
 	esac
@@ -441,14 +442,14 @@ check_boot_part() {
 	actual_size=$(blockdev --getsize64 "$device" 2>/dev/null) || die "cannot read size: $device"
 	[ "$actual_size" = "$BOOT_SIZE_BYTES" ] ||
 		die "boot partition size mismatch: device=$device actual=$actual_size expected=$BOOT_SIZE_BYTES (512 MiB p1 required; a 128 MiB card needs a full bmaptool reflash)"
-	check_part_identity "$device" abcd1234-01 1
+	check_part_identity "$device" @ALBOX_DISK_ID@-01 1
 }
 
 check_data_part() {
 	device=$1
 	actual_size=$(blockdev --getsize64 "$device" 2>/dev/null) || die "cannot read size: $device"
 	[ "$actual_size" -ge "$DATA_SIZE_BYTES" ] || die "size too small: device=$device actual=$actual_size minimum=$DATA_SIZE_BYTES"
-	check_part_identity "$device" abcd1234-04 1
+	check_part_identity "$device" @ALBOX_DISK_ID@-04 1
 	part=${device##*/}
 	dir="$SYSFS/block/$DISK/$part"
 	p4_start=$(read_sysfs_uint "$dir/start")
@@ -526,7 +527,7 @@ find_p1_mount() {
 			PARTUUID=*|UUID=*)
 				alias=$(printf '%s\n' "$source" | tr 'A-Z' 'a-z')
 				case "$alias" in
-					partuuid=abcd1234-01) is_p1=1 ;;
+					partuuid=@ALBOX_DISK_ID@-01) is_p1=1 ;;
 					"uuid=$p1_uuid") [ -n "$p1_uuid" ] && is_p1=1 ;;
 				esac
 				;;
@@ -1036,7 +1037,7 @@ check_inactive() {
 			die "inactive fstab line 1 is not /dev/root / squashfs"
 	fi
 	case "$fstab" in
-		*abcd1234-02*|*abcd1234-03*) die "inactive fstab still references slot PARTUUID" ;;
+		*@ALBOX_DISK_ID@-02*|*@ALBOX_DISK_ID@-03*) die "inactive fstab still references slot PARTUUID" ;;
 	esac
 	if [ "$ROOT_IS_OVERLAY" = 1 ]; then
 		inactive_id_file="$INACTIVE_MNT/etc/albox-platform/overlay-lower-id"

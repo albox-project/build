@@ -273,11 +273,12 @@ refuses it before any write and asks for a full-card `bmaptool` reflash with
 the stamped duo WIC described below.
 
 The tool finds the mounted root disk and its mmc CID, derives the active slot
-from the root PARTUUID (`abcd1234-02` = A, `abcd1234-03` = B), and uses the other
-slot as the target. It refuses unsafe URLs, a duplicate or
-missing CID, a wrong disk ID, a mounted target, wrong partition PARTUUIDs or
-geometry, invalid bmap ranges, and an inactive image whose layout, build stamp,
-`/dev/root` fstab, or MP lower ID (`duo-<hash>`) is invalid.
+from the root PARTUUID (on the Z8Pro `abcd1234-02` = A and `abcd1234-03` = B;
+the machine sets the ID in `ALBOX_DISK_ID`), and uses the other slot as the
+target. It refuses unsafe URLs, a duplicate or missing CID, a wrong disk ID, a
+mounted target, wrong partition PARTUUIDs or geometry, invalid bmap ranges, and
+an inactive image whose layout, build stamp, `/dev/root` fstab, or MP lower ID
+(`duo-<hash>`) is invalid.
 
 For **ext4 duo images**, after fetching and validating the bmap, the shared
 writer streams all 2 GiB of input but writes and hashes only mapped blocks on
@@ -455,8 +456,8 @@ the source tree that the Ophub kernels use, because mainline lacks the H618
 display, audio, Ethernet and Wi-Fi drivers. Its configuration is made of small
 fragments, and every module they select is installed. The image boots
 `/boot/Image` with `/boot/sun50i-h618-solovox-z8pro.dtb`; the boot menus are
-`extlinux-single.conf` and `extlinux-duo.conf` in
-`meta-solovox/recipes-core/images/files/`.
+`meta-albox/recipes-core/images/files/extlinux-duo.conf` and, for the `single`
+layout, `meta-solovox/recipes-core/images/files/extlinux-single.conf`.
 
 `linux-solovox-bsp` packages Ophub's prebuilt 6.18.53 kernel and is kept as a
 fallback. It installs the same boot file names, so one line in
@@ -492,7 +493,12 @@ accept the firmware license, enable it with
 2. **Write `conf/machine/<board>.conf`.** Require the SoC include and set only
    what is particular to the board: the bootloader and kernel providers, extra
    `MACHINE_FEATURES`, firmware in `MACHINE_ESSENTIAL_EXTRA_RDEPENDS`,
-   `VIRTUAL-RUNTIME_ir-keytable-keymaps`, the disk ID and `PACKAGE_FEED_ARCHS`.
+   `VIRTUAL-RUNTIME_ir-keytable-keymaps` and `PACKAGE_FEED_ARCHS`. For the A/B
+   layout and `albox-upgrade`, also require
+   `conf/machine/include/albox-rootfs-layout.inc` (the H618 include does), set
+   `ALBOX_DISK_ID` (8 lower-case hex digits, its own for each board),
+   `ALBOX_BOOT_FDT` and `ALBOX_BOOT_ARGS`, and provide a `WKS_FILE` with the same
+   partitions and a bootloader that runs `boot.scr` from the first one.
 3. **Set the capabilities** that the shared images read. They are off by default:
 
    | Variable | Set it when |

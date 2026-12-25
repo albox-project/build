@@ -16,15 +16,16 @@ INIT = ROOT / 'meta-albox/recipes-core/images/files/albox-overlay-init'
 STATE = ROOT / 'meta-albox/recipes-core/images/files/albox-overlay-state'
 HASH = ROOT / 'meta-albox/recipes-core/images/files/albox-overlay-lower-id.py'
 OVERLAY_INIT_RECIPE = ROOT / 'meta-albox/recipes-core/overlay-init/albox-overlay-init_1.0.bb'
-DISCOVER_RECIPE = ROOT / 'meta-solovox/recipes-core/overlay-init/solovox-overlay-discover_1.0.bb'
-INITRAMFS_RECIPE = ROOT / 'meta-solovox/recipes-core/images/albox-overlay-initramfs.bb'
-DISCOVER = ROOT / 'meta-solovox/recipes-core/images/files/overlay-initramfs/discover-root'
+DISCOVER_RECIPE = ROOT / 'meta-albox/recipes-core/overlay-init/albox-overlay-discover_1.0.bb'
+INITRAMFS_RECIPE = ROOT / 'meta-albox/recipes-core/images/albox-overlay-initramfs.bb'
+DISCOVER = ROOT / 'meta-albox/recipes-core/images/files/albox-overlay-discover'
 APPEND = ROOT / 'meta-solovox/recipes-core/images/albox-image-%.bbappend'
-SOLOVOX_IMAGE_COMMON = ROOT / 'meta-solovox/recipes-core/images/solovox-image-common.inc'
+IMAGE_LAYOUT = ROOT / 'meta-albox/recipes-core/images/albox-image-layout.inc'
 SINGLE_CONF = ROOT / 'meta-solovox/recipes-core/images/files/extlinux-single.conf'
-DUO_CONF = ROOT / 'meta-solovox/recipes-core/images/files/extlinux-duo.conf'
-GROW = ROOT / 'meta-solovox/recipes-core/grow-data/files/grow-data'
-GROW_RECIPE = ROOT / 'meta-solovox/recipes-core/grow-data/grow-data_0.1.bb'
+DUO_CONF = ROOT / 'meta-albox/recipes-core/images/files/extlinux-duo.conf'
+DISK_ID_CLASS = ROOT / 'meta-albox/classes/albox-disk-id.bbclass'
+GROW = ROOT / 'meta-albox/recipes-core/grow-data/files/grow-data'
+GROW_RECIPE = ROOT / 'meta-albox/recipes-core/grow-data/grow-data_0.1.bb'
 ROOT_SERVICE = ROOT / 'meta-albox/recipes-init/openrc/files/root.initd'
 OPENRC_RUN = ROOT / 'meta-albox/recipes-init/openrc/tests/openrc_run.sh'
 UDHCPC_SCRIPT = ROOT / 'poky/meta/recipes-core/busybox/files/simple.script'
@@ -76,7 +77,7 @@ def check_fallback(case, reason, mutation=None, profile='mp', fallback_reason=No
             assert before in source
             source = source.replace(before, after, 1)
         source = source.replace('PATH=/sbin:/bin:/usr/sbin:/usr/bin', f'PATH={fakebin}:/usr/bin:/bin')
-        (path / 'cmdline').write_text('console=ttyS0 root=PARTUUID=abcd1234-01 ro\n')
+        (path / 'cmdline').write_text('console=ttyS0 root=PARTUUID=0badc0de-01 ro\n')
         source = source.replace('/proc/cmdline', str(path / 'cmdline'))
         source = source.replace('. /sbin/discover-root', ':')
         source = source.replace('. /sbin/albox-overlay-state',
@@ -126,7 +127,7 @@ def check_discovery(slot, case, mutation=None):
             (part / 'partition').write_text(f'{number}\n')
             (sysfs / part.name).symlink_to(part)
             (dev / part.name).touch()
-        partuuid = f'abcd1234-0{root_no}'
+        partuuid = f'0badc0de-0{root_no}'
         (path / 'proc/cmdline').write_text(f'console=ttyS0 root=PARTUUID={partuuid} ro\n')
         labels = {data_no: 'data'}
         if case == 'missing' or case == 'unformatted':
@@ -140,7 +141,7 @@ def check_discovery(slot, case, mutation=None):
                         + f'*TYPE*"{dev}/mmcblk0p{data_no}"*) echo {"" if case == "unformatted" else "ext4"};;\n'
                         + 'esac\n')
         fake.chmod(0o755)
-        source = DISCOVER.read_text().replace('/proc/cmdline', str(path / 'proc/cmdline'))
+        source = DISCOVER.read_text().replace('@ALBOX_DISK_ID@', '0badc0de').replace('/proc/cmdline', str(path / 'proc/cmdline'))
         if mutation:
             before, after = mutation
             assert before in source
@@ -319,13 +320,15 @@ def check_packaged_init(discover_mutation=None):
         discover_recipe = discover_recipe.replace(before, after)
     discover_body = discover_recipe.split('do_install() {\n', 1)[1].split('\n}', 1)[0]
     initramfs_recipe = INITRAMFS_RECIPE.read_text()
+    set_disk_id = re.search(r'^albox_set_disk_id\(\) \{.*?^\}\n', DISK_ID_CLASS.read_text(), re.M | re.S).group(0)
+    set_disk_id = set_disk_id.replace('${ALBOX_DISK_ID}', '0badc0de')
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
         env = dict(os.environ, D=str(path), WORKDIR=str(INIT.parent), base_sbindir='/sbin', sbindir='/usr/sbin')
         result = subprocess.run(['/bin/sh', '-ec', body], capture_output=True, text=True, env=env)
         assert result.returncode == 0, result
         discover_env = dict(os.environ, D=str(path), WORKDIR=str(DISCOVER.parent), base_sbindir='/sbin', sbindir='/usr/sbin')
-        result = subprocess.run(['/bin/sh', '-ec', discover_body], capture_output=True, text=True, env=discover_env)
+        result = subprocess.run(['/bin/sh', '-ec', set_disk_id + discover_body], capture_output=True, text=True, env=discover_env)
         assert result.returncode == 0, result
         installed_init = (path / 'init').read_text()
         assert '. /sbin/albox-overlay-state' in installed_init
@@ -333,6 +336,7 @@ def check_packaged_init(discover_mutation=None):
         assert 'FILES:${PN} = "/init /sbin/albox-overlay-state"' in recipe
         assert '. /sbin/discover-root' in installed_init
         assert (path / 'sbin/discover-root').is_file(), 'discover-root missing from /sbin in D'
+        assert '0badc0de-01) slot=single' in (path / 'sbin/discover-root').read_text(), 'disk ID not filled in'
         assert 'FILES:${PN} = "${base_sbindir}/discover-root"' in discover_recipe
         assert '/sbin/grow-data' in installed_init and '${D}${base_sbindir}/grow-data' in GROW_RECIPE.read_text()
     print('PASS MP package: /init sources helpers and discover-root at their installed /sbin paths')
@@ -546,8 +550,8 @@ def check_soft_refused(state_mutation=None, init_mutation=None):
             (path / 'bin/switch_root').write_text(f'#!/bin/sh\necho "$*" >> {path}/switch-log\n')
             for entry in (path / 'bin').iterdir():
                 entry.chmod(0o755)
-            cmdline = ('console=ttyS0 root=PARTUUID=abcd1234-01 ro albox.overlay.reset=soft:n1\n'
-                       if source == 'bootarg' else 'console=ttyS0 root=PARTUUID=abcd1234-01 ro\n')
+            cmdline = ('console=ttyS0 root=PARTUUID=0badc0de-01 ro albox.overlay.reset=soft:n1\n'
+                       if source == 'bootarg' else 'console=ttyS0 root=PARTUUID=0badc0de-01 ro\n')
             (path / 'cmdline').write_text(cmdline)
             state_source = STATE.read_text().replace('>/dev/console', f'>>{path}/console')
             if state_mutation:
@@ -592,14 +596,14 @@ def check_boot_modes():
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
         for cmdline, expected in (
-            ('console=ttyS0 root=PARTUUID=abcd1234-01 ro albox.overlay.safe=1', 'safe=1 op= nonce= confirm= reason='),
-            ('root=PARTUUID=abcd1234-01 albox.overlay.reset=factory:f1 albox.overlay.confirm=ERASE-DATA',
+            ('console=ttyS0 root=PARTUUID=0badc0de-01 ro albox.overlay.safe=1', 'safe=1 op= nonce= confirm= reason='),
+            ('root=PARTUUID=0badc0de-01 albox.overlay.reset=factory:f1 albox.overlay.confirm=ERASE-DATA',
              'safe=0 op=factory nonce=f1 confirm=ERASE-DATA reason='),
-            ('root=PARTUUID=abcd1234-01 albox.overlay.reset=factory:f1', 'reason=factory reset needs confirm=ERASE-DATA'),
-            ('root=PARTUUID=abcd1234-01 albox.overlay.safe=1 albox.overlay.reset=factory:f1 albox.overlay.confirm=ERASE-DATA',
+            ('root=PARTUUID=0badc0de-01 albox.overlay.reset=factory:f1', 'reason=factory reset needs confirm=ERASE-DATA'),
+            ('root=PARTUUID=0badc0de-01 albox.overlay.safe=1 albox.overlay.reset=factory:f1 albox.overlay.confirm=ERASE-DATA',
              'reason=safe and reset boot'),
-            ('root=PARTUUID=abcd1234-01 albox.overlay.safe=1 albox.overlay.safe=1', 'reason=duplicate safe boot argument'),
-            ('root=PARTUUID=abcd1234-01 albox.overlay.reset=factory:bad! albox.overlay.confirm=ERASE-DATA', 'reason=invalid reset nonce'),
+            ('root=PARTUUID=0badc0de-01 albox.overlay.safe=1 albox.overlay.safe=1', 'reason=duplicate safe boot argument'),
+            ('root=PARTUUID=0badc0de-01 albox.overlay.reset=factory:bad! albox.overlay.confirm=ERASE-DATA', 'reason=invalid reset nonce'),
         ):
             (path / 'cmdline').write_text(cmdline + '\n')
             source = ('parse_boot_mode() {\n' + function + '\n}\n'
@@ -638,7 +642,7 @@ def check_dev_profile_boot():
             target.chmod(0o755)
         source = INIT.read_text()
         source = source.replace('PATH=/sbin:/bin:/usr/sbin:/usr/bin', f'PATH={fakebin}:/usr/bin:/bin')
-        (path / 'cmdline').write_text('console=ttyS0 root=PARTUUID=abcd1234-01 ro\n')
+        (path / 'cmdline').write_text('console=ttyS0 root=PARTUUID=0badc0de-01 ro\n')
         source = source.replace('/proc/cmdline', str(path / 'cmdline'))
         source = source.replace('. /sbin/discover-root', ':')
         source = source.replace('. /sbin/albox-overlay-state', '''
@@ -665,7 +669,7 @@ overlay_process_reset() { echo called > "''' + str(path / 'reset-called') + '''"
         assert f'{path / "merged"} /sbin/init' in (path / 'switch-log').read_text()
 
         (path / 'cmdline').write_text(
-            'console=ttyS0 root=PARTUUID=abcd1234-01 ro albox.overlay.reset=factory:x albox.overlay.confirm=ERASE-DATA\n')
+            'console=ttyS0 root=PARTUUID=0badc0de-01 ro albox.overlay.reset=factory:x albox.overlay.confirm=ERASE-DATA\n')
         result = subprocess.run(['/bin/sh', str(path / 'init')], capture_output=True, text=True, timeout=5)
         assert result.returncode == 0 and 'reset arguments are unavailable in dev profile' in (path / 'console').read_text()
         assert request.read_text() == 'op=factory\nnonce=queued\n'
@@ -701,7 +705,7 @@ def check_apps_bind_mount(mutation=None):
             assert before in source
             source = source.replace(before, after, 1)
         source = source.replace('PATH=/sbin:/bin:/usr/sbin:/usr/bin', f'PATH={fakebin}:/usr/bin:/bin')
-        (path / 'cmdline').write_text('console=ttyS0 root=PARTUUID=abcd1234-01 ro\n')
+        (path / 'cmdline').write_text('console=ttyS0 root=PARTUUID=0badc0de-01 ro\n')
         source = source.replace('/proc/cmdline', str(path / 'cmdline'))
         source = source.replace('. /sbin/discover-root', ':')
         source = source.replace('. /sbin/albox-overlay-state', '''
@@ -964,19 +968,19 @@ def main():
     init = INIT.read_text()
     adapter = DISCOVER.read_text()
     append = APPEND.read_text()
-    solovox_common = SOLOVOX_IMAGE_COMMON.read_text()
+    image_layout = IMAGE_LAYOUT.read_text()
     fstab = FSTAB.read_text()
     assert 'ALBOX_BOOT_PROFILE = "dev"' in recipe
     assert 'albox_overlay_rootfs' in common and 'ALBOX_BOOT_PROFILE' in common
     assert 'noauto,ro' in common and 'defaults,noauto,nodev,nosuid' in common
     assert 'LABEL=rootfs / ext4' in fstab and 'LABEL=data /mnt/data ext4' in fstab
-    assert '[ ! -e ${IMAGE_ROOTFS}/etc/init.d/grow-data ]' in solovox_common
+    assert '[ ! -e ${IMAGE_ROOTFS}/etc/init.d/grow-data ]' in image_layout
     assert 'exec switch_root /merged /sbin/init' in init
     assert 'exec switch_root /oldroot /sbin/init' in init
     assert 'ro,noload' in init and 'rw,nodev,nosuid' in init
-    assert 'root=PARTUUID=' in adapter and all(x in adapter for x in ('abcd1234-01', 'abcd1234-02', 'abcd1234-03'))
-    assert 'INITRD /boot/albox-overlay-initramfs.cpio.gz' in solovox_common
-    awk = re.search(r"\n\tawk '(.*?)' \"\$conf\" > \"\$conf.overlay\"", solovox_common, re.S)
+    assert 'root=PARTUUID=' in adapter and all(x in adapter for x in ('@ALBOX_DISK_ID@-01', '@ALBOX_DISK_ID@-02', '@ALBOX_DISK_ID@-03'))
+    assert 'INITRD /boot/albox-overlay-initramfs.cpio.gz' in image_layout
+    awk = re.search(r"\n\tawk '(.*?)' \"\$conf\" > \"\$conf.overlay\"", image_layout, re.S)
     assert awk, 'shared overlay selector rewrite missing'
     for layout, conf, expected in (('single', SINGLE_CONF, ('bsp',)),
                                    ('duo', DUO_CONF, ('bsp-A', 'bsp-B'))):
@@ -1161,7 +1165,7 @@ def _check_dd_conv_init(mutation=None):
             assert before in source
             source = source.replace(before, after, 1)
         source = source.replace('PATH=/sbin:/bin:/usr/sbin:/usr/bin', f'PATH={fakebin}:/usr/bin:/bin')
-        (path / 'cmdline').write_text('console=ttyS0 root=PARTUUID=abcd1234-01 ro\n')
+        (path / 'cmdline').write_text('console=ttyS0 root=PARTUUID=0badc0de-01 ro\n')
         source = source.replace('/proc/cmdline', str(path / 'cmdline'))
         source = source.replace('. /sbin/discover-root', ':')
         source = source.replace('. /sbin/albox-overlay-state',

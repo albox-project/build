@@ -1,12 +1,19 @@
-FILESEXTRAPATHS:prepend:solovox-z8pro := "${THISDIR}/files:"
-SRC_URI:append:solovox-z8pro = " file://albox-duo-finalize.sh file://extlinux-single.conf file://extlinux-duo.conf"
-require ${THISDIR}/solovox-image-common.inc
-ALBOX_LAYOUT_FILES_DIR = "${@d.getVar('FILESEXTRAPATHS').split(':')[0]}"
+# The single layout, which updates itself from the flash-mode initramfs. The duo
+# layout comes from meta-albox.
+ALBOX_SINGLE_LAYOUT = "${@'1' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'single' else ''}"
+ALBOX_SINGLE_FILES_DIR := "${THISDIR}/files"
+ALBOX_FLASH_INITRAMFS = "${DEPLOY_DIR_IMAGE}/albox-flash-initramfs-${MACHINE}.cpio.gz"
 
-# Image recipes skip do_unpack, so stage the helpers in WORKDIR before rootfs.
-albox_stage_layout_files() {
-	install -m 0755 "${ALBOX_LAYOUT_FILES_DIR}/albox-duo-finalize.sh" "${WORKDIR}/albox-duo-finalize.sh"
-	install -m 0644 "${ALBOX_LAYOUT_FILES_DIR}/extlinux-${ALBOX_ROOTFS_LAYOUT}.conf" "${WORKDIR}/extlinux-${ALBOX_ROOTFS_LAYOUT}.conf"
+IMAGE_INSTALL:append = "${@' albox-flash util-linux-findmnt' if d.getVar('ALBOX_SINGLE_LAYOUT') else ''}"
+do_rootfs[depends] += "${@'albox-flash-initramfs:do_image_complete' if d.getVar('ALBOX_SINGLE_LAYOUT') else ''}"
+do_rootfs[file-checksums] += "${ALBOX_SINGLE_FILES_DIR}/extlinux-single.conf:True"
+ROOTFS_POSTPROCESS_COMMAND:prepend = "${@'albox_install_single_boot;' if d.getVar('ALBOX_SINGLE_LAYOUT') else ''}"
+
+albox_install_single_boot() {
+	[ "${ALBOX_ROOTFS_FSTYPE}" = ext4 ] || bbfatal "The single layout has an ext4 root filesystem"
+	[ -f "${ALBOX_FLASH_INITRAMFS}" ] || bbfatal "Missing flash initramfs: ${ALBOX_FLASH_INITRAMFS}"
+	install -d ${IMAGE_ROOTFS}/boot/extlinux
+	sed 's/@ALBOX_DISK_ID@/${ALBOX_DISK_ID}/g' "${ALBOX_SINGLE_FILES_DIR}/extlinux-single.conf" > ${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf
+	chmod 0644 ${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf
+	install -m 0644 "${ALBOX_FLASH_INITRAMFS}" ${IMAGE_ROOTFS}/boot/albox-flash-initramfs.cpio.gz
 }
-# This append applies to every machine; only a Solovox layout has the helpers.
-do_rootfs[prefuncs] += "${@'albox_stage_layout_files' if d.getVar('ALBOX_ROOTFS_LAYOUT') else ''}"

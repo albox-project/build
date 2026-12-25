@@ -1,7 +1,6 @@
-SUMMARY = "Solovox MP BusyBox root-overlay initramfs"
+SUMMARY = "Albox BusyBox root-overlay initramfs"
 LICENSE = "MIT"
-COMPATIBLE_MACHINE = "^solovox-z8pro$"
-PACKAGE_INSTALL = "busybox util-linux-blkid e2fsprogs-resize2fs grow-data albox-overlay-init solovox-overlay-discover"
+PACKAGE_INSTALL = "busybox util-linux-blkid e2fsprogs-resize2fs grow-data albox-overlay-init albox-overlay-discover"
 IMAGE_FEATURES = ""
 IMAGE_LINGUAS = ""
 PACKAGE_EXCLUDE = "kernel-image-*"
@@ -11,6 +10,8 @@ IMAGE_ROOTFS_SIZE = "8192"
 IMAGE_ROOTFS_EXTRA_SPACE = "0"
 IMAGE_CLASSES = ""
 inherit image
+# The packages above name the disk; skip this image where they are skipped.
+inherit albox-disk-id
 ROOTFS_POSTPROCESS_COMMAND += " albox_overlay_initramfs_skeleton;"
 albox_overlay_initramfs_skeleton() {
 	for dir in proc sys dev data oldroot merged tmp run; do

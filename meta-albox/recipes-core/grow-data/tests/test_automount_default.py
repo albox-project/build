@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The automount script with the Solovox default, and mdev only in the initramfs."""
+"""The automount script with the default from grow-data, and mdev only in the initramfs."""
 
 import pathlib
 import subprocess
@@ -7,9 +7,9 @@ import subprocess
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
-DEFAULT = ROOT / "meta-solovox/recipes-core/grow-data/files/automount.default"
+DEFAULT = ROOT / "meta-albox/recipes-core/grow-data/files/automount.default"
 SCRIPT = ROOT / "meta-albox/recipes-core/udev/files/albox-automount.sh"
-GROW_DATA = ROOT / "meta-solovox/recipes-core/grow-data/files/grow-data"
+GROW_DATA = ROOT / "meta-albox/recipes-core/grow-data/files/grow-data"
 
 
 def stub(path, body):
@@ -29,7 +29,7 @@ def automount(tmp_path, action, device, blkid="", mounts="", default=True, mount
     (tmp_path / "mounts").write_text(mounts.replace("/run/media", f"{tmp_path}/media"))
     (tmp_path / "mountinfo").write_text("25 1 179:1 / / ro - ext4 /dev/root ro\n")
     if default:
-        (tmp_path / "default").write_text(DEFAULT.read_text())
+        (tmp_path / "default").write_text(DEFAULT.read_text().replace("@ALBOX_DISK_ID@", "0badc0de"))
     script = SCRIPT.read_text()
     for old, new in {
         "PATH=/sbin:/bin:/usr/sbin:/usr/bin": f"PATH={bin_dir}:/usr/bin:/bin",
@@ -54,10 +54,10 @@ def automount(tmp_path, action, device, blkid="", mounts="", default=True, mount
 
 
 @pytest.mark.parametrize("device, blkid", [
-    ("mmcblk2p1", 'LABEL="boot" PARTUUID="abcd1234-01"'),
-    ("mmcblk2p2", 'TYPE="squashfs" PARTUUID="abcd1234-02"'),
-    ("mmcblk2p3", 'LABEL="rootfs-B" PARTUUID="ABCD1234-03"'),
-    ("mmcblk2p4", 'LABEL="data" PARTUUID="abcd1234-04"'),
+    ("mmcblk2p1", 'LABEL="boot" PARTUUID="0badc0de-01"'),
+    ("mmcblk2p2", 'TYPE="squashfs" PARTUUID="0badc0de-02"'),
+    ("mmcblk2p3", 'LABEL="rootfs-B" PARTUUID="0BADC0DE-03"'),
+    ("mmcblk2p4", 'LABEL="data" PARTUUID="0badc0de-04"'),
 ])
 def test_own_partitions_are_never_mounted(tmp_path, device, blkid):
     assert automount(tmp_path, "add", device, f"/dev/{device}: {blkid}") == []
@@ -68,7 +68,7 @@ def test_own_partitions_are_never_mounted(tmp_path, device, blkid):
     ("sda1", 'LABEL="usb-stick" PARTUUID="11112222-01"', True),
     ("sda1", 'LABEL="boot" PARTUUID="11112222-01"', True),
     ("sda", 'LABEL="whole-disk"', True),
-    ("mmcblk2p3", 'LABEL="rootfs-B" PARTUUID="abcd1234-03"', False),
+    ("mmcblk2p3", 'LABEL="rootfs-B" PARTUUID="0badc0de-03"', False),
 ])
 def test_other_filesystems_are_mounted(tmp_path, device, blkid, default):
     calls = automount(tmp_path, "add", device, f"/dev/{device}: {blkid}", default=default)

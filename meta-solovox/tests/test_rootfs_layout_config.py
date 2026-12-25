@@ -8,33 +8,35 @@ import sys
 import tempfile
 from unittest.mock import patch
 
+from layout_files import render, setting
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MACHINE = ROOT / "meta-solovox/conf/machine/solovox-z8pro.conf"
 SOC_INC = ROOT / "meta-solovox/conf/machine/include/soc-allwinner-h618.inc"
-LAYOUT_INC = ROOT / "meta-solovox/conf/machine/include/solovox-rootfs-layout.inc"
+LAYOUT_INC = ROOT / "meta-albox/conf/machine/include/albox-rootfs-layout.inc"
 SINGLE_WKS = ROOT / "meta-solovox/wic/solovox-z8pro-single.wks.in"
 DUO_WKS = ROOT / "meta-solovox/wic/solovox-z8pro-duo.wks.in"
-LAYOUT_CLASS = ROOT / "meta-solovox/classes/solovox-layout-image.bbclass"
+LAYOUT_CLASS = ROOT / "meta-albox/classes/albox-layout-image.bbclass"
 WIC_CLASS = ROOT / "poky/meta/classes-recipe/image_types_wic.bbclass"
-P1_CLASS = ROOT / "meta-solovox/classes/solovox-p1-image.bbclass"
+P1_CLASS = ROOT / "meta-albox/classes/albox-p1-image.bbclass"
 INITRAMFS = ROOT / "meta-solovox/recipes-core/images/albox-flash-initramfs.bb"
 INITRAMFS_ARCHIVE = ROOT / "tmp/deploy/images/solovox-z8pro/albox-flash-initramfs-solovox-z8pro.cpio.gz"
 EXTLINUX = ROOT / "meta-solovox/recipes-core/images/files/extlinux-single.conf"
-COMMON = ROOT / "meta-solovox/recipes-core/albox-common-writer"
+COMMON = ROOT / "meta-albox/recipes-core/albox-common-writer"
 LIB = COMMON / "files/albox-writer-lib.sh"
 STREAM = COMMON / "files/albox-flash-stream.c"
 COMMON_RECIPE = COMMON / "albox-common-writer_1.0.bb"
 FLASH_RECIPE = ROOT / "meta-solovox/recipes-core/flash-mode/albox-flash_1.0.bb"
 FLASH_MODE_RECIPE = ROOT / "meta-solovox/recipes-core/flash-mode/flash-mode_1.0.bb"
-HELPER = ROOT / "meta-solovox/recipes-core/images/files/albox-duo-finalize.sh"
-DUO_SELECTOR = ROOT / "meta-solovox/recipes-core/images/files/extlinux-duo.conf"
+HELPER = ROOT / "meta-albox/recipes-core/images/files/albox-duo-finalize.sh"
+DUO_SELECTOR = ROOT / "meta-albox/recipes-core/images/files/extlinux-duo.conf"
 IMAGE_APPEND = ROOT / "meta-solovox/recipes-core/images/albox-image-%.bbappend"
-IMAGE_COMMON = ROOT / "meta-solovox/recipes-core/images/solovox-image-common.inc"
+IMAGE_COMMON = ROOT / "meta-albox/recipes-core/images/albox-image-layout.inc"
 SIMPLE_GRAPHICS_RECIPE = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics.bb"
 GRAPHICS_RECIPE = ROOT / "meta-albox/recipes-core/images/albox-image-graphics.bb"
 ALBOX_IMAGE_COMMON = ROOT / "meta-albox/recipes-core/images/albox-image-common.inc"
-UPGRADE_RECIPE = ROOT / "meta-solovox/recipes-core/albox-upgrade/albox-upgrade_1.0.bb"
-GROW_DATA = ROOT / "meta-solovox/recipes-core/grow-data/files/grow-data"
+UPGRADE_RECIPE = ROOT / "meta-albox/recipes-core/albox-upgrade/albox-upgrade_1.0.bb"
+GROW_DATA = ROOT / "meta-albox/recipes-core/grow-data/files/grow-data"
 
 
 def machine_config():
@@ -156,8 +158,7 @@ def check_duo_fstab_hook(append):
         fstab.write_text(bad)
         result = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
         assert result.returncode != 0 and "Duplicate /boot" in result.stderr, result
-    assert "WIC_CREATE_EXTRA_ARGS:append:solovox-z8pro" in append
-    assert "--no-fstab-update" in append
+    assert "WIC_CREATE_EXTRA_ARGS:append = \"${@' --no-fstab-update' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo'" in append
     print("duo fstab hook keeps one slot-neutral root/data/boot set; WIC fstab rewrite disabled")
 
 
@@ -370,7 +371,6 @@ def main():
         assert "--fixed-size %sM" % slot_mib in rendered[name], path
         assert "--align 8" in rendered[name], path
         assert "--source empty" not in rendered[name], path
-        assert "abcd1234" in machine
         print("%s=%s" % (name, slot_mib))
 
     duo_wks = DUO_WKS.read_text()
@@ -412,20 +412,23 @@ def main():
     }
     assert len(set(names.values())) == len(names), names
     assert names["duo-payload"].endswith("duo-rootfs")
-    assert "' rootfs'" in machine and "rootfs.gz rootfs.bmap" in machine
+    assert "' rootfs'" in layout_inc and "rootfs.gz rootfs.bmap" in layout_inc
     assert "IMAGE_LINK_NAME" not in machine
     print("distinct layout/slot basenames: %s" % ", ".join(sorted(names.values())))
+
+    # Installed systems and their updates depend on this ID.
+    assert setting("ALBOX_DISK_ID") == "abcd1234"
 
     append = IMAGE_APPEND.read_text()
     image_common = IMAGE_COMMON.read_text()
     check_duo_fstab_hook(image_common)
-    assert "albox-duo-finalize.sh" in append and "extlinux-${ALBOX_ROOTFS_LAYOUT}.conf" in append
-    assert "'albox-flash util-linux-findmnt' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'single'" in image_common
+    assert "extlinux-single.conf" in append and "albox-duo-finalize.sh" in image_common
+    assert "' albox-flash util-linux-findmnt' if d.getVar('ALBOX_SINGLE_LAYOUT')" in append
     assert "ALBOX_DUO_UPGRADE_PACKAGES = \"${@'albox-upgrade' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}\"" in image_common
-    assert 'IMAGE_INSTALL:append:solovox-z8pro = " ${ALBOX_SINGLE_FLASH_PACKAGES} ${ALBOX_DUO_UPGRADE_PACKAGES}"' in image_common
-    assert "albox_install_extlinux" in image_common and "albox_set_duo_fstab" in image_common
+    assert 'IMAGE_INSTALL:append = " ${ALBOX_DUO_UPGRADE_PACKAGES} ${ALBOX_GROW_DATA_PACKAGES}"' in image_common
+    assert "albox_install_single_boot" in append and "albox_install_duo_selector" in image_common and "albox_set_duo_fstab" in image_common
     assert "albox_install_duo_boot_metadata" in image_common
-    selector = DUO_SELECTOR.read_text()
+    selector = render(DUO_SELECTOR)
     assert selector.startswith("DEFAULT bsp-A")
     assert "root=PARTUUID=abcd1234-02" in selector and "root=PARTUUID=abcd1234-03" in selector
     helper = HELPER.read_text()

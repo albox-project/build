@@ -9,7 +9,7 @@ SRC_URI = "file://grow-data \
 
 S = "${WORKDIR}"
 
-inherit openrc
+inherit openrc albox-disk-id
 # A package of its own, so that grow-data does not pull OpenRC into the initramfs.
 PACKAGES =+ "${PN}-openrc"
 OPENRC_PACKAGES = "${PN}-openrc"
@@ -21,6 +21,7 @@ do_install() {
 	install -D -m 0755 ${WORKDIR}/grow-data ${D}${base_sbindir}/grow-data
 	openrc_install_initd ${WORKDIR}/grow-data.initd
 	install -D -m 0644 ${WORKDIR}/automount.default ${D}${sysconfdir}/default/automount
+	albox_set_disk_id ${D}${sysconfdir}/default/automount
 }
 
 FILES:${PN}-openrc = "${OPENRC_INITDIR}/grow-data"

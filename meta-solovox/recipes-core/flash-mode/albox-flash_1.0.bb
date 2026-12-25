@@ -9,10 +9,13 @@ SRC_URI = "file://albox-flash \
 
 S = "${WORKDIR}"
 
+inherit albox-disk-id
+
 do_install() {
 	install -d ${D}${sbindir}
 	install -m 0755 ${WORKDIR}/albox-flash ${D}${sbindir}/albox-flash
 	install -m 0755 ${WORKDIR}/albox-flash-lib.sh ${D}${sbindir}/albox-flash-lib.sh
+	albox_set_disk_id ${D}${sbindir}/albox-flash
 }
 
 FILES:${PN} = "${sbindir}/albox-flash ${sbindir}/albox-flash-lib.sh"

@@ -18,7 +18,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-GROW = ROOT / "meta-solovox/recipes-core/grow-data/files/grow-data"
+GROW = ROOT / "meta-albox/recipes-core/grow-data/files/grow-data"
 IMAGE = "solovox-yocto-host:scarthgap"
 PROOF_MOUNTS = []
 MIB = 1024 * 1024

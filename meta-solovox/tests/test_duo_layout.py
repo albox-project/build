@@ -15,15 +15,17 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+from layout_files import rendered_copy
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRATCH = ROOT / "tmp/duo-layout-proof"
 DOCKER = ROOT / "scripts/yocto-docker.sh"
 IMAGE = "solovox-yocto-host:scarthgap"
 BMAP_SCRIPT = pathlib.Path("/usr/bin/bmaptool")
 BMAP_MODULE = pathlib.Path("/usr/lib/python3/dist-packages/bmaptool")
-HELPER = ROOT / "meta-solovox/recipes-core/images/files/albox-duo-finalize.sh"
-SELECTOR = ROOT / "meta-solovox/recipes-core/images/files/extlinux-duo.conf"
-GROW = ROOT / "meta-solovox/recipes-core/grow-data/files/grow-data"
+HELPER = rendered_copy(ROOT / "meta-albox/recipes-core/images/files/albox-duo-finalize.sh", SCRATCH / "layout-files")
+SELECTOR = rendered_copy(ROOT / "meta-albox/recipes-core/images/files/extlinux-duo.conf", SCRATCH / "layout-files")
+GROW = ROOT / "meta-albox/recipes-core/grow-data/files/grow-data"
 OVERLAY_ID_HELPER = ROOT / "meta-albox/recipes-core/images/files/albox-overlay-lower-id.py"
 OVERLAY_ID_PREFIX = "A-" + "0" * 64
 
@@ -627,11 +629,11 @@ def check_squashfs_payload_and_manifest():
 
     deploy = work / "deploy"
     deploy.mkdir(parents=True)
-    layout_cls = (ROOT / "meta-solovox/classes/solovox-layout-image.bbclass").read_text()
+    layout_cls = (ROOT / "meta-albox/classes/albox-layout-image.bbclass").read_text()
     link_match = re.search(r'^ALBOX_ROOTFS_PAYLOAD_LINK_NAME\s*=\s*"([^"]+)"', layout_cls, re.M)
-    assert link_match is not None, "ALBOX_ROOTFS_PAYLOAD_LINK_NAME missing from solovox-layout-image.bbclass"
+    assert link_match is not None, "ALBOX_ROOTFS_PAYLOAD_LINK_NAME missing from albox-layout-image.bbclass"
     fn_match = re.search(r"^albox_publish_duo_payloads\(\)\s*\{\n(.*?)\n\}", layout_cls, re.M | re.S)
-    assert fn_match is not None, "albox_publish_duo_payloads() missing from solovox-layout-image.bbclass"
+    assert fn_match is not None, "albox_publish_duo_payloads() missing from albox-layout-image.bbclass"
     fn_body = "\n".join(
         line for line in fn_match.group(1).splitlines()
         if not line.lstrip().startswith("#")
@@ -690,8 +692,8 @@ def check_squashfs_payload_and_manifest():
     assert (deploy / (link_name + ".rootfs.squashfs.manifest")).resolve().name == manifest.name
 
     # Verify manifest_validate, url_stamp, manifest_url_for and safe_url_ok reject mutations.
-    writer_lib = ROOT / "meta-solovox/recipes-core/albox-common-writer/files/albox-writer-lib.sh"
-    upgrade_sh = ROOT / "meta-solovox/recipes-core/albox-upgrade/files/albox-upgrade"
+    writer_lib = ROOT / "meta-albox/recipes-core/albox-common-writer/files/albox-writer-lib.sh"
+    upgrade_sh = ROOT / "meta-albox/recipes-core/albox-upgrade/files/albox-upgrade"
     good_text = manifest.read_text()
     probe = (
         ". '%s'\n"
