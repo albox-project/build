@@ -129,16 +129,21 @@ need per-case permission.
 
 ## Vendor apps
 
-A vendor app is not part of an image. Its recipe is named after the app id, for
-example `com.albox.app.kmscube`, and packages only `/opt/apps/<id>`: the program
-(a binary, not a script) and an `app.toml` with exactly `id`, `name`, `icon` and
-`command`. `command` is one path, without arguments. Do not inherit
+A vendor app is never part of an image: the user installs it with
+`albox-install`. The apps that ship in an image are first-party apps, and only
+they have ids like `com.albox.app.<name>`. A vendor app uses the reverse domain
+name of its vendor, for example `org.freedesktop.kmscube`. The tools do not
+enforce this.
+
+The recipe is named after the app id and packages only `/opt/apps/<id>`: the
+program (a binary, not a script) and an `app.toml` with exactly `id`, `name`,
+`icon` and `command`. `command` is one path, without arguments. Do not inherit
 `albox-app.bbclass`: it writes the older manifest, which the dispatcher refuses.
 
 Build the ipk with `bitbake <id>`, copy it to the box and run
-`albox-install install <file>`. Then run `rc-service albox-dispatcher restart`,
-which reads the list of apps again and closes the running ones. An app draws in
-a Wayland window; the compositor holds the display.
+`albox-install install <file>`. The launcher shows the app at once.
+`albox-install remove <id>` closes the app if it runs, then removes it. An app
+draws in a Wayland window; the compositor holds the display.
 
 ## Submodule workflow
 
