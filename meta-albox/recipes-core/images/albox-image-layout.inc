@@ -18,7 +18,7 @@ ROOTFS_POSTPROCESS_COMMAND:prepend = "${ALBOX_DUO_PREPROCESS}"
 ROOTFS_POSTPROCESS_COMMAND += " ${ALBOX_OVERLAY_INITRAMFS_POSTPROCESS} ${ALBOX_DUO_BOOT_METADATA} albox_record_build_stamp;"
 
 albox_install_overlay_initramfs() {
-	archive="${DEPLOY_DIR_IMAGE}/albox-overlay-initramfs-${MACHINE}.cpio.gz"
+	archive="${ALBOX_OVERLAY_INITRAMFS_ARCHIVE}"
 	[ -f "$archive" ] || bbfatal "Missing shared overlay initramfs: $archive"
 	install -d ${IMAGE_ROOTFS}/boot
 	install -m 0644 "$archive" ${IMAGE_ROOTFS}/boot/albox-overlay-initramfs.cpio.gz
