@@ -42,9 +42,9 @@ musl, IPK packages, `INIT_MANAGER = "openrc"`, and
 `NO_RECOMMENDATIONS = "1"`. Yocto uses `PACKAGE_CLASSES = "package_ipk"` for
 rootfs assembly; the target package manager is `opkg` with a populated status
 database. The explicit `DISTRO_FEATURES` list is
-`acl ext2 ipv4 ipv6 largefile multiarch opengl pcmcia usbgadget usbhost wayland`;
+`acl ext2 ipv4 ipv6 largefile multiarch opengl pcmcia usbgadget usbhost wayland bluetooth`;
 it replaces Poky's defaults. Add a distro feature to that list when needed. The
-distro removes `systemd`, `x11`, and `bluetooth`.
+distro removes `systemd` and `x11`.
 
 Packages on the target are installed from `.ipk` archives with `opkg`. Use
 packages built in this project; Alpine's main repositories can try to replace
