@@ -7,6 +7,9 @@ SUBSYSTEM=="input", GROUP="root", MODE="0660"
 # eudev gives these to group video, which albox-sys is in. Nothing here needs it.
 SUBSYSTEM=="video4linux|media|cec|dvb", GROUP="root", MODE="0660"
 
+# eudev opens this one to every user.
+KERNEL=="kvm", GROUP="root", MODE="0660"
+
 # Render nodes are open to every local user on purpose: albox-spawn drops all
 # groups and clients open them directly, because seatd does not hand them out.
 SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="video", MODE="0666"
