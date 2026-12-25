@@ -12,7 +12,7 @@ DROPBEAR_PORT=22
 
 depend() {
 	need localmount
-	use net
+	use net logger
 	after nftables
 }
 
@@ -25,12 +25,13 @@ albox_persistent_identity_ready() {
 	     END { exit !found }' /proc/self/mountinfo
 }
 
-# Persistent overlay identity keeps the configured key. A plain read-only ext4
-# root with a writable tmpfs /run falls back to a per-boot RAM key. Anything
+# Persistent overlay identity keeps the configured key. A plain read-only
+# root (the initramfs could not use the data partition) with a writable tmpfs
+# /run falls back to a per-boot RAM key. Anything
 # else (broken overlay, no /run) must not start the daemon.
 albox_select_host_key() {
 	albox_persistent_identity_ready && return 0
-	awk '$2 == "/" && $3 == "ext4" && $4 ~ /(^|,)ro(,|$)/ { root=1 }
+	awk '$2 == "/" && ($3 == "ext4" || $3 == "squashfs") && $4 ~ /(^|,)ro(,|$)/ { root=1 }
 	     $2 == "/run" && $3 == "tmpfs" && $4 ~ /(^|,)rw(,|$)/ { run=1 }
 	     END { exit !(root && run) }' /proc/mounts || return 1
 	[ ! -h /run/dropbear ] || return 1

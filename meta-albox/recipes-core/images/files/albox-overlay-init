@@ -116,7 +116,7 @@ overlay_select_upper || plain_boot "overlay state is unusable"
 mkdir -p /merged || halt_boot "merged mountpoint unavailable"
 [ ! -e /data/overlay/etc ] || reason "old /etc overlay retained at /mnt/data/overlay/etc"
 mount -t overlay overlay -o "lowerdir=/oldroot,upperdir=$OVERLAY_UPPER,workdir=$OVERLAY_WORK" /merged || plain_boot "overlay mount failed"
-mkdir -p /merged/mnt/albox-lower /merged/mnt/data /merged/proc /merged/sys /merged/dev /merged/home /merged/root || halt_boot "merged mountpoints unavailable"
+mkdir -p /merged/mnt/albox-lower /merged/mnt/data /merged/proc /merged/sys /merged/dev /merged/home /merged/root || plain_boot "merged mountpoints unavailable"
 mkdir -p /data/identity || plain_boot "persistent identity parent unavailable"
 [ -d /data/identity ] && [ ! -L /data/identity ] || plain_boot "persistent identity parent is unsafe"
 chmod 0700 /data/identity || plain_boot "cannot secure persistent identity parent"
@@ -126,17 +126,21 @@ chmod 0700 /data/identity/dropbear || plain_boot "cannot secure persistent Dropb
 mkdir -p /merged/etc/dropbear || plain_boot "Dropbear identity mountpoint unavailable"
 [ -d /merged/etc/dropbear ] && [ ! -L /merged/etc/dropbear ] || plain_boot "Dropbear identity mountpoint is unsafe"
 mount --bind /data/identity/dropbear /merged/etc/dropbear || plain_boot "cannot bind persistent Dropbear identity"
+# After the moves below there is no way back to a plain boot, so everything on
+# the data partition that can fail comes first.
+for tree in home root; do
+	[ -d "/data/$tree" ] || cp -a "/oldroot/$tree" "/data/$tree" || { rm -rf "/data/$tree"; plain_boot "$tree seed failed"; }
+done
+[ -d /data/apps ] || mkdir -p /data/apps || plain_boot "apps data directory failed"
+[ -d /data/apps ] && [ ! -L /data/apps ] || plain_boot "apps data directory is unsafe"
 mount --move /oldroot /merged/mnt/albox-lower || halt_boot "cannot move lower"
 mount --move /data /merged/mnt/data || halt_boot "cannot move data"
 mount --move /proc /merged/proc || halt_boot "cannot move proc"
 mount --move /sys /merged/sys || halt_boot "cannot move sys"
 mount --move /dev /merged/dev || halt_boot "cannot move dev"
 for tree in home root; do
-	[ -d "/merged/mnt/data/$tree" ] || cp -a "/merged/mnt/albox-lower/$tree" "/merged/mnt/data/$tree" || halt_boot "$tree seed failed"
 	mount --bind "/merged/mnt/data/$tree" "/merged/$tree" || halt_boot "$tree bind failed"
 done
-[ -d /merged/mnt/data/apps ] || mkdir -p /merged/mnt/data/apps || halt_boot "apps data directory failed"
-[ -d /merged/mnt/data/apps ] && [ ! -L /merged/mnt/data/apps ] || halt_boot "apps data directory is unsafe"
 [ -d /merged/opt/apps ] && [ ! -L /merged/opt/apps ] || halt_boot "apps mountpoint is unsafe"
 mount --bind /merged/mnt/data/apps /merged/opt/apps || halt_boot "apps bind failed"
 exec switch_root /merged /sbin/init
