@@ -25,7 +25,7 @@ SERVICES = ROOT / "meta-albox/recipes-core/albox-session-init/files"
 RECIPE = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 BUSYBOX = shutil.which("busybox")
 needs_busybox = pytest.mark.skipif(BUSYBOX is None, reason="busybox not installed")
-PIN = "22c806a3131b6cac93948d8b08092dbcea6f1d0b"
+PIN = "726f494a8de9e542805b950683e7b627d0bf11e0"
 SEAMS = {"as_root", "as_sys", "as_app", "user_uid", "proc_status", "sock_stat",
          "now_ms", "tty_evidence", "tty_active", "getty_pids", "signal_process",
          "exe_of", "fd3_target", "uinput_present", "regular_file", "file_mode",
