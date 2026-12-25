@@ -7,9 +7,9 @@ IMAGE_FEATURES += "read-only-rootfs empty-root-password allow-empty-password all
 ROOTFS_RO_UNNEEDED = ""
 
 albox_essential_read_only_rootfs() {
-    # Solovox graphics uses the shared early-init overlay; this direct-root
-    # policy remains for essential and Raspberry Pi images.
-    if [ "${MACHINE:-}" = solovox-z8pro ] && [ "${ALBOX_BOOT_PROFILE:-}" = dev ]; then
+    # An overlay image uses the shared early-init overlay; this direct-root
+    # policy is for every other image.
+    if [ "${ALBOX_OVERLAY_ENABLED}" = 1 ]; then
         return
     fi
     root="${IMAGE_ROOTFS}"
@@ -61,5 +61,5 @@ albox_essential_read_only_rootfs() {
     fi
 }
 
-ALBOX_ESSENTIAL_READ_ONLY_POSTPROCESS = "${@'albox_essential_read_only_rootfs;' if not (d.getVar('MACHINE') == 'solovox-z8pro' and d.getVar('ALBOX_BOOT_PROFILE') == 'dev') else ''}"
+ALBOX_ESSENTIAL_READ_ONLY_POSTPROCESS = "${@'albox_essential_read_only_rootfs;' if not d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
 ROOTFS_POSTPROCESS_COMMAND:append = " ${ALBOX_ESSENTIAL_READ_ONLY_POSTPROCESS}"

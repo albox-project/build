@@ -28,7 +28,7 @@ FLASH_MODE_RECIPE = ROOT / "meta-solovox/recipes-core/flash-mode/flash-mode_1.0.
 HELPER = ROOT / "meta-solovox/recipes-core/images/files/albox-duo-finalize.sh"
 DUO_SELECTOR = ROOT / "meta-solovox/recipes-core/images/files/extlinux-duo.conf"
 IMAGE_APPEND = ROOT / "meta-solovox/recipes-core/images/albox-image-%.bbappend"
-IMAGE_COMMON = ROOT / "meta-solovox/recipes-core/images/solovox-z8pro-image-common.inc"
+IMAGE_COMMON = ROOT / "meta-solovox/recipes-core/images/solovox-image-common.inc"
 SIMPLE_GRAPHICS_RECIPE = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics.bb"
 GRAPHICS_RECIPE = ROOT / "meta-albox/recipes-core/images/albox-image-graphics.bb"
 ALBOX_IMAGE_COMMON = ROOT / "meta-albox/recipes-core/images/albox-image-common.inc"
@@ -73,28 +73,30 @@ def check_image_fstype_selection():
     simple = SIMPLE_GRAPHICS_RECIPE.read_text()
     graphics = GRAPHICS_RECIPE.read_text()
     common_fstype = variable("ALBOX_ROOTFS_FSTYPE", ALBOX_IMAGE_COMMON.read_text())
-    machine_wks = variable("WKS_FILE", MACHINE.read_text())
+    machine = MACHINE.read_text()
+    machine_wks = override("WKS_FILE", machine)
+    graphics_fstype = override("ALBOX_GRAPHICS_ROOTFS_FSTYPE", machine)
     assert common_fstype == "ext4", common_fstype
-    assert "ALBOX_ROOTFS_FSTYPE:solovox-z8pro" not in simple
-    assert "WKS_FILE:solovox-z8pro" not in simple
-    assert 'ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"' in graphics
-    assert 'IMAGE_FEATURES:remove:solovox-z8pro = "read-only-rootfs"' in graphics
+    assert "ALBOX_ROOTFS_FSTYPE" not in simple
+    assert "WKS_FILE =" not in simple and "WKS_FILE =" not in graphics
+    assert 'ALBOX_BOOT_PROFILE = "dev"' in graphics
+    assert 'ALBOX_ROOTFS_FSTYPE = "${ALBOX_GRAPHICS_ROOTFS_FSTYPE}"' in graphics
+    assert 'ALBOX_OVERLAY_SUPPORTED = "1"' in machine
     assert "proof" not in graphics.lower()
     assert 'bbfatal "SquashFS rootfs requires duo"' in IMAGE_COMMON.read_text()
     assert "proof metadata lacks" not in HELPER.read_text()
-    fstype_override = override("ALBOX_ROOTFS_FSTYPE:solovox-z8pro", graphics)
-    wks_override = override("WKS_FILE:solovox-z8pro", graphics)
     for layout, expected_type, suffix in (
         ("duo", "squashfs", "-squashfs"),
         ("single", "ext4", ""),
     ):
         variables = {"ALBOX_ROOTFS_LAYOUT": layout}
-        fstype = expand_bitbake_value(fstype_override, variables)
+        fstype = expand_bitbake_value(graphics_fstype, variables)
         assert fstype == expected_type, (layout, fstype)
         variables["ALBOX_ROOTFS_FSTYPE"] = fstype
-        wks = expand_bitbake_value(wks_override, variables)
+        wks = expand_bitbake_value(machine_wks, variables)
         assert wks == "solovox-z8pro-%s%s.wks.in" % (layout, suffix), (layout, wks)
-        simple_wks = expand_bitbake_value(machine_wks, {"ALBOX_ROOTFS_LAYOUT": layout})
+        simple_wks = expand_bitbake_value(machine_wks, {
+            "ALBOX_ROOTFS_LAYOUT": layout, "ALBOX_ROOTFS_FSTYPE": common_fstype})
         assert simple_wks == "solovox-z8pro-%s.wks.in" % layout, (layout, simple_wks)
         print("PASS %s selection: graphics %s/%s, simple-graphics %s/%s" %
               (layout, fstype, wks, common_fstype, simple_wks))
@@ -341,8 +343,8 @@ def main():
     assert '"single", "duo"' in layout_inc and "bb.fatal" in layout_inc
     assert "invalid ALBOX_ROOTFS_LAYOUT" in layout_inc
 
-    wks_template = variable("WKS_FILE", machine)
-    assert wks_template == "solovox-z8pro-${ALBOX_ROOTFS_LAYOUT}.wks.in", wks_template
+    wks_template = override("WKS_FILE", machine)
+    assert wks_template.startswith("solovox-z8pro-${ALBOX_ROOTFS_LAYOUT}"), wks_template
     check_wicvars(layout_inc, WIC_CLASS.read_text())
     assert "wic.bmap" in variable("IMAGE_FSTYPES", machine)
 

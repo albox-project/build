@@ -34,8 +34,8 @@ def check_recipes_and_configs() -> None:
     assert "ROOTFS_POSTPROCESS_COMMAND:append" in essential
     graphics = read_text("meta-albox/recipes-core/images/albox-image-simple-graphics.bb")
     common = read_text("meta-albox/recipes-core/images/albox-image-common.inc")
-    assert 'ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"' in graphics
-    assert 'IMAGE_FEATURES:remove:solovox-z8pro = "read-only-rootfs"' in graphics
+    assert 'ALBOX_BOOT_PROFILE = "dev"' in graphics
+    assert "IMAGE_FEATURES:remove = \"${@'read-only-rootfs' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}\"" in common
     assert 'albox_overlay_rootfs()' in common
 
     albox_conf = read_text("meta-albox/conf/distro/albox.conf")
@@ -52,13 +52,13 @@ def check_recipes_and_configs() -> None:
             assert " ro " in line and " rw " not in line, f"extlinux-duo.conf not ro: {line}"
 
 
-def run_postprocess_sim(root: Path, machine: str = "", profile: str = "") -> subprocess.CompletedProcess[str]:
+def run_postprocess_sim(root: Path, overlay: str = "") -> subprocess.CompletedProcess[str]:
     essential = read_text("meta-albox/recipes-core/images/albox-image-essential.bb")
     fn_body = extract_shell_fn(essential, "albox_essential_read_only_rootfs")
     script = (
         "set -eu\n"
         "bbfatal() { echo \"BBFATAL: $*\" >&2; exit 1; }\n"
-        f'MACHINE="{machine}"\nALBOX_BOOT_PROFILE="{profile}"\n'
+        f'ALBOX_OVERLAY_ENABLED="{overlay}"\n'
         f'IMAGE_ROOTFS="{root}"\n'
         + fn_body
     )
@@ -98,11 +98,11 @@ def check_postprocess_and_mutations() -> None:
         assert "DROPBEAR_RSAKEY_DIR=/run/dropbear" in db
         assert 'DROPBEAR_EXTRA_ARGS="-B"' in db
 
-        # Solovox dev graphics delegates root policy to the shared overlay boot.
+        # An overlay image delegates root policy to the shared overlay boot.
         (root / "etc/fstab").write_text("PARTUUID=abcd1234-02 / ext4 noatime,errors=remount-ro 0 1\n")
         (root / "etc/default/dropbear").write_text('DROPBEAR_EXTRA_ARGS="-B"\nDROPBEAR_RSAKEY_DIR=/etc/dropbear\n')
         direct_root_fstab = (root / "etc/fstab").read_text()
-        result = run_postprocess_sim(root, "solovox-z8pro", "dev")
+        result = run_postprocess_sim(root, "1")
         assert result.returncode == 0
         assert (root / "etc/fstab").read_text() == direct_root_fstab
         assert "DROPBEAR_RSAKEY_DIR=/run/dropbear" not in (root / "etc/default/dropbear").read_text()
@@ -127,7 +127,7 @@ def check_postprocess_and_mutations() -> None:
         assert mutated_fn != fn_body
         (root / "etc/fstab").write_text("PARTUUID=abcd1234-02 / ext4 noatime,errors=remount-ro 0 1\n")
         mut_res = subprocess.run(
-            ["sh", "-c", f'set -eu\nbbfatal() {{ exit 1; }}\nIMAGE_ROOTFS="{root}"\n' + mutated_fn],
+            ["sh", "-c", f'set -eu\nbbfatal() {{ exit 1; }}\nALBOX_OVERLAY_ENABLED=\nIMAGE_ROOTFS="{root}"\n' + mutated_fn],
             capture_output=True, text=True,
         )
         assert mut_res.returncode == 0

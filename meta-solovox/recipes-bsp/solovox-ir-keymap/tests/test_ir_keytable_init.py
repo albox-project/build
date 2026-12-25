@@ -61,8 +61,9 @@ def check_static():
     if 'VIRTUAL-RUNTIME_ir-keytable-keymaps:solovox-z8pro = "solovox-ir-keymap"' not in MACHINE_CONF.read_text():
         fail("machine config lacks keymap override")
     image_install = IMAGE_INC.read_text()
-    if "ir-keytable" not in image_install or "solovox-ir-keymap" not in image_install:
-        fail("image install lacks IR packages")
+    # ir-keytable depends on the keymap package that the machine config names.
+    if "ir-keytable" not in image_install:
+        fail("image install lacks ir-keytable")
 
 
 def make_stub(path, body):

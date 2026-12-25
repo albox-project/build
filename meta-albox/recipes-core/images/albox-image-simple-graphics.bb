@@ -3,8 +3,7 @@ LICENSE = "MIT"
 require recipes-core/images/albox-image-essential.bb
 require recipes-core/images/albox-image-simple-graphics-common.inc
 
-ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"
-IMAGE_FEATURES:remove:solovox-z8pro = "read-only-rootfs"
+ALBOX_BOOT_PROFILE = "dev"
 
 IMAGE_INSTALL:append = " glmark2"
-IMAGE_INSTALL:append:solovox-z8pro = " sgc-examples"
+IMAGE_INSTALL:append = "${@' sgc-examples' if d.getVar('ALBOX_SGC_SUPPORTED') == '1' else ''}"

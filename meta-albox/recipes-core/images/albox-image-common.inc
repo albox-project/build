@@ -1,20 +1,32 @@
+# Board capabilities. A BSP machine configuration sets them; the values here
+# are for a board that has none. Never test MACHINE or use a machine override
+# in the shared images.
+#   ALBOX_OVERLAY_SUPPORTED       "1": the BSP boots the shared overlay initramfs
+#   ALBOX_GRAPHICS_ROOTFS_FSTYPE  root filesystem of albox-image-graphics
+#   ALBOX_SGC_SUPPORTED           "1": simple-graphics-controller runs on the board
+ALBOX_OVERLAY_SUPPORTED ??= ""
+ALBOX_GRAPHICS_ROOTFS_FSTYPE ??= "ext4"
+ALBOX_SGC_SUPPORTED ??= ""
+
 ALBOX_ROOTFS_FSTYPE ??= "ext4"
+# An image asks for the overlay with "dev"; it gets it if the board supports it.
+ALBOX_BOOT_PROFILE ??= ""
+ALBOX_OVERLAY_ENABLED = "${@'1' if d.getVar('ALBOX_OVERLAY_SUPPORTED') == '1' and d.getVar('ALBOX_BOOT_PROFILE') == 'dev' else ''}"
+# The overlay boot has its own read-only root policy.
+IMAGE_FEATURES:remove = "${@'read-only-rootfs' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
+
 inherit core-image
 
 CORE_IMAGE_BASE_INSTALL = "packagegroup-core-boot"
 
-IMAGE_INSTALL:append = " tzdata e2fsprogs-resize2fs init-ifupdown busybox-udhcpc ca-certificates wireless-regdb-static"
+IMAGE_INSTALL:append = " tzdata e2fsprogs-resize2fs init-ifupdown busybox-udhcpc ca-certificates wireless-regdb-static albox-nftables"
 IMAGE_INSTALL:append:rpi = " kernel-modules"
-IMAGE_INSTALL:append:solovox-z8pro = " firmware-aic8800"
-IMAGE_INSTALL:append:solovox-z8pro = " grow-data ${@'' if d.getVar('ALBOX_OVERLAY_ENABLED') else 'grow-data-openrc'}"
-IMAGE_INSTALL:append:solovox-z8pro = " albox-nftables"
 
 # The former MP image/reset/feed recipes were removed at commit b5d2c83adf7ffc759bd114d2d826e2b112329ce3 (T789-C2); restore them from git history if needed.
 # Developer graphics images use the shared early boot and overlay implementation.
-FILESEXTRAPATHS:prepend:solovox-z8pro := "${@os.path.dirname(d.getVar('FILE'))}/files:"
+FILESEXTRAPATHS:prepend := "${@os.path.dirname(d.getVar('FILE'))}/files:"
 ALBOX_OVERLAY_FILES_DIR = "${@os.path.dirname(d.getVar('FILE'))}/files"
-SRC_URI:append:solovox-z8pro = " file://albox-root-mount-policy file://albox-overlay-lower-id.py file://albox-overlay-opkg"
-ALBOX_OVERLAY_ENABLED = "${@'1' if d.getVar('MACHINE') == 'solovox-z8pro' and d.getVar('ALBOX_BOOT_PROFILE') == 'dev' else ''}"
+SRC_URI:append = "${@' file://albox-root-mount-policy file://albox-overlay-lower-id.py file://albox-overlay-opkg' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
 ALBOX_OVERLAY_ID_SLOT = "${@'duo' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else 'single'}"
 ALBOX_OVERLAY_ROOTFS_POSTPROCESS = "${@'albox_overlay_rootfs;' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
 ROOTFS_POSTPROCESS_COMMAND:append = " ${ALBOX_OVERLAY_ROOTFS_POSTPROCESS}"
