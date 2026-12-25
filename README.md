@@ -221,21 +221,8 @@ MBR, SPL at 8 KiB and p2 are never opened. The console reports one outcome:
   reflash the full WIC in a reader. p1 may be partially written; SPL and p2
   are untouched.
 
-Without a card, the mock tests cover layout/geometry refusal and the focused
-writer outcomes:
-
-```sh
-python3 -m unittest discover \
-  -s meta-solovox/recipes-core/flash-mode/tests -p 'test_flash_mode.py' -v
-```
-
-The target BusyBox suite needs the built initramfs and is part of the final
-release proof:
-
-```sh
-ALBOX_REQUIRE_TARGET_BUSYBOX=1 python3 -m unittest discover \
-  -s meta-solovox/recipes-core/flash-mode/tests -p 'test_target_busybox.py' -v
-```
+Without a card, static `extlinux.conf` and built-initramfs artifact checks run
+via `python3 -B meta-solovox/tests/test_rootfs_layout_config.py`.
 
 The final real-board check is manual: write a file to p2, arm and flash an
 update, boot the new image, then confirm `/etc/albox-platform/build` matches the armed

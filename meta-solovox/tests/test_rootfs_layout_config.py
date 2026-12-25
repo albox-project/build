@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import gzip
 import pathlib
 import re
 import subprocess
@@ -16,6 +17,8 @@ LAYOUT_CLASS = ROOT / "meta-solovox/classes/solovox-layout-image.bbclass"
 WIC_CLASS = ROOT / "poky/meta/classes-recipe/image_types_wic.bbclass"
 P1_CLASS = ROOT / "meta-solovox/classes/solovox-p1-image.bbclass"
 INITRAMFS = ROOT / "meta-solovox/recipes-core/images/albox-flash-initramfs.bb"
+INITRAMFS_ARCHIVE = ROOT / "tmp/deploy/images/solovox-z8pro/albox-flash-initramfs-solovox-z8pro.cpio.gz"
+EXTLINUX = ROOT / "meta-solovox/recipes-kernel/linux/files/extlinux.conf"
 COMMON = ROOT / "meta-solovox/recipes-core/albox-common-writer"
 LIB = COMMON / "files/albox-writer-lib.sh"
 STREAM = COMMON / "files/albox-flash-stream.c"
@@ -191,6 +194,138 @@ def check_squashfs_wic_parser(layout_inc):
     print("PASS pinned WIC parser: squashfs A and ext4 default accepted; forbidden LABEL mutant rejected")
 
 
+def _initramfs_archive():
+    with gzip.open(INITRAMFS_ARCHIVE, "rb") as source:
+        data = source.read()
+    result = subprocess.run(["cpio", "-itv"], input=data, capture_output=True)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    entries = {}
+    for line in result.stdout.decode(errors="replace").splitlines():
+        fields = line.split()
+        if len(fields) < 9:
+            continue
+        name_field = fields[9:] if fields[0][0] in "bc" else fields[8:]
+        name, _, target = " ".join(name_field).partition(" -> ")
+        entries[name] = {"mode": fields[0], "line": line, "target": target}
+    return data, entries
+
+
+def _assert_archive_entry(entries, name, kind=None, executable=False):
+    assert name in entries, "missing %s in built initramfs" % name
+    mode = entries[name]["mode"]
+    if kind:
+        assert mode[0] == kind, "%s: %s" % (name, entries[name]["line"])
+    if executable:
+        assert "x" in mode[1:], "%s: %s" % (name, entries[name]["line"])
+
+
+def _assert_archive_link(entries, name, target):
+    assert name in entries, "missing %s in built initramfs" % name
+    assert entries[name]["target"] == target, entries[name]["line"]
+
+
+def _assert_archive_device(entries, name, kind, major, minor):
+    assert name in entries, "missing %s in built initramfs" % name
+    fields = entries[name]["line"].split()
+    assert fields[0][0] == kind, entries[name]["line"]
+    assert (fields[4], fields[5]) == ("%d," % major, str(minor)), entries[name]["line"]
+
+
+def _initramfs_file(data, name):
+    result = subprocess.run(["cpio", "-i", "--to-stdout", name], input=data, capture_output=True)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    return result.stdout.decode(errors="replace")
+
+
+def check_extlinux_source():
+    text = EXTLINUX.read_text()
+    assert text.startswith("DEFAULT bsp\n"), text
+    assert text.count("DEFAULT ") == 1, text
+    assert text.count("LABEL bsp") == 1, text
+    assert text.count("LABEL flash") == 1, text
+    bsp = text.split("LABEL bsp\n", 1)[1].split("LABEL flash", 1)[0]
+    flash = text.split("LABEL flash\n", 1)[1]
+    assert "  INITRD /boot/albox-flash-initramfs.cpio.gz\n" in flash, flash
+    assert "root=" not in flash, flash
+    assert "clk_ignore_unused" in flash, flash
+    assert "console=ttyS0,115200" in flash, flash
+    assert "  LINUX /boot/vmlinuz-6.18.53-ophub\n" in bsp, bsp
+    assert "  LINUX /boot/vmlinuz-6.18.53-ophub\n" in flash, flash
+    assert "  FDT /boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb\n" in bsp, bsp
+    assert "  FDT /boot/dtbs/allwinner/sun50i-h618-z8pro-ethfix.dtb\n" in flash, flash
+    print("PASS extlinux.conf: DEFAULT bsp unchanged, flash label INITRD without root=")
+
+
+def check_built_initramfs():
+    if not INITRAMFS_ARCHIVE.is_file():
+        print("SKIP built initramfs absent: %s" % INITRAMFS_ARCHIVE)
+        return
+    data, entries = _initramfs_archive()
+    for path in (
+        "proc", "sys", "dev", "tmp", "run", "etc", "bin", "sbin",
+        "usr/bin", "usr/sbin", "lib", "usr/share/udhcpc", "etc/udhcpc.d",
+    ):
+        _assert_archive_entry(entries, path, kind="d")
+    for name, major, minor in (("dev/console", 5, 1), ("dev/null", 1, 3)):
+        _assert_archive_device(entries, name, "c", major, minor)
+    _assert_archive_entry(entries, "init", kind="-", executable=True)
+    for script in (
+        "usr/sbin/albox-writer-lib.sh",
+        "usr/sbin/albox-flash-stream",
+        "usr/sbin/albox-flash-lib.sh",
+        "usr/sbin/albox-flash-writer.sh",
+        "usr/share/udhcpc/default.script",
+        "etc/udhcpc.d/50default",
+    ):
+        _assert_archive_entry(entries, script, kind="-", executable=True)
+    applets = {
+        "bin/sh": "/bin/busybox.nosuid",
+        "bin/mount": "/bin/busybox.nosuid",
+        "bin/umount": "/bin/busybox.nosuid",
+        "usr/bin/awk": "/bin/busybox.nosuid",
+        "sbin/blkid": "/sbin/blkid.util-linux",
+        "sbin/blockdev": "/sbin/blockdev.util-linux",
+        "sbin/udhcpc": "/bin/busybox.nosuid",
+        "usr/bin/wget": "/bin/busybox.nosuid",
+        "bin/gunzip": "/bin/busybox.nosuid",
+        "bin/dd": "/bin/busybox.nosuid",
+        "usr/bin/head": "/bin/busybox.nosuid",
+        "usr/bin/tee": "/bin/busybox.nosuid",
+        "usr/bin/mkfifo": "/bin/busybox.nosuid",
+        "usr/bin/wc": "/bin/busybox.nosuid",
+        "usr/bin/sha256sum": "/bin/busybox.nosuid",
+        "usr/bin/tr": "/bin/busybox.nosuid",
+        "bin/sed": "/bin/busybox.nosuid",
+        "bin/grep": "/bin/busybox.nosuid",
+        "bin/sync": "/bin/busybox.nosuid",
+        "sbin/reboot": "/bin/busybox.nosuid",
+        "bin/sleep": "/bin/busybox.nosuid",
+        "bin/mkdir": "/bin/busybox.nosuid",
+        "bin/cp": "/bin/busybox.nosuid",
+        "bin/mv": "/bin/busybox.nosuid",
+        "bin/rm": "/bin/busybox.nosuid",
+        "bin/cat": "/bin/busybox.nosuid",
+        "usr/bin/cmp": "/bin/busybox.nosuid",
+        "usr/bin/readlink": "/bin/busybox.nosuid",
+        "bin/run-parts": "/bin/busybox.nosuid",
+        "sbin/ip": "/bin/busybox.nosuid",
+    }
+    for name, target in applets.items():
+        _assert_archive_link(entries, name, target)
+        _assert_archive_entry(entries, target.lstrip("/"), kind="-", executable=True)
+    _assert_archive_link(entries, "lib/ld-musl-aarch64.so.1", "../usr/lib/libc.so")
+    _assert_archive_entry(entries, "usr/lib/libc.so", kind="-", executable=True)
+    _assert_archive_link(entries, "lib/libblkid.so.1", "libblkid.so.1.1.0")
+    _assert_archive_entry(entries, "lib/libblkid.so.1.1.0", kind="-", executable=True)
+    default_script = _initramfs_file(data, "usr/share/udhcpc/default.script")
+    assert "run-parts" in default_script, default_script
+    assert "/etc/udhcpc.d" in default_script, default_script
+    dhcp_config = _initramfs_file(data, "etc/udhcpc.d/50default")
+    for needle in ("/sbin/ip", "/proc/mounts", "/etc/resolv.conf"):
+        assert needle in dhcp_config, needle
+    print("PASS built initramfs: mount targets, console/null nodes, applets, loader and DHCP scripts")
+
+
 def main():
     machine = MACHINE.read_text()
     layout_inc = LAYOUT_INC.read_text()
@@ -313,6 +448,8 @@ def main():
     check_squashfs_wic_parser(layout_inc)
     print("PASS duo graphics squashfs default and squashfs A/B WKS; both stamped slot trees, ext4 boot/data and standard WKS")
     print("duo selector, shared-writer updater, grow-data preflight and MP field-1 rule present")
+    check_extlinux_source()
+    check_built_initramfs()
     return 0
 
 
