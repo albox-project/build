@@ -21,8 +21,10 @@ COMMIT = '726f494a8de9e542805b950683e7b627d0bf11e0'
 def test_graphics_image_composition():
 	text = IMAGE.read_text()
 	assert "require recipes-core/images/albox-image-essential.bb" in text
-	for package in ("albox-dispatcher", "albox-compositor", "albox-launcher", "albox-session-init"):
+	for package in ("albox-dispatcher", "albox-compositor", "albox-launcher", "albox-session-init", "albox-install"):
 		assert package in text
+	# Vendor apps are installed on the box, never built into the image.
+	assert "com.albox.app." not in text.split("ALBOX_BOOT_LAUNCHER_APP_ID")[0]
 	assert "albox-" + "man" + "aged-init" not in text
 	assert "inherit albox-spawn-table" in text
 	assert "albox-launcher-sgc" not in text

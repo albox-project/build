@@ -1,0 +1,687 @@
+From 71ea4e7feea15b51673de14b315aa9fcc3674437 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 09:32:32 +0000
+Subject: [PATCH] kmscube: add a Wayland window mode
+
+Under a compositor nothing else can become DRM master, so kmscube cannot
+run there. Add -W/--wayland, which draws the same cube in a fullscreen
+xdg-shell window, and pick it when WAYLAND_SOCKET or WAYLAND_DISPLAY is
+set and no KMS option is given. The compositor may leave the window size
+open: use the output's mode then. ESC or BACK closes the window.
+
+Upstream-Status: Pending
+---
+ common.c          |  46 ++++++-
+ common.h          |  10 +-
+ drm-common.h      |  22 +++
+ kmscube.c         |  37 ++++-
+ meson.build       |  37 ++++-
+ meson_options.txt |   5 +
+ wayland.c         | 337 ++++++++++++++++++++++++++++++++++++++++++++++
+ 7 files changed, 484 insertions(+), 10 deletions(-)
+ create mode 100644 wayland.c
+
+diff --git a/common.c b/common.c
+index 6467851..5af5a9c 100644
+--- a/common.c
++++ b/common.c
+@@ -295,6 +295,39 @@ out:
+ 	return true;
+ }
+ 
++/*
++ * Wayland configs have no native visual to match, and the default order puts
++ * the deepest one first. Take 8 bits per channel, without alpha if possible.
++ */
++static bool
++egl_choose_config_wayland(EGLDisplay egl_display, const EGLint *attribs,
++                          EGLConfig *config_out)
++{
++	EGLConfig configs[256];
++	EGLint matched = 0;
++	bool found = false;
++
++	if (!eglChooseConfig(egl_display, attribs, configs,
++			     ARRAY_SIZE(configs), &matched))
++		return false;
++
++	for (EGLint i = 0; i < matched; i++) {
++		EGLint red = 0, alpha = 0;
++
++		eglGetConfigAttrib(egl_display, configs[i], EGL_RED_SIZE, &red);
++		eglGetConfigAttrib(egl_display, configs[i], EGL_ALPHA_SIZE, &alpha);
++		if (red != 8 || (found && alpha))
++			continue;
++
++		*config_out = configs[i];
++		found = true;
++		if (!alpha)
++			break;
++	}
++
++	return found;
++}
++
+ static bool
+ create_framebuffer(const struct egl *egl, struct gbm_bo *bo,
+ 		struct framebuffer *fb) {
+@@ -408,10 +441,15 @@ struct egl * init_egl(const struct gbm *gbm, int samples)
+ 	get_proc_client(EGL_EXT_platform_base, eglGetPlatformDisplayEXT);
+ 
+ 	if (egl->eglGetPlatformDisplayEXT) {
+-		egl->display = egl->eglGetPlatformDisplayEXT(EGL_PLATFORM_GBM_KHR,
++		egl->display = gbm->wl_display ?
++			egl->eglGetPlatformDisplayEXT(EGL_PLATFORM_WAYLAND_KHR,
++				gbm->wl_display, NULL) :
++			egl->eglGetPlatformDisplayEXT(EGL_PLATFORM_GBM_KHR,
+ 				gbm->dev, NULL);
+ 	} else {
+-		egl->display = eglGetDisplay((EGLNativeDisplayType)gbm->dev);
++		egl->display = gbm->wl_display ?
++			eglGetDisplay((EGLNativeDisplayType)gbm->wl_display) :
++			eglGetDisplay((EGLNativeDisplayType)gbm->dev);
+ 	}
+ 
+ 	if (!eglInitialize(egl->display, &major, &minor)) {
+@@ -447,7 +485,9 @@ struct egl * init_egl(const struct gbm *gbm, int samples)
+ 		return NULL;
+ 	}
+ 
+-	if (!egl_choose_config(egl->display, config_attribs, gbm->format,
++	if (gbm->wl_display ?
++	    !egl_choose_config_wayland(egl->display, config_attribs, &egl->config) :
++	    !egl_choose_config(egl->display, config_attribs, gbm->format,
+                                &egl->config)) {
+ 		printf("failed to choose config\n");
+ 		return NULL;
+diff --git a/common.h b/common.h
+index 8f5c5ae..a9b8c05 100644
+--- a/common.h
++++ b/common.h
+@@ -82,6 +82,11 @@ EGLAPI EGLSurface EGLAPIENTRY eglCreatePlatformPixmapSurfaceEXT (EGLDisplay dpy,
+ #endif
+ #endif /* EGL_EXT_platform_base */
+ 
++#ifndef EGL_KHR_platform_wayland
++#define EGL_KHR_platform_wayland 1
++#define EGL_PLATFORM_WAYLAND_KHR          0x31D8
++#endif /* EGL_KHR_platform_wayland */
++
+ #ifndef EGL_VERSION_1_5
+ #define EGLImage EGLImageKHR
+ #endif /* EGL_VERSION_1_5 */
+@@ -107,9 +112,12 @@ EGLAPI EGLSurface EGLAPIENTRY eglCreatePlatformPixmapSurfaceEXT (EGLDisplay dpy,
+ 
+ #define NUM_BUFFERS 2
+ 
++struct wl_display;
++
+ struct gbm {
+ 	struct gbm_device *dev;
+-	struct gbm_surface *surface;
++	struct wl_display *wl_display;      /* set for a Wayland window, dev is NULL then */
++	struct gbm_surface *surface;        /* a wl_egl_window for a Wayland window */
+ 	struct gbm_bo *bos[NUM_BUFFERS];    /* for the surfaceless case */
+ 	uint32_t format;
+ 	int width, height;
+diff --git a/drm-common.h b/drm-common.h
+index ba4bd35..ab55d21 100644
+--- a/drm-common.h
++++ b/drm-common.h
+@@ -24,6 +24,8 @@
+ #ifndef _DRM_COMMON_H
+ #define _DRM_COMMON_H
+ 
++#include <stdio.h>
++
+ #include <xf86drm.h>
+ #include <xf86drmMode.h>
+ 
+@@ -85,4 +87,24 @@ const struct drm * init_drm_legacy(const char *device, const char *mode_str, int
+ const struct drm * init_drm_atomic(const char *device, const char *mode_str, int connector_id, unsigned int vrefresh, unsigned int count, bool nonblocking);
+ const struct drm * init_drm_offscreen(const char *device, const char *mode_str, unsigned int count, bool write);
+ 
++#ifdef HAVE_WAYLAND
++const struct drm * init_wayland(unsigned int count);
++const struct gbm * init_wayland_window(uint32_t format);
++#else
++static inline const struct drm *
++init_wayland(unsigned int count)
++{
++	(void)count;
++	printf("no Wayland support!\n");
++	return NULL;
++}
++
++static inline const struct gbm *
++init_wayland_window(uint32_t format)
++{
++	(void)format;
++	return NULL;
++}
++#endif
++
+ #endif /* _DRM_COMMON_H */
+diff --git a/kmscube.c b/kmscube.c
+index 605f0bb..2926a9e 100644
+--- a/kmscube.c
++++ b/kmscube.c
+@@ -42,7 +42,7 @@ static const struct gbm *gbm;
+ static const struct drm *drm;
+ static const struct cube *cube;
+ 
+-static const char *shortopts = "Ac:D:f:gM:m:n:NOp:S:s:V:v:wx";
++static const char *shortopts = "Ac:D:f:gM:m:n:NOp:S:s:V:v:Wwx";
+ 
+ static const struct option longopts[] = {
+ 	{"atomic", no_argument,       0, 'A'},
+@@ -58,6 +58,7 @@ static const struct option longopts[] = {
+ 	{"samples",  required_argument, 0, 's'},
+ 	{"video",  required_argument, 0, 'V'},
+ 	{"vmode",  required_argument, 0, 'v'},
++	{"wayland", no_argument,      0, 'W'},
+ 	{"surfaceless", no_argument,  0, 'x'},
+ 	{"write",       no_argument,  0, 'w'},
+ 	{"nonblocking", no_argument,  0, 'N'},
+@@ -66,7 +67,7 @@ static const struct option longopts[] = {
+ 
+ static void usage(const char *name)
+ {
+-	printf("Usage: %s [-ADfgMmNSsVvx]\n"
++	printf("Usage: %s [-ADfgMmNSsVvWx]\n"
+ 			"\n"
+ 			"options:\n"
+ 			"    -A, --atomic             use atomic modesetting and fencing\n"
+@@ -90,6 +91,9 @@ static void usage(const char *name)
+ 			"    -V, --video=FILE         video textured cube (comma separated list)\n"
+ 			"    -v, --vmode=VMODE        specify the video mode in the format\n"
+ 			"                             <mode>[-<vrefresh>]\n"
++			"    -W, --wayland            show a Wayland window (default if WAYLAND_SOCKET or\n"
++			"                             WAYLAND_DISPLAY is set and none of -A, -D, -n, -O,\n"
++			"                             -v and -x is given)\n"
+ 			"    -w, --write              write frames to png (offscreen only)\n"
+ 			"    -x, --surfaceless        use surfaceless mode, instead of gbm surface\n"
+ 			"    -N, --nonblocking        do not poll for input\n"
+@@ -118,6 +122,7 @@ int main(int argc, char *argv[])
+ 	unsigned int vrefresh = 0;
+ 	unsigned int count = ~0u;
+ 	bool surfaceless = false;
++	bool wayland = false;
+ 	bool nonblocking = false;
+ 	bool write = false;
+ 
+@@ -209,6 +214,9 @@ int main(int argc, char *argv[])
+ 			strncpy(mode_str, optarg, len);
+ 			mode_str[len] = '\0';
+ 			break;
++		case 'W':
++			wayland = true;
++			break;
+ 		case 'w':
+ 			write = true;
+ 			break;
+@@ -221,6 +229,19 @@ int main(int argc, char *argv[])
+ 		}
+ 	}
+ 
++	if (atomic || device || connector_id != -1 || offscreen || mode_str[0] || surfaceless) {
++		if (wayland) {
++			printf("`--wayland' does not work with the KMS and offscreen options.\n");
++			return -1;
++		}
++	} else if (getenv("WAYLAND_SOCKET") || getenv("WAYLAND_DISPLAY")) {
++		wayland = true;
++	}
++	if (wayland && mode != SMOOTH && mode != SHADERTOY) {
++		printf("Only the smooth, gears and shadertoy cubes work with Wayland.\n");
++		return -1;
++	}
++
+ 	if (offscreen && atomic) {
+ 		printf("Only one of `--atomic' and `--offscreen' should be specified.\n");
+ 		return -1;
+@@ -235,7 +256,9 @@ int main(int argc, char *argv[])
+ 		return -1;
+ 	}
+ 
+-	if (offscreen)
++	if (wayland)
++		drm = init_wayland(count);
++	else if (offscreen)
+ 		drm = init_drm_offscreen(device, mode_str, count, write);
+ 	else if (atomic)
+ 		drm = init_drm_atomic(device, mode_str, connector_id, vrefresh, count, nonblocking);
+@@ -243,13 +266,17 @@ int main(int argc, char *argv[])
+ 		drm = init_drm_legacy(device, mode_str, connector_id, vrefresh, count, nonblocking);
+ 	if (!drm) {
+ 		printf("failed to initialize %s DRM\n",
++		       wayland ? "Wayland" :
+ 		       offscreen ? "offscreen" :
+ 		       atomic ? "atomic" : "legacy");
+ 		return -1;
+ 	}
+ 
+-	gbm = init_gbm(drm->fd, drm->mode->hdisplay, drm->mode->vdisplay,
+-			format, modifier, surfaceless);
++	if (wayland)
++		gbm = init_wayland_window(format);
++	else
++		gbm = init_gbm(drm->fd, drm->mode->hdisplay, drm->mode->vdisplay,
++				format, modifier, surfaceless);
+ 	if (!gbm) {
+ 		printf("failed to initialize GBM\n");
+ 		return -1;
+diff --git a/meson.build b/meson.build
+index d53b204..a1d2a33 100644
+--- a/meson.build
++++ b/meson.build
+@@ -75,6 +75,39 @@ endif
+ 
+ dep_common = [dep_m, dep_threads, dep_libdrm, dep_gbm, dep_egl, dep_gles2, dep_libpng]
+ 
++dep_wayland = [
++  dependency('wayland-client', required : get_option('wayland')),
++  dependency('wayland-egl', required : get_option('wayland')),
++  dependency('wayland-protocols', required : get_option('wayland')),
++  dependency('wayland-scanner', native : true, required : get_option('wayland')),
++]
++with_wayland = true
++foreach _dep : dep_wayland
++  if not _dep.found()
++    with_wayland = false
++  endif
++endforeach
++
++sources_wayland = []
++if with_wayland
++  xdg_shell_xml = join_paths(dep_wayland[2].get_pkgconfig_variable('pkgdatadir'),
++    'stable', 'xdg-shell', 'xdg-shell.xml')
++  prog_scanner = find_program(dep_wayland[3].get_pkgconfig_variable('wayland_scanner'))
++  sources_wayland += custom_target('xdg-shell-client-header',
++    input : xdg_shell_xml,
++    output : 'xdg-shell-client-protocol.h',
++    command : [prog_scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
++  sources_wayland += custom_target('xdg-shell-code',
++    input : xdg_shell_xml,
++    output : 'xdg-shell-protocol.c',
++    command : [prog_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
++  sources_wayland += files('wayland.c')
++  add_project_arguments('-DHAVE_WAYLAND', language : 'c')
++  message('Building with Wayland support')
++else
++  message('Building without Wayland support')
++endif
++
+ dep_gst = []
+ foreach _dep : [
+   'gstreamer-1.0',
+@@ -106,7 +139,9 @@ else
+   message('Building without gstreamer support')
+ endif
+ 
+-executable('kmscube', sources, dependencies : dep_common, install : true)
++executable('kmscube', sources, sources_wayland,
++  dependencies : dep_common + (with_wayland ? [dep_wayland[0], dep_wayland[1]] : []),
++  install : true)
+ 
+ if with_gles3
+   executable('texturator', files(
+diff --git a/meson_options.txt b/meson_options.txt
+index 1ed8abc..5601813 100644
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -3,3 +3,8 @@ option(
+   type : 'feature',
+   description : 'Enable support for gstreamer and cube-video'
+ )
++option(
++  'wayland',
++  type : 'feature',
++  description : 'Enable support for showing the cube in a Wayland window'
++)
+diff --git a/wayland.c b/wayland.c
+new file mode 100644
+index 0000000..e52ccda
+--- /dev/null
++++ b/wayland.c
+@@ -0,0 +1,337 @@
++/*
++ * Copyright (c) 2026 Albox project
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a
++ * copy of this software and associated documentation files (the "Software"),
++ * to deal in the Software without restriction, including without limitation
++ * the rights to use, copy, modify, merge, publish, distribute, sub license,
++ * and/or sell copies of the Software, and to permit persons to whom the
++ * Software is furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice (including the
++ * next paragraph) shall be included in all copies or substantial portions
++ * of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL
++ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++ * DEALINGS IN THE SOFTWARE.
++ */
++
++/* Shows the cube in a fullscreen Wayland window instead of on a KMS CRTC. */
++
++#include <errno.h>
++#include <linux/input-event-codes.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#include <wayland-client.h>
++#include <wayland-egl.h>
++
++#include "common.h"
++#include "drm-common.h"
++#include "xdg-shell-client-protocol.h"
++
++static struct drm drm = { .fd = -1 };
++static struct gbm window;
++
++static struct {
++	struct wl_display *display;
++	struct wl_compositor *compositor;
++	struct wl_output *output;
++	struct wl_seat *seat;
++	struct wl_keyboard *keyboard;
++	struct xdg_wm_base *wm_base;
++	struct wl_surface *surface;
++	struct wl_egl_window *egl_window;
++	int output_width, output_height;
++	int width, height;    /* from the last configure, 0 if we may choose */
++	bool configured;
++	bool frame_done;
++	bool closed;
++} wl;
++
++static void wm_base_ping(void *data, struct xdg_wm_base *wm_base, uint32_t serial)
++{
++	(void)data;
++	xdg_wm_base_pong(wm_base, serial);
++}
++
++static const struct xdg_wm_base_listener wm_base_listener = {
++	.ping = wm_base_ping,
++};
++
++static void output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y,
++		int32_t phys_width, int32_t phys_height, int32_t subpixel,
++		const char *make, const char *model, int32_t transform)
++{
++	(void)data; (void)output; (void)x; (void)y; (void)phys_width; (void)phys_height;
++	(void)subpixel; (void)make; (void)model; (void)transform;
++}
++
++static void output_mode(void *data, struct wl_output *output, uint32_t flags,
++		int32_t width, int32_t height, int32_t refresh)
++{
++	(void)data; (void)output; (void)refresh;
++	if (flags & WL_OUTPUT_MODE_CURRENT) {
++		wl.output_width = width;
++		wl.output_height = height;
++	}
++}
++
++static const struct wl_output_listener output_listener = {
++	.geometry = output_geometry,
++	.mode = output_mode,
++};
++
++static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format,
++		int32_t fd, uint32_t size)
++{
++	(void)data; (void)keyboard; (void)format; (void)size;
++	close(fd);
++}
++
++static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
++		struct wl_surface *surface, struct wl_array *keys)
++{
++	(void)data; (void)keyboard; (void)serial; (void)surface; (void)keys;
++}
++
++static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial,
++		struct wl_surface *surface)
++{
++	(void)data; (void)keyboard; (void)serial; (void)surface;
++}
++
++static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial,
++		uint32_t time, uint32_t key, uint32_t state)
++{
++	(void)data; (void)keyboard; (void)serial; (void)time;
++	if (state == WL_KEYBOARD_KEY_STATE_PRESSED && (key == KEY_ESC || key == KEY_BACK))
++		wl.closed = true;
++}
++
++static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial,
++		uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
++{
++	(void)data; (void)keyboard; (void)serial; (void)depressed; (void)latched;
++	(void)locked; (void)group;
++}
++
++static const struct wl_keyboard_listener keyboard_listener = {
++	.keymap = keyboard_keymap,
++	.enter = keyboard_enter,
++	.leave = keyboard_leave,
++	.key = keyboard_key,
++	.modifiers = keyboard_modifiers,
++};
++
++static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps)
++{
++	(void)data;
++	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !wl.keyboard) {
++		wl.keyboard = wl_seat_get_keyboard(seat);
++		wl_keyboard_add_listener(wl.keyboard, &keyboard_listener, NULL);
++	} else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && wl.keyboard) {
++		wl_keyboard_destroy(wl.keyboard);
++		wl.keyboard = NULL;
++	}
++}
++
++static const struct wl_seat_listener seat_listener = {
++	.capabilities = seat_capabilities,
++};
++
++/* Version 1 of the output, seat and shell is enough, and keeps the listeners short. */
++static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
++		const char *interface, uint32_t version)
++{
++	(void)data; (void)version;
++	if (!strcmp(interface, wl_compositor_interface.name)) {
++		wl.compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 1);
++	} else if (!strcmp(interface, wl_output_interface.name) && !wl.output) {
++		wl.output = wl_registry_bind(registry, name, &wl_output_interface, 1);
++		wl_output_add_listener(wl.output, &output_listener, NULL);
++	} else if (!strcmp(interface, wl_seat_interface.name) && !wl.seat) {
++		wl.seat = wl_registry_bind(registry, name, &wl_seat_interface, 1);
++		wl_seat_add_listener(wl.seat, &seat_listener, NULL);
++	} else if (!strcmp(interface, xdg_wm_base_interface.name)) {
++		wl.wm_base = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
++		xdg_wm_base_add_listener(wl.wm_base, &wm_base_listener, NULL);
++	}
++}
++
++static void registry_global_remove(void *data, struct wl_registry *registry, uint32_t name)
++{
++	(void)data; (void)registry; (void)name;
++}
++
++static const struct wl_registry_listener registry_listener = {
++	.global = registry_global,
++	.global_remove = registry_global_remove,
++};
++
++static void toplevel_configure(void *data, struct xdg_toplevel *toplevel,
++		int32_t width, int32_t height, struct wl_array *states)
++{
++	(void)data; (void)toplevel; (void)states;
++	wl.width = width;
++	wl.height = height;
++}
++
++static void toplevel_close(void *data, struct xdg_toplevel *toplevel)
++{
++	(void)data; (void)toplevel;
++	wl.closed = true;
++}
++
++static const struct xdg_toplevel_listener toplevel_listener = {
++	.configure = toplevel_configure,
++	.close = toplevel_close,
++};
++
++static void surface_configure(void *data, struct xdg_surface *xdg_surface, uint32_t serial)
++{
++	(void)data;
++	xdg_surface_ack_configure(xdg_surface, serial);
++	wl.configured = true;
++}
++
++static const struct xdg_surface_listener surface_listener = {
++	.configure = surface_configure,
++};
++
++static void frame_done(void *data, struct wl_callback *callback, uint32_t time)
++{
++	(void)data; (void)time;
++	wl_callback_destroy(callback);
++	wl.frame_done = true;
++}
++
++static const struct wl_callback_listener frame_listener = {
++	.done = frame_done,
++};
++
++static int wayland_run(const struct gbm *gbm, const struct egl *egl, const struct cube *cube)
++{
++	uint32_t i = 0;
++	int width = gbm->width, height = gbm->height;
++
++	/*
++	 * Wait for the frame callback here and not in eglSwapBuffers(): a hidden
++	 * window gets no callback, and must still answer pings and close events.
++	 */
++	eglSwapInterval(egl->display, 0);
++
++	start_fpscntrs();
++
++	while (i < drm.count && !wl.closed) {
++		if (wl.width > 0 && wl.height > 0 &&
++		    (wl.width != width || wl.height != height)) {
++			width = wl.width;
++			height = wl.height;
++			wl_egl_window_resize(wl.egl_window, width, height, 0, 0);
++			glViewport(0, 0, width, height);
++		}
++
++		cube->draw(i++);
++
++		wl.frame_done = false;
++		wl_callback_add_listener(wl_surface_frame(wl.surface), &frame_listener, NULL);
++		if (!eglSwapBuffers(egl->display, egl->surface)) {
++			printf("failed to swap buffers: 0x%x\n", eglGetError());
++			return -1;
++		}
++
++		while (!wl.frame_done && !wl.closed) {
++			if (wl_display_dispatch(wl.display) < 0) {
++				printf("lost the Wayland connection: %s\n", strerror(errno));
++				return -1;
++			}
++		}
++
++		end_fpscntrs();
++	}
++
++	finish_fpscntrs();
++
++	return 0;
++}
++
++const struct drm * init_wayland(unsigned int count)
++{
++	struct xdg_surface *xdg_surface;
++	struct xdg_toplevel *toplevel;
++
++	wl.display = wl_display_connect(NULL);
++	if (!wl.display) {
++		printf("failed to connect to the Wayland display: %s\n", strerror(errno));
++		return NULL;
++	}
++
++	wl_registry_add_listener(wl_display_get_registry(wl.display), &registry_listener, NULL);
++
++	/* the first for the globals, the second for the output mode */
++	if (wl_display_roundtrip(wl.display) < 0 || wl_display_roundtrip(wl.display) < 0) {
++		printf("Wayland roundtrip failed: %s\n", strerror(errno));
++		return NULL;
++	}
++	if (!wl.compositor || !wl.wm_base) {
++		printf("the compositor has no wl_compositor or xdg_wm_base\n");
++		return NULL;
++	}
++
++	wl.surface = wl_compositor_create_surface(wl.compositor);
++	xdg_surface = xdg_wm_base_get_xdg_surface(wl.wm_base, wl.surface);
++	xdg_surface_add_listener(xdg_surface, &surface_listener, NULL);
++	toplevel = xdg_surface_get_toplevel(xdg_surface);
++	xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
++	xdg_toplevel_set_title(toplevel, "kmscube");
++	xdg_toplevel_set_app_id(toplevel, "kmscube");
++	xdg_toplevel_set_fullscreen(toplevel, NULL);
++	wl_surface_commit(wl.surface);
++
++	while (!wl.configured) {
++		if (wl_display_dispatch(wl.display) < 0) {
++			printf("failed to get a Wayland configure: %s\n", strerror(errno));
++			return NULL;
++		}
++	}
++
++	drm.count = count;
++	drm.run = wayland_run;
++
++	return &drm;
++}
++
++const struct gbm * init_wayland_window(uint32_t format)
++{
++	/* A compositor may leave the size to us: fill the output then. */
++	if (wl.width > 0 && wl.height > 0) {
++		window.width = wl.width;
++		window.height = wl.height;
++	} else if (wl.output_width > 0 && wl.output_height > 0) {
++		window.width = wl.output_width;
++		window.height = wl.output_height;
++	} else {
++		window.width = 1280;
++		window.height = 720;
++	}
++
++	wl.egl_window = wl_egl_window_create(wl.surface, window.width, window.height);
++	if (!wl.egl_window) {
++		printf("failed to create the Wayland EGL window\n");
++		return NULL;
++	}
++
++	window.format = format;
++	window.wl_display = wl.display;
++	window.surface = (struct gbm_surface *)wl.egl_window;
++
++	return &window;
++}
+-- 
+2.43.0
+

@@ -6,7 +6,7 @@ ALBOX_BOOT_PROFILE = "dev"
 # The board chooses it, and its WKS_FILE follows ALBOX_ROOTFS_FSTYPE.
 ALBOX_ROOTFS_FSTYPE = "${ALBOX_GRAPHICS_ROOTFS_FSTYPE}"
 
-IMAGE_INSTALL:append = " seatd wayland wayland-utils libinput libdrm libgbm mesa-megadriver libegl-mesa libgles2-mesa libxkbcommon xkeyboard-config ir-keytable ttf-dejavu-sans albox-dispatcher albox-compositor albox-launcher albox-launcher-smoke-apps albox-launcher-smoke-tools albox-session-init albox-registry"
+IMAGE_INSTALL:append = " seatd wayland wayland-utils libinput libdrm libgbm mesa-megadriver libegl-mesa libgles2-mesa libxkbcommon xkeyboard-config ir-keytable ttf-dejavu-sans albox-dispatcher albox-compositor albox-launcher albox-launcher-smoke-apps albox-launcher-smoke-tools albox-session-init albox-registry albox-install"
 inherit albox-spawn-table
 
 # The milestone forbids privilege bits; recovery is root-only, so base account tools become root-only.

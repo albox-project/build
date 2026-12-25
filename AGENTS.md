@@ -123,6 +123,19 @@ while it holds unpushed commits. devtool adds its own commit (`Add additional
 submodule from SRC_URI`) to some trees; leave that commit out of a push. Pushes
 need per-case permission.
 
+## Vendor apps
+
+A vendor app is not part of an image. Its recipe is named after the app id, for
+example `com.albox.app.kmscube`, and packages only `/opt/apps/<id>`: the program
+(a binary, not a script) and an `app.toml` with exactly `id`, `name`, `icon` and
+`command`. `command` is one path, without arguments. Do not inherit
+`albox-app.bbclass`: it writes the older manifest, which the dispatcher refuses.
+
+Build the ipk with `bitbake <id>`, copy it to the box and run
+`albox-install install <file>`. Then run `rc-service albox-dispatcher restart`,
+which reads the list of apps again and closes the running ones. An app draws in
+a Wayland window; the compositor holds the display.
+
 ## Submodule workflow
 
 Clone with `git clone --recurse-submodules --shallow-submodules`, or clone and
