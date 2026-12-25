@@ -245,6 +245,18 @@
 	vcc-pg-supply = <&reg_dldo1>;
 	vcc-ph-supply = <&reg_dldo1>;
 	vcc-pi-supply = <&reg_dldo1>;
+
+	/*
+	 * BT_REG_ON, on from the start and not an enable-gpios of the driver: that
+	 * would hold it low until Bluetooth is opened, after the Wi-Fi driver has
+	 * loaded the Bluetooth firmware.
+	 */
+	bt-reg-on-hog {
+		gpio-hog;
+		gpios = <6 19 GPIO_ACTIVE_HIGH>; /* PG19 */
+		output-high;
+		line-name = "bt-reg-on";
+	};
 };
 
 &uart0 {
@@ -258,6 +270,13 @@
 	pinctrl-0 = <&uart1_pins>, <&uart1_rts_cts_pins>;
 	uart-has-rtscts;
 	status = "okay";
+
+	bluetooth {
+		compatible = "aic,aic8800-bt";
+		device-wakeup-gpios = <&pio 6 17 GPIO_ACTIVE_HIGH>; /* PG17 */
+		/* The speed that the Wi-Fi driver sets in the Bluetooth firmware. */
+		max-speed = <1500000>;
+	};
 };
 
 &usbotg {
