@@ -128,6 +128,23 @@
 	status = "okay";
 };
 
+/*
+ * The display reads memory through the IOMMU, so that it can show buffers that
+ * are not contiguous in memory, such as the GPU's.
+ */
+&mixer0 {
+	iommus = <&iommu 0>;
+};
+
+&mixer1 {
+	iommus = <&iommu 0>;
+};
+
+/* Once on, the IOMMU translates for every master, so the decoder needs it too. */
+&{/soc/video-codec@1c0e000} {
+	iommus = <&iommu 3>;
+};
+
 &mdio1 {
 	/* AC300 EPHY sits at addr 0; its control unit (id 0xc0000000) is at addr 16 */
 	ac300_ephy: ethernet-phy@0 {
