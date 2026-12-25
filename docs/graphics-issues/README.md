@@ -16,7 +16,7 @@ compare.
 | [One long frame](one-long-frame.md) | Good average, but a visible hitch at the end of an animation | Solved |
 | [The picture slips sideways](picture-slips-sideways.md) | The display ran out of pixels while the GPU was busy | Solved |
 | [Compositor frame copy](compositor-frame-copy.md) | Every full-screen frame is copied once more | Open |
-| [Slower with the display IOMMU](display-iommu-slowdown.md) | One device tree setting costs kmscube 5.6% of its speed | Open |
+| [Slower with the display IOMMU](display-iommu-slowdown.md) | One device tree setting costs kmscube 5.6% of its speed | Cause mostly found |
 | [Black screen after a mode switch](black-screen-after-mode-switch.md) | 100 Hz to 60 Hz gives no picture | Open |
 | [Slower first frame](slower-first-frame.md) | 7.4 s against 5.9 s, maybe only noise | Open |
 

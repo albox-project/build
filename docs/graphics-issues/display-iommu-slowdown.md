@@ -3,8 +3,8 @@
 | | |
 | --- | --- |
 | Seen | kmscube draws 23.8 instead of 25.2 frames per second with one new device tree setting |
-| Cause | **Not found yet.** The first guess, scattered buffers, was tested and is wrong. |
-| Fix | None. The setting is not in the image ([PR 15](https://github.com/albox-project/build/pull/15) is a draft). |
+| Cause | Mostly the IOMMU's *prefetch* for the display. **Shown by switching it off and on.** A small part is not explained. |
+| Fix | A kernel patch that switches this prefetch off, in [PR 15](https://github.com/albox-project/build/pull/15) (draft). Not built or booted yet, and the setting is not in the image. |
 | Measured on | Kernel 6.18.71, 3440x1440 at 100 Hz, December 25 |
 
 ## Background
@@ -88,8 +88,50 @@ original kernel here.)
 
 What is left? The display reads the screen from memory all the time, 100 times per
 second, also when the picture does not change. With the IOMMU on, these reads need
-address lookups. **The suspect is now that this costs memory time which the GPU then
-misses.** This is being tested.
+address lookups. So the next suspect was the display's own reading.
+
+## The test that found it
+
+The IOMMU has a *prefetch*: it loads the next addresses before the display asks for
+them. It can be switched for each device in one register (`0x070`, bit 0 for the
+display), while the box is running. No new kernel is needed for this test.
+
+| Frames per second | IOMMU off | IOMMU on | IOMMU on, display prefetch off |
+| --- | --- | --- | --- |
+| kmscube on the screen | 25.2 | 23.8 | **24.9, 25.0, 25.0** |
+| kmscube without a window | 64.0 | 54.7 | 58.5 |
+
+No run on the screen had a frame with missing pixels.
+
+Read the table with care:
+
+- **On the screen**, prefetch explains about 1.2 of the 1.4 lost frames per second.
+- **Without a window**, it explains only about 40% of the loss. Something else costs
+  time too, and we don't know what.
+- **Why** prefetch costs time is still a guess: its extra memory reads take time from
+  the GPU. Nobody measured these reads.
+
+The runs with prefetch off used the test kernel with buffers in one piece. That patch
+made no difference on the screen, as shown above.
+
+## Can the IOMMU replace the priority bit?
+
+The [display priority bit](picture-slips-sideways.md) costs much more speed than the
+IOMMU: 33 against 25 frames per second. With the IOMMU on and the bit off, kmscube on
+the screen ran at 33.3 and had no bad frame in 11987. That looks like a free gain.
+
+So we tried harder cases, with the priority bit off:
+
+| Case | Frames with missing pixels |
+| --- | --- |
+| No IOMMU, kmscube on the screen | 12.2% |
+| IOMMU on, kmscube on the screen | 0 of 11987 |
+| IOMMU on, kmscube without a window | 0 of 29967 |
+| IOMMU on, the same while the launcher moves | **0.4%** |
+| IOMMU on, prefetch off, the same while the launcher moves | **5.3%** |
+
+**The answer is no.** The bit must stay on. Two good cases do not make a setting safe:
+look for the case with the most load.
 
 ## A number that is easy to misread
 
@@ -111,4 +153,7 @@ before you use them.
 - Alternate the two cases, and note temperature and clock speed.
 - Write down what result would prove you wrong *before* you run the test.
 - Check that the change you test is really active.
+- Prefer a switch that you can turn on and off while the box runs. It is the fastest
+  and clearest proof.
+- Say how much of the problem your cause explains. "Most of it" is not "all of it".
 - A clear "no" is a result. It cost one kernel build and removed a whole direction.
