@@ -20,6 +20,7 @@ SRC_URI += " \
     file://h618-base.cfg \
     file://z8pro.cfg \
     file://sun50i-h618-solovox-z8pro.dts;subdir=git/arch/arm64/boot/dts/allwinner \
+    file://0001-drm-sun4i-give-the-H616-display-engine-priority-for-.patch \
 "
 
 DEPENDS += "elfutils-native flex-native openssl-native util-linux-native"
