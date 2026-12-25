@@ -1,5 +1,7 @@
+FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
+
 # eudev manages /dev, but the initramfs still runs `mdev -s`.
-SRC_URI:append = " file://mdev.cfg"
+SRC_URI:append = " file://mdev.cfg file://albox.cfg"
 
 do_install:append() {
 	# OpenRC runs these images.

@@ -10,6 +10,7 @@ command_user=$ALBOX_USER
 
 depend() {
 	need localmount
+	use logger
 }
 
 start_pre() {

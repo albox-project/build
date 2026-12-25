@@ -59,7 +59,8 @@ RC_CMD=$2
 
 if [ "$RC_CMD" = settings ]; then
 	for name in supervisor command command_args command_user command_background \
-		pidfile retry respawn_delay respawn_max respawn_period supervise_daemon_args; do
+		pidfile retry respawn_delay respawn_max respawn_period supervise_daemon_args \
+		output_logger error_logger; do
 		eval "echo \"$name=\$$name\""
 	done
 	exit

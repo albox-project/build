@@ -8,10 +8,12 @@ respawn_delay=1
 respawn_max=4
 respawn_period=60
 retry=TERM/5/KILL/3
+output_logger="logger -t seatd -p daemon.info"
+error_logger=$output_logger
 
 depend() {
 	need localmount
-	use dev
+	use dev logger
 }
 
 start_post() {
