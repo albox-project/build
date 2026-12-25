@@ -9,6 +9,9 @@ inherit openrc
 OPENRC_SERVICES:${PN} = "albox-clock ntpd"
 OPENRC_AUTO_ENABLE:${PN} = "enable"
 OPENRC_RUNLEVEL:albox-clock = "boot"
+# The package has the same name as the first service, so without this line
+# ntpd would get its runlevel too.
+OPENRC_RUNLEVEL:ntpd = "default"
 
 RDEPENDS:${PN} = "busybox busybox-udhcpc tzdata"
 
