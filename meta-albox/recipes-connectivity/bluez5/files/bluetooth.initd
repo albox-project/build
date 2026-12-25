@@ -10,8 +10,7 @@ respawn_delay=2
 respawn_max=4
 respawn_period=60
 retry=TERM/5/KILL/3
-output_logger="logger -t bluetoothd -p daemon.info"
-error_logger=$output_logger
+# It writes to syslog itself, also with -n.
 
 depend() {
 	need localmount dbus

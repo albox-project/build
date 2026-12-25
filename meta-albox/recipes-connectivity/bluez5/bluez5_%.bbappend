@@ -1,6 +1,6 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
-SRC_URI += "file://bluetooth.initd"
+SRC_URI += "file://bluetooth.initd file://main.conf"
 
 # Input devices only. File transfer and tethering are not used.
 PACKAGECONFIG:remove = "obex-profiles network-profiles deprecated"
@@ -11,6 +11,7 @@ OPENRC_AUTO_ENABLE:${PN} = "enable"
 
 do_install:append() {
 	openrc_install_initd ${WORKDIR}/bluetooth.initd
+	install -D -m 0644 ${WORKDIR}/main.conf ${D}${sysconfdir}/bluetooth/main.conf
 
 	# The service points /run/bluetooth to the data partition, so that pairings
 	# survive an update.
