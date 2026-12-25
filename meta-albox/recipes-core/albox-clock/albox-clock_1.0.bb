@@ -18,5 +18,3 @@ do_install() {
 	install -D -m 0755 ${WORKDIR}/albox-timezone ${D}${bindir}/albox-timezone
 	install -D -m 0755 ${WORKDIR}/90ntpd ${D}${sysconfdir}/udhcpc.d/90ntpd
 }
-
-FILES:${PN} = "${libexecdir}/albox ${sysconfdir}/udhcpc.d"
