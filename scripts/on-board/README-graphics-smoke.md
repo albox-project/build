@@ -39,7 +39,9 @@ binary are untouched. The observer is never used by the boot configuration.
 Two distinct root-owned, non-writable apps are installed:
 `com.albox.app.alpha-test` and `com.albox.app.second-test`. A root-only probe
 authenticates to the broker and requires the dispatcher list to contain exactly
-the launcher and those two ids, with the launcher excluded from the tiles. Input
+the launcher and those two ids, with the launcher excluded from the tiles.
+Vendor apps installed in `/opt/apps` are covered with an empty directory while
+the smoke runs. Input
 is either a bounded `/dev/uinput` helper sending KEY_RIGHT then KEY_ENTER, or,
 when `/dev/uinput` is absent, two physical key confirmations written to
 `input-right` and `input-enter` in the run directory. The smoke never emits PASS
