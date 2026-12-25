@@ -13,7 +13,7 @@ before the command below. Run `openrc` afterwards to start the session again.
 
 ```sh
 ssh root@<z8> 'EXPECTED_BUILD=<installed-stamp> EXPECTED_COMPOSITOR_HASH=<recipe-src rev> SKIP_HUMAN_RECOVERY=1 sh -s' \
-  < meta-albox/recipes-core/images/tests/smoke_graphics_z8.sh
+  < scripts/on-board/smoke_graphics_z8.sh
 ```
 
 `EXPECTED_BUILD` must match `/etc/albox-platform/build`, and
@@ -65,10 +65,9 @@ Host checks (BusyBox and a host C compiler required):
 
 ```sh
 python3 -m pytest -q \
-  meta-albox/recipes-core/images/tests/test_graphics_smoke.py \
   meta-albox/recipes-core/images/tests/test_graphics_image.py \
   meta-albox/recipes-albox/albox-launcher-fixture/tests/test_launcher_fixture.py
-busybox sh -n meta-albox/recipes-core/images/tests/smoke_graphics_z8.sh
+busybox sh -n scripts/on-board/smoke_graphics_z8.sh
 git diff --check
 ```
 

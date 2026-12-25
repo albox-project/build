@@ -700,7 +700,7 @@ def test_serve_rejects_bad_fifo_paths(tmp_path: Path) -> None:
 
 def test_serve_device_name_and_existing_strings_unchanged() -> None:
     source = (RECIPE_DIR / "files/launcher-smoke-input.c").read_text()
-    smoke = (LAYER / "recipes-core/images/tests/smoke_graphics_z8.sh").read_text()
+    smoke = (LAYER.parent / "scripts/on-board/smoke_graphics_z8.sh").read_text()
     assert 'snprintf(setup.name, sizeof(setup.name), "albox-debug-keys");' in source
     assert 'snprintf(setup.name, sizeof(setup.name), "albox-smoke-keys");' in source
     assert "albox-debug-keys" != "albox-smoke-keys"

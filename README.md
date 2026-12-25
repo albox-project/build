@@ -528,7 +528,7 @@ rc-service albox-compositor restart     # restarts one, and what needs it
 
 | Situation | What to do or expect |
 |---|---|
-| Graphics smoke script | see `meta-albox/recipes-core/images/tests/README-graphics-smoke.md` |
+| Graphics smoke script | see `scripts/on-board/README-graphics-smoke.md` |
 | A daemon crashes or is killed | OpenRC restarts it after 1 s |
 | Recovery chord Ctrl+Alt+Shift+Backspace | the compositor ends and tty1 shows the login; about 5 s later the service is stopped; `rc-service albox-compositor restart` brings the launcher back |
 | A daemon fails 5 times within 1 minute (registry and dispatcher: 3 minutes) | OpenRC gives up on it, and `rc-status` shows it as failed; `rc-service <name> restart` |
