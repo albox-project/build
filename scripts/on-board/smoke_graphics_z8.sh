@@ -19,6 +19,7 @@ FIXTURE_PATH=${FIXTURE_PATH:-$LAUNCHER_PATH}
 ALPHA_PATH=${ALPHA_PATH:-/usr/apps/$ALPHA_ID/alpha-test}
 SECOND_PATH=${SECOND_PATH:-/usr/apps/$SECOND_ID/second-test}
 APPS_ROOT=${APPS_ROOT:-/usr/apps}
+VENDOR_APPS=${VENDOR_APPS:-/opt/apps} VENDOR_APPS_HIDDEN=0
 FIXTURE_DIR=${FIXTURE_DIR:-$APPS_ROOT/$ALPHA_ID}
 WRAPPER_PATH=${WRAPPER_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-wrapper}
 PROBE_PATH=${PROBE_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-probe}
@@ -807,19 +808,26 @@ check_clean_stop(){
  stop_daemon spawn TERM "$STOP_WAIT_S"; [ ! -e "$SPAWN" ] || fail 'spawn socket left after stop'
  kill_daemon registry; kill_daemon broker; kill_daemon seatd; note 'CLEAN_STOP PASS'
 }
+# The checks expect only the apps of the image, so cover the installed vendor apps.
+hide_vendor_apps(){
+ [ -d "$VENDOR_APPS" ] || return 0
+ mkdir "$RUN_DIR/no-vendor-apps" && mount --bind "$RUN_DIR/no-vendor-apps" "$VENDOR_APPS" || fail "cannot cover $VENDOR_APPS"
+ VENDOR_APPS_HIDDEN=1
+}
 cleanup(){
  status=$?; trap - EXIT INT TERM
  if [ -n "${LOCK_PID:-}" ]; then kill_daemon "$LOCK_PID"; fi
  for n in input probe probe_app probe_root dispatcher registry broker compositor spawn seatd; do kill_daemon "$n"; done
   if [ "$STACK_STARTED" = 1 ]; then for p in $(fixture_pids) $(app_pids "$SECOND_PATH") $(app_pids "$ALPHA_PATH") $(plant_pids); do kill_daemon "$p"; done; fi
  remove_plants || :
+ if [ "$VENDOR_APPS_HIDDEN" = 1 ]; then umount "$VENDOR_APPS" || note "cleanup: cannot uncover $VENDOR_APPS"; fi
  if [ "$RUNTIME_CREATED" = 1 ]; then rm -rf "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher" "$RUN_ROOT/albox-spawn"; fi
  if [ "$RUN_DIR_CREATED" = 1 ]; then rm -rf "$RUN_DIR"; fi
  if [ "$SEATD_STOCK_WAS_RUNNING" = 1 ]; then note 'cleanup: restoring stock seatd'; stock_seatd start >/dev/null 2>&1 || :; fi
  exit "$status"
 }
 run_phases(){
- check_build; preflight; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; : > "$DETAILS"; detail "SEATD_STOCK_WAS_RUNNING=$SEATD_STOCK_WAS_RUNNING"
+ check_build; preflight; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; hide_vendor_apps; : > "$DETAILS"; detail "SEATD_STOCK_WAS_RUNNING=$SEATD_STOCK_WAS_RUNNING"
  setup_runtime; start_stack; check_uids; check_sockets; check_public_socket_off; check_fixture_up "$CONTENT_START_OFFSET"
  check_dispatcher_tiles_and_launch; restore_normal
  check_label_deny; check_spawn_kill_on_disconnect; check_backoff; check_registry_persistence; check_no_start_cycle; check_no_fallback; check_manifest_only; restore_normal; check_broker_down; check_registry_down; check_compositor_exit
