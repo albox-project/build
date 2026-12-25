@@ -1,0 +1,29 @@
+#!/sbin/openrc-run
+# Pair a device with bluetoothctl. The pairings are in /var/lib/bluetooth, on
+# the data partition, or in RAM when that is not mounted.
+
+description="Bluetooth daemon"
+supervisor=supervise-daemon
+command=/usr/libexec/bluetooth/bluetoothd
+command_args="-n"
+respawn_delay=2
+respawn_max=4
+respawn_period=60
+retry=TERM/5/KILL/3
+output_logger="logger -t bluetoothd -p daemon.info"
+error_logger=$output_logger
+
+depend() {
+	need localmount dbus
+	use dev logger
+}
+
+start_pre() {
+	# The keys in there let anyone act as a paired device.
+	local dir=/mnt/data/bluetooth
+	if ! mountinfo -q /mnt/data || ! checkpath -d -m 0700 -o root:root "$dir"; then
+		dir=/run/bluetooth-ram
+		checkpath -d -m 0700 -o root:root "$dir"
+	fi
+	ln -sfn "$dir" /run/bluetooth
+}

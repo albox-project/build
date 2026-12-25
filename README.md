@@ -506,6 +506,7 @@ accept the firmware license, enable it with
    | `ALBOX_OVERLAY_SUPPORTED = "1"` | the board boots the overlay initramfs |
    | `ALBOX_GRAPHICS_ROOTFS_FSTYPE` | `albox-image-graphics` is not on ext4 |
    | `ALBOX_SGC_SUPPORTED = "1"` | `simple-graphics-controller` runs on it |
+   | `ALBOX_BLUETOOTH_SUPPORTED = "1"` | its kernel and firmware bring Bluetooth up |
 
 4. **Add the board's recipes and overrides to the BSP layer.** Never name a
    machine in `meta-albox/recipes-core/images/`; a test rejects it. The Solovox

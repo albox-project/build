@@ -114,7 +114,7 @@ def test_distro_enables_wayland_without_removing_it():
 
     assert 'wayland' not in removal[0]
 
-    for feature in ('systemd', 'x11', 'bluetooth'):
+    for feature in ('systemd', 'x11'):
 
         assert feature in removal[0]
 

@@ -4,9 +4,11 @@
 #   ALBOX_OVERLAY_SUPPORTED       "1": the BSP boots the shared overlay initramfs
 #   ALBOX_GRAPHICS_ROOTFS_FSTYPE  root filesystem of albox-image-graphics
 #   ALBOX_SGC_SUPPORTED           "1": simple-graphics-controller runs on the board
+#   ALBOX_BLUETOOTH_SUPPORTED     "1": the kernel and firmware bring Bluetooth up
 ALBOX_OVERLAY_SUPPORTED ??= ""
 ALBOX_GRAPHICS_ROOTFS_FSTYPE ??= "ext4"
 ALBOX_SGC_SUPPORTED ??= ""
+ALBOX_BLUETOOTH_SUPPORTED ??= ""
 
 ALBOX_ROOTFS_FSTYPE ??= "ext4"
 # An image asks for the overlay with "dev"; it gets it if the board supports it.
