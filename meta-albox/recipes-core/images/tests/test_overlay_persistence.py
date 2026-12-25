@@ -676,7 +676,7 @@ overlay_process_reset() { echo called > "''' + str(path / 'reset-called') + '''"
     print('PASS overlay dev profile: queued reset stays untouched; explicit reset selector falls back plain ro')
 
 
-def check_apps_bind_mount(mutation=None):
+def check_apps_bind_mount(mutation=None, unsafe=False):
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
         lower = path / 'lower'
@@ -687,6 +687,10 @@ def check_apps_bind_mount(mutation=None):
                      'merged/opt/apps'):
             (path / name).mkdir(parents=True, exist_ok=True)
         (merged / 'opt/apps/seed').mkdir()
+        if unsafe:
+            (data / 'apps').rmdir()
+            (path / 'elsewhere').mkdir()
+            (data / 'apps').symlink_to(path / 'elsewhere')
         (lower / 'etc/albox-platform/boot-profile').write_text('mp\n')
         fakebin = path / 'bin'
         for name, body in {
@@ -724,6 +728,12 @@ overlay_read_request() { OVERLAY_REQUEST_OP=; }
         result = subprocess.run(['/bin/sh', str(path / 'init')], capture_output=True, text=True, timeout=5)
         assert result.returncode == 0, (result, (path / 'console').read_text())
         mounts = (path / 'mount-log').read_text()
+        if unsafe:
+            # Still a plain boot, which has SSH, and not a halt.
+            assert 'apps data directory is unsafe; booting plain' in (path / 'console').read_text()
+            assert (path / 'switch-log').read_text().startswith(str(lower)), mounts
+            assert f'--move {lower}' not in mounts, mounts
+            return
         assert f'--bind {merged}/mnt/{str(data).lstrip("/")}/apps {merged}/opt/apps' in mounts, mounts
         assert (data / 'apps').is_dir() and not (data / 'apps').is_symlink()
     print('PASS MP apps bind: /mnt/data/apps -> /opt/apps after home and root')
@@ -820,17 +830,19 @@ def check_dropbear_overlay_guard(mutation=None):
             assert refused.returncode != 0 and 'Dropbear skipped: persistent identity unavailable' in refused.stderr, (case, refused)
             assert not key.exists() and 'run ' not in refused.stdout, case
 
-        # Plain read-only ext4 root with a writable tmpfs /run: per-boot RAM key.
+        # Plain read-only root with a writable tmpfs /run: per-boot RAM key.
         plain = '/dev/fake / ext4 ro,relatime 0 0\ntmpfs /run tmpfs rw,nosuid 0 0\n'
         ram_key = run_dir / 'dropbear_rsa_host_key'
         (etc / 'default/dropbear').write_text(f'DROPBEAR_RSAKEY_DIR={etc / "dropbear"}\nDROPBEAR_RSAKEY={key}\n')
-        mounts.write_text(plain)
         mountinfo.write_text('')
-        ran = start()
-        assert ran.returncode == 0, ran
-        assert ram_key.exists() and (ram_key.stat().st_mode & 0o777) == 0o600, ran
-        assert (run_dir.stat().st_mode & 0o777) == 0o700 and not key.exists()
-        assert f'-r {ram_key}' in ran.stdout, ran
+        for root_type in ('ext4', 'squashfs'):
+            mounts.write_text(plain.replace('ext4', root_type))
+            ram_key.unlink(missing_ok=True)
+            ran = start()
+            assert ran.returncode == 0, (root_type, ran)
+            assert ram_key.exists() and (ram_key.stat().st_mode & 0o777) == 0o600, ran
+            assert (run_dir.stat().st_mode & 0o777) == 0o700 and not key.exists()
+            assert f'-r {ram_key}' in ran.stdout, ran
         # Unsafe fallbacks never start the daemon or write a key.
         for case, mnt in (('ro-run', '/dev/fake / ext4 ro 0 0\ntmpfs /run tmpfs ro 0 0\n'),
                           ('partial-overlay', 'overlay / overlay rw 0 0\ntmpfs /run tmpfs rw 0 0\n')):
@@ -1127,6 +1139,7 @@ def main():
     check_boot_modes()
     check_dev_profile_boot()
     check_apps_bind_mount()
+    check_apps_bind_mount(unsafe=True)
     mutation_killed('apps bind mount', lambda: check_apps_bind_mount(
         ('mount --bind /merged/mnt/data/apps /merged/opt/apps || halt_boot "apps bind failed"', ':')))
     check_factory_apps_wipe()
@@ -1139,6 +1152,8 @@ def main():
     check_dropbear_overlay_guard()
     mutation_killed('Dropbear persistent identity guard', lambda: check_dropbear_overlay_guard(
         ('! albox_select_host_key', 'false')))
+    mutation_killed('Dropbear on a plain squashfs root', lambda: check_dropbear_overlay_guard(
+        (' || $3 == "squashfs"', '')))
     mutation_killed('Dropbear RAM key fallback', lambda: check_dropbear_overlay_guard(
         ('chmod 700 ', 'return 1; chmod 700 ')))
     mutation_killed('dropbear ro key-dir fallback', lambda: check_dropbear_key_path(mutation='ignore-ro'))
