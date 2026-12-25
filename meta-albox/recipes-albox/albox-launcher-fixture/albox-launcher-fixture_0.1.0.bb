@@ -11,7 +11,7 @@ SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;br
            file://launcher-smoke-probe.c \
            file://launcher-smoke-input.c \
            file://albox-debug-keys.initd"
-SRCREV = "269adec812b0cd627f977dcaf59de3bb7c1866fc"
+SRCREV = "e54d297400ccb0b85a84e89ea409566c766b2425"
 S = "${WORKDIR}/git"
 
 inherit cargo openrc
