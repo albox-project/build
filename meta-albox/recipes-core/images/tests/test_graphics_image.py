@@ -514,12 +514,26 @@ def test_graphics_image_refuses_sgc():
 				assert "sgc" not in package and "simple-graphics" not in package, package
 	print("GRAPHICS_NO_SGC PASS")
 
+def test_shared_images_name_no_board():
+	# A board is described by the capability variables in its machine config.
+	machines = {path.stem for path in ROOT.glob("meta-*/conf/machine/*.conf")}
+	assert machines, "no machine configs found"
+	recipes = [path for path in IMAGE.parent.rglob("*") if path.suffix in (".bb", ".bbappend", ".inc")]
+	assert IMAGE in recipes
+	check = re.compile(r"""getVar\(\s*['"]MACHINE['"]|\$\{?MACHINE\b""")
+	for path in recipes:
+		text = path.read_text()
+		assert not check.search(text), f"{path.name} tests MACHINE"
+		for machine in machines:
+			assert not re.search(r"(?<![\w-])" + re.escape(machine) + r"(?![\w-])", text), f"{path.name} names {machine}"
+	print("SHARED_IMAGES_NAME_NO_BOARD PASS")
+
 def test_simple_graphics_image_keeps_sgc():
 	installed = set()
 	for recipe in (SIMPLE, SIMPLE_COMMON):
 		for line in recipe.read_text().splitlines():
-			if line.startswith("IMAGE_INSTALL"):
-				installed.update(line.split('"')[1].split())
+			if line.startswith(("IMAGE_INSTALL", "ALBOX_SGC_PACKAGES")):
+				installed.update(re.findall(r"[\w-]+", line.split('"')[1]))
 	for package in ("simple-graphics-controller", "albox-launcher-sgc", "flutter-engine",
 	                "flutter-drm-sgc-backend", "sgc-examples"):
 		assert package in installed, package

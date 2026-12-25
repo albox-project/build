@@ -20,7 +20,7 @@ DISCOVER_RECIPE = ROOT / 'meta-solovox/recipes-core/overlay-init/solovox-overlay
 INITRAMFS_RECIPE = ROOT / 'meta-solovox/recipes-core/images/albox-overlay-initramfs.bb'
 DISCOVER = ROOT / 'meta-solovox/recipes-core/images/files/overlay-initramfs/discover-root'
 APPEND = ROOT / 'meta-solovox/recipes-core/images/albox-image-%.bbappend'
-SOLOVOX_IMAGE_COMMON = ROOT / 'meta-solovox/recipes-core/images/solovox-z8pro-image-common.inc'
+SOLOVOX_IMAGE_COMMON = ROOT / 'meta-solovox/recipes-core/images/solovox-image-common.inc'
 SINGLE_CONF = ROOT / 'meta-solovox/recipes-kernel/linux/files/extlinux.conf'
 DUO_CONF = ROOT / 'meta-solovox/recipes-core/images/files/extlinux-duo.conf'
 GROW = ROOT / 'meta-solovox/recipes-core/grow-data/files/grow-data'
@@ -887,7 +887,7 @@ def check_overlay_mount_rewrite(source):
             (root / 'etc/fstab').write_text(fstab_text)
             result = subprocess.run(['/bin/sh', '-c', script], env={**os.environ, 'IMAGE_ROOTFS': str(root),
                                    'ALBOX_ROOTFS_LAYOUT': layout, 'ALBOX_OVERLAY_ENABLED': '1',
-                                   'ALBOX_BOOT_PROFILE': 'dev', 'MACHINE': 'solovox-z8pro'},
+                                   'ALBOX_BOOT_PROFILE': 'dev'},
                                      capture_output=True, text=True)
             return result, (root / 'etc/inittab').read_text(), (root / 'etc/fstab').read_text()
 
@@ -966,7 +966,7 @@ def main():
     append = APPEND.read_text()
     solovox_common = SOLOVOX_IMAGE_COMMON.read_text()
     fstab = FSTAB.read_text()
-    assert 'ALBOX_BOOT_PROFILE:solovox-z8pro = "dev"' in recipe
+    assert 'ALBOX_BOOT_PROFILE = "dev"' in recipe
     assert 'albox_overlay_rootfs' in common and 'ALBOX_BOOT_PROFILE' in common
     assert 'noauto,ro' in common and 'defaults,noauto,nodev,nosuid' in common
     assert 'LABEL=rootfs / ext4' in fstab and 'LABEL=data /mnt/data ext4' in fstab

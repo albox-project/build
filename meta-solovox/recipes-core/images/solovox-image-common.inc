@@ -12,6 +12,8 @@ ALBOX_OVERLAY_INITRAMFS_POSTPROCESS = "${@'albox_install_overlay_initramfs;' if 
 WIC_CREATE_EXTRA_ARGS:append:solovox-z8pro = "${@' --no-fstab-update' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
 
 IMAGE_INSTALL:append:solovox-z8pro = " ${ALBOX_SINGLE_FLASH_PACKAGES} ${ALBOX_DUO_UPGRADE_PACKAGES}"
+# In an overlay image the initramfs grows the data partition, not a service.
+IMAGE_INSTALL:append:solovox-z8pro = " grow-data ${@'' if d.getVar('ALBOX_OVERLAY_ENABLED') else 'grow-data-openrc'}"
 do_rootfs[depends] += " ${ALBOX_SINGLE_FLASH_DEPEND} ${ALBOX_OVERLAY_INITRAMFS_DEPEND}"
 do_image_wic[depends] += " ${ALBOX_DUO_WIC_DEPEND}"
 ROOTFS_POSTPROCESS_COMMAND:prepend = "${ALBOX_DUO_PREPROCESS}"
