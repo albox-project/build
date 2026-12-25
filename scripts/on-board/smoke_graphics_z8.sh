@@ -2,7 +2,7 @@
 # Board-only session runtime proof. Stream over SSH; never install this file.
 set -u
 COMPOSITOR_PIN=726f494a8de9e542805b950683e7b627d0bf11e0
-DISPATCHER_PIN=de271d9f2605ff096d4cf2bc00b6e8c48ac4a118
+DISPATCHER_PIN=269adec812b0cd627f977dcaf59de3bb7c1866fc
 # Dispatcher backoff and crash-loop behavior remains unchanged from 4854d8a.
 FAST_FAILURE_S=${FAST_FAILURE_S:-10}
 PROBE_S=${PROBE_S:-12} ROOT_PROBE_S=${ROOT_PROBE_S:-12}

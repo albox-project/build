@@ -4,7 +4,7 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=01edcebaebf0388288bbee3bd28a2456"
 
 SRC_URI = "git://github.com/albox-project/albox-install.git;protocol=https;branch=main \
            "
-SRCREV = "eed46b9542a4b44c8adc7128794ef3275e645cdb"
+SRCREV = "31182d28640ea97fe7d61344e40cfeb22c042cff"
 S = "${WORKDIR}/git"
 
 inherit cargo cargo-update-recipe-crates
