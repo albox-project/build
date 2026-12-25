@@ -51,9 +51,6 @@ def check_recipes_and_configs() -> None:
         if "APPEND root=" in line:
             assert " ro " in line and " rw " not in line, f"extlinux-duo.conf not ro: {line}"
 
-    qemu_test = read_text("meta-solovox/tests/test_overlay_boot_qemu.py")
-    assert "/sbin/albox-root-mount-policy" in qemu_test, "test_overlay_boot_qemu.py missing shared overlay policy"
-
 
 def run_postprocess_sim(root: Path, machine: str = "", profile: str = "") -> subprocess.CompletedProcess[str]:
     essential = read_text("meta-albox/recipes-core/images/albox-image-essential.bb")

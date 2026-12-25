@@ -222,20 +222,11 @@ MBR, SPL at 8 KiB and p2 are never opened. The console reports one outcome:
   are untouched.
 
 Without a card, the mock tests cover layout/geometry refusal and the focused
-writer outcomes; the proof script builds a disposable WIC-layout loop disk with
-an armed ext4 p1 and a sentinel p2, runs the outcomes in a privileged container,
-and byte-compares p1, `[0, 1 MiB)` and p2:
+writer outcomes:
 
 ```sh
 python3 -m unittest discover \
   -s meta-solovox/recipes-core/flash-mode/tests -p 'test_flash_mode.py' -v
-
-python3 meta-solovox/recipes-core/flash-mode/tests/test_flash_writer_loop.py --fixture
-
-python3 meta-solovox/recipes-core/flash-mode/tests/test_flash_writer_loop.py \
-  --wic tmp/deploy/images/solovox-z8pro/<timestamped>.wic \
-  --rootfs tmp/deploy/images/solovox-z8pro/<timestamped>.rootfs.gz \
-  --bmap tmp/deploy/images/solovox-z8pro/<timestamped>.rootfs.bmap
 ```
 
 The target BusyBox suite needs the built initramfs and is part of the final
