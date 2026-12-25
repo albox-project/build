@@ -4,7 +4,7 @@
 | --- | --- |
 | Seen | kmscube draws 23.8 instead of 25.2 frames per second with one new device tree setting |
 | Cause | Mostly the IOMMU's *prefetch* for the display. **Shown by switching it off and on.** A small part is not explained. |
-| Fix | A kernel patch that switches this prefetch off, in [PR 15](https://github.com/albox-project/build/pull/15) (draft). Not built or booted yet, and the setting is not in the image. |
+| Fix | A kernel patch that switches this prefetch off, in [PR 15](https://github.com/albox-project/build/pull/15) . Built and booted on the box: kmscube runs at 26 frames per second with the frame copy, and at 58.8 [without it](compositor-frame-copy.md). |
 | Measured on | Kernel 6.18.71, 3440x1440 at 100 Hz, December 25 |
 
 ## Background
@@ -130,8 +130,16 @@ So we tried harder cases, with the priority bit off:
 | IOMMU on, the same while the launcher moves | **0.4%** |
 | IOMMU on, prefetch off, the same while the launcher moves | **5.3%** |
 
-**The answer is no.** The bit must stay on. Two good cases do not make a setting safe:
+**The answer is no.** The bit must stay on. With the bit on, prefetch off and the final
+kernel, the launcher case had no bad frame in 17980 (3 runs of 60 s). Two good cases do not make a setting safe:
 look for the case with the most load.
+
+## The final kernel
+
+The kernel with the prefetch patch, image 20261225164212, with the old compositor:
+kmscube ran at 25.8, 26.0 and 26.0 frames per second in 3 runs of 60 s, without a bad
+frame. Don't read this as "faster than without the IOMMU". The rest of the image
+changed too, and nobody measured the new image without the IOMMU.
 
 ## A number that is easy to misread
 
