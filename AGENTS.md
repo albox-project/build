@@ -9,14 +9,17 @@ and image overview is in [`README.md`](README.md).
 - `meta-albox/` is the `albox` distribution and shared layer (priority 7,
   Scarthgap). It provides `albox-image-essential`, `albox-image-simple-graphics`, shared
   `dropbear` and `init-ifupdown` appends, and the
-  `simple-graphics-controller` recipe. Its default build template is in
+  `simple-graphics-controller` recipe. It also has the disk layouts, the overlay
+  boot and the A/B update tools (`albox-upgrade`, `grow-data`,
+  `albox-common-writer`) for the machines that include
+  `conf/machine/include/albox-rootfs-layout.inc`. Its default build template is in
   `conf/templates/default/`.
 - `meta-solovox/` is the Solovox Z8Pro BSP (priority 8; depends on `core`,
   `openembedded-layer`, and `albox`). It contains the `linux-solovox` 6.18 kernel,
   the prebuilt Ophub 6.18.53 kernel as a fallback,
-  X98H U-Boot, Panfrost/KMSRO Mesa settings, WIC layout and disk ID class,
-  hostname/fstab settings, and Solovox image layout and early-boot wiring
-  applied to the albox-image-* images. `conf/machine/include/soc-allwinner-h618.inc`
+  X98H U-Boot, Panfrost/KMSRO Mesa settings, WIC layout, hostname/fstab
+  settings, and the `single` layout with its flash mode, applied to the
+  albox-image-* images. `conf/machine/include/soc-allwinner-h618.inc`
   holds what every H618 board shares; `solovox-z8pro.conf` holds only what is
   particular to that board.
 - `scripts/` contains `setup-layers.sh`, `yocto-docker.sh`, and
@@ -169,10 +172,12 @@ branch.
 - Both kernels install `/boot/Image` and `/boot/sun50i-h618-solovox-z8pro.dtb`,
   the names in the extlinux files. They must be regular files: `albox-upgrade`
   and `albox-duo-finalize.sh` refuse a symlink.
-- Keep the Solovox boot identifiers synchronized if they change: machine config
-  and `solovox-wic-diskid.bbclass` set MBR ID `abcd1234`; extlinux uses
-  `PARTUUID=abcd1234-01`; the WIC layout and `base-files` fstab use rootfs UUID
-  `9f1c7a3e-5b21-4f8d-9a1c-7b2d4e6f8a90`.
+- The MBR disk ID is `ALBOX_DISK_ID` in the machine config (`abcd1234` for the
+  Z8Pro). Files that need it say `@ALBOX_DISK_ID@` and their recipes inherit
+  `albox-disk-id`; never write the ID itself in `meta-albox`. Do not change the
+  ID of a released board: `albox-upgrade` refuses a disk with another ID.
+- The `single` WIC layout and the `base-files` fstab must use the same rootfs
+  UUID, `9f1c7a3e-5b21-4f8d-9a1c-7b2d4e6f8a90`.
 - `simple-graphics-controller` is built from its pinned source and Cargo crate
   checksums using the pinned Scarthgap Rust layer in `meta-lts-mixins/`.
   It is included only in `albox-image-simple-graphics` for Solovox and started at

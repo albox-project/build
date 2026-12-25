@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build-time finalization of the Solovox duo disk. Runs outside the target
+# Build-time finalization of the Albox duo disk. Runs outside the target
 # rootfs with native e2fsprogs and bmaptool; it never touches a live card.
 set -eu
 
@@ -8,7 +8,7 @@ fail() {
 	exit 1
 }
 
-disk_id=abcd1234
+disk_id=@ALBOX_DISK_ID@
 
 check_wic() {
 	wic=$1
@@ -77,10 +77,10 @@ if load mmc 0:1 ${scriptaddr} /albox-slot; then
 fi
 if test "${albox_slot}" = "A"; then
 	setenv albox_part "2"
-	setenv albox_root "PARTUUID=abcd1234-02"
+	setenv albox_root "PARTUUID=@ALBOX_DISK_ID@-02"
 elif test "${albox_slot}" = "B"; then
 	setenv albox_part "3"
-	setenv albox_root "PARTUUID=abcd1234-03"
+	setenv albox_root "PARTUUID=@ALBOX_DISK_ID@-03"
 else
 	echo "albox-boot: invalid or missing /albox-slot"
 	reset
@@ -163,9 +163,9 @@ if load mmc 0:1 ${scriptaddr} /albox-slot && env import -t ${scriptaddr} ${files
 	true
 fi
 if test "${albox_slot}" = "A"; then
-	setenv albox_root "PARTUUID=abcd1234-02"
+	setenv albox_root "PARTUUID=@ALBOX_DISK_ID@-02"
 elif test "${albox_slot}" = "B"; then
-	setenv albox_root "PARTUUID=abcd1234-03"
+	setenv albox_root "PARTUUID=@ALBOX_DISK_ID@-03"
 else
 	echo "albox-boot: invalid or missing /albox-slot"
 	reset
@@ -352,7 +352,7 @@ build_slot_payload() {
 		' || fail "duo payload data/boot fstab entries are not unique ext4 labels"
 	fi
 	case "$fstab" in
-		*abcd1234-02*|*abcd1234-03*) fail "duo payload fstab still references slot PARTUUID: $fstab" ;;
+		*@ALBOX_DISK_ID@-02*|*@ALBOX_DISK_ID@-03*) fail "duo payload fstab still references slot PARTUUID: $fstab" ;;
 	esac
 
 	lower_id=

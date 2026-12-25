@@ -7,7 +7,9 @@ import subprocess
 import tempfile
 import unittest
 
-SCRIPT = pathlib.Path(__file__).resolve().parents[2] / 'meta-solovox/recipes-core/images/files/albox-duo-finalize.sh'
+from layout_files import rendered_copy
+
+SCRIPT = pathlib.Path(__file__).resolve().parents[2] / 'meta-albox/recipes-core/images/files/albox-duo-finalize.sh'
 
 class BootProof(unittest.TestCase):
     def setUp(self):
@@ -15,6 +17,7 @@ class BootProof(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.base = pathlib.Path(self.temp.name)
         self.root = self.base / 'root'
+        self.script = rendered_copy(SCRIPT, self.base / 'script')
         self.work = self.base / 'work'
         self.stage = self.base / 'stage'
         self.bin = self.base / 'bin'
@@ -49,7 +52,7 @@ class BootProof(unittest.TestCase):
 
     def run_p1(self, kind='squashfs'):
         env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'])
-        return subprocess.run(['sh', str(SCRIPT), 'p1', str(self.wic), str(self.root),
+        return subprocess.run(['sh', str(self.script), 'p1', str(self.wic), str(self.root),
                                str(self.stage), str(self.work), '8', '8', '8', kind],
                               env=env, text=True, capture_output=True)
 

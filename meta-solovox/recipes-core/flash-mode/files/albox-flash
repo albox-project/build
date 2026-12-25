@@ -107,7 +107,7 @@ resolve_root_disk() {
 		CID=$cid
 		P1="$DEV/${candidate}p1"
 		partuuid=$(blkid -s PARTUUID -o value "$P1" 2>/dev/null | tr 'A-Z' 'a-z') || partuuid=
-		[ "$partuuid" = abcd1234-01 ] || die "p1 PARTUUID mismatch on $DISK"
+		[ "$partuuid" = @ALBOX_DISK_ID@-01 ] || die "p1 PARTUUID mismatch on $DISK"
 		label=$(blkid -p -s LABEL -o value "$P1" 2>/dev/null) || label=
 		[ "$label" = rootfs ] || die "p1 LABEL mismatch on $DISK"
 		check_single_layout

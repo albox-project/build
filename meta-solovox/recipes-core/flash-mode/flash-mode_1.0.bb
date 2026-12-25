@@ -10,11 +10,14 @@ SRC_URI = "file://init \
 
 S = "${WORKDIR}"
 
+inherit albox-disk-id
+
 do_install() {
 	install -d ${D}${sbindir}
 	install -m 0755 ${WORKDIR}/init ${D}/init
 	install -m 0755 ${WORKDIR}/albox-flash-lib.sh ${D}${sbindir}/albox-flash-lib.sh
 	install -m 0755 ${WORKDIR}/albox-flash-writer.sh ${D}${sbindir}/albox-flash-writer.sh
+	albox_set_disk_id ${D}/init
 }
 
 FILES:${PN} = "/init ${sbindir}/albox-flash-lib.sh ${sbindir}/albox-flash-writer.sh"

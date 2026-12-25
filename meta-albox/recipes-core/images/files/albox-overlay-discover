@@ -6,9 +6,9 @@ discover_root() {
 		case "$word" in root=PARTUUID=*) [ -z "$selection" ] || return 1; selection=${word#root=PARTUUID=} ;; esac
 	done
 	case "$selection" in
-		abcd1234-01) slot=single; expected_data=2; expected_root=1 ;;
-		abcd1234-02) slot=A; expected_data=4; expected_root=2 ;;
-		abcd1234-03) slot=B; expected_data=4; expected_root=3 ;;
+		@ALBOX_DISK_ID@-01) slot=single; expected_data=2; expected_root=1 ;;
+		@ALBOX_DISK_ID@-02) slot=A; expected_data=4; expected_root=2 ;;
+		@ALBOX_DISK_ID@-03) slot=B; expected_data=4; expected_root=3 ;;
 		*) return 1 ;;
 	esac
 	rootdev=$(blkid -t "PARTUUID=$selection" -o device 2>/dev/null) || return 1

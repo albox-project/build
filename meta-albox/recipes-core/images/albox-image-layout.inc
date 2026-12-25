@@ -1,24 +1,21 @@
-# Shared Solovox image layout and early-boot wiring.
-ALBOX_FLASH_INITRAMFS = "${DEPLOY_DIR_IMAGE}/albox-flash-initramfs-${MACHINE}.cpio.gz"
-ALBOX_SINGLE_FLASH_PACKAGES = "${@'albox-flash util-linux-findmnt' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'single' else ''}"
-ALBOX_SINGLE_FLASH_DEPEND = "${@'albox-flash-initramfs:do_image_complete' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'single' else ''}"
-ALBOX_SINGLE_FLASH_POSTPROCESS = "${@'albox_install_flash_initramfs;' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'single' else ''}"
+# Disk layout and early boot wiring for the machines that include
+# conf/machine/include/albox-rootfs-layout.inc. Without that file
+# ALBOX_ROOTFS_LAYOUT is empty and only the build stamp is written.
 ALBOX_DUO_UPGRADE_PACKAGES = "${@'albox-upgrade' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
+# In an overlay image the initramfs grows the data partition, not a service.
+ALBOX_GROW_DATA_PACKAGES = "${@('grow-data' if d.getVar('ALBOX_OVERLAY_ENABLED') else 'grow-data grow-data-openrc') if d.getVar('ALBOX_ROOTFS_LAYOUT') else ''}"
 ALBOX_DUO_WIC_DEPEND = "${@'u-boot-mkimage-native:do_populate_sysroot' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
-ALBOX_EXTLINUX_PREPROCESS = "${@'albox_install_extlinux;' if d.getVar('ALBOX_ROOTFS_LAYOUT') else ''}"
-ALBOX_DUO_PREPROCESS = "${@'albox_set_duo_fstab;' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
+ALBOX_DUO_PREPROCESS = "${@'albox_install_duo_selector; albox_set_duo_fstab;' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
 ALBOX_DUO_BOOT_METADATA = "${@'albox_install_duo_boot_metadata;' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
 ALBOX_OVERLAY_INITRAMFS_DEPEND = "${@'albox-overlay-initramfs:do_image_complete' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
 ALBOX_OVERLAY_INITRAMFS_POSTPROCESS = "${@'albox_install_overlay_initramfs;' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
-WIC_CREATE_EXTRA_ARGS:append:solovox-z8pro = "${@' --no-fstab-update' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
+WIC_CREATE_EXTRA_ARGS:append = "${@' --no-fstab-update' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
 
-IMAGE_INSTALL:append:solovox-z8pro = " ${ALBOX_SINGLE_FLASH_PACKAGES} ${ALBOX_DUO_UPGRADE_PACKAGES}"
-# In an overlay image the initramfs grows the data partition, not a service.
-IMAGE_INSTALL:append:solovox-z8pro = " grow-data ${@'' if d.getVar('ALBOX_OVERLAY_ENABLED') else 'grow-data-openrc'}"
-do_rootfs[depends] += " ${ALBOX_SINGLE_FLASH_DEPEND} ${ALBOX_OVERLAY_INITRAMFS_DEPEND}"
+IMAGE_INSTALL:append = " ${ALBOX_DUO_UPGRADE_PACKAGES} ${ALBOX_GROW_DATA_PACKAGES}"
+do_rootfs[depends] += " ${ALBOX_OVERLAY_INITRAMFS_DEPEND}"
 do_image_wic[depends] += " ${ALBOX_DUO_WIC_DEPEND}"
-ROOTFS_POSTPROCESS_COMMAND:prepend = "${ALBOX_EXTLINUX_PREPROCESS} ${ALBOX_DUO_PREPROCESS}"
-ROOTFS_POSTPROCESS_COMMAND += " ${ALBOX_SINGLE_FLASH_POSTPROCESS} ${ALBOX_OVERLAY_INITRAMFS_POSTPROCESS} ${ALBOX_DUO_BOOT_METADATA} albox_record_build_stamp;"
+ROOTFS_POSTPROCESS_COMMAND:prepend = "${ALBOX_DUO_PREPROCESS}"
+ROOTFS_POSTPROCESS_COMMAND += " ${ALBOX_OVERLAY_INITRAMFS_POSTPROCESS} ${ALBOX_DUO_BOOT_METADATA} albox_record_build_stamp;"
 
 albox_install_overlay_initramfs() {
 	archive="${DEPLOY_DIR_IMAGE}/albox-overlay-initramfs-${MACHINE}.cpio.gz"
@@ -41,11 +38,24 @@ albox_install_overlay_initramfs() {
 	[ ! -e ${IMAGE_ROOTFS}/etc/init.d/grow-data ] || bbfatal "grow-data service in an overlay image"
 }
 
-# The kernel packages carry no boot menu: it depends on the disk layout.
-albox_install_extlinux() {
-	[ -f "${WORKDIR}/extlinux-${ALBOX_ROOTFS_LAYOUT}.conf" ] || bbfatal "Missing ${ALBOX_ROOTFS_LAYOUT} extlinux template"
+# Image recipes skip do_unpack, so stage the helpers in WORKDIR before rootfs.
+ALBOX_LAYOUT_FILES_DIR := "${THISDIR}/files"
+albox_stage_duo_files() {
+	install -m 0755 "${ALBOX_LAYOUT_FILES_DIR}/albox-duo-finalize.sh" "${WORKDIR}/albox-duo-finalize.sh"
+	install -m 0644 "${ALBOX_LAYOUT_FILES_DIR}/extlinux-duo.conf" "${WORKDIR}/extlinux-duo.conf"
+	sed -i -e 's|@ALBOX_DISK_ID@|${ALBOX_DISK_ID}|g' \
+		-e 's|@ALBOX_BOOT_KERNEL@|${ALBOX_BOOT_KERNEL}|' \
+		-e 's|@ALBOX_BOOT_FDT@|${ALBOX_BOOT_FDT}|' \
+		-e 's|@ALBOX_BOOT_ARGS@|${ALBOX_BOOT_ARGS}|' \
+		"${WORKDIR}/albox-duo-finalize.sh" "${WORKDIR}/extlinux-duo.conf"
+}
+do_rootfs[prefuncs] += "${@'albox_stage_duo_files' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
+do_rootfs[file-checksums] += "${ALBOX_LAYOUT_FILES_DIR}/albox-duo-finalize.sh:True ${ALBOX_LAYOUT_FILES_DIR}/extlinux-duo.conf:True"
+
+albox_install_duo_selector() {
+	[ -f "${WORKDIR}/extlinux-duo.conf" ] || bbfatal "Missing duo extlinux template"
 	install -d ${IMAGE_ROOTFS}/boot/extlinux
-	install -m 0644 "${WORKDIR}/extlinux-${ALBOX_ROOTFS_LAYOUT}.conf" ${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf
+	install -m 0644 "${WORKDIR}/extlinux-duo.conf" ${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf
 	if [ "${ALBOX_ROOTFS_FSTYPE}" = squashfs ]; then
 		[ "${ALBOX_ROOTFS_LAYOUT}" = duo ] || bbfatal "SquashFS rootfs requires duo"
 		sed -i 's/rootfstype=ext4/rootfstype=squashfs/g' ${IMAGE_ROOTFS}/boot/extlinux/extlinux.conf
@@ -64,8 +74,8 @@ albox_install_duo_boot_metadata() {
 		in_a && /^[[:space:]]*INITRD[[:space:]]+/ { initrd=$2 }
 		in_a && /^[[:space:]]*APPEND[[:space:]]+/ {
 			sub(/^[[:space:]]*APPEND[[:space:]]+/, "")
-			if ($0 !~ /^root=PARTUUID=abcd1234-02[[:space:]]+/) exit 1
-			sub(/^root=PARTUUID=abcd1234-02[[:space:]]+/, "")
+			if ($0 !~ /^root=PARTUUID=${ALBOX_DISK_ID}-02[[:space:]]+/) exit 1
+			sub(/^root=PARTUUID=${ALBOX_DISK_ID}-02[[:space:]]+/, "")
 			tail=$0
 		}
 		END {
@@ -92,12 +102,6 @@ albox_set_duo_fstab() {
 	else
 		awk '$2 == "/boot" && $1 == "LABEL=boot" && $3 == "ext4" { good++ } END { exit !(good == 1) }' "$fstab" || bbfatal "Unexpected /boot fstab entry for duo selector"
 	fi
-}
-
-albox_install_flash_initramfs() {
-	[ -f "${ALBOX_FLASH_INITRAMFS}" ] || bbfatal "Missing flash initramfs: ${ALBOX_FLASH_INITRAMFS}"
-	install -d ${IMAGE_ROOTFS}/boot
-	install -m 0644 "${ALBOX_FLASH_INITRAMFS}" ${IMAGE_ROOTFS}/boot/albox-flash-initramfs.cpio.gz
 }
 
 albox_record_build_stamp() {

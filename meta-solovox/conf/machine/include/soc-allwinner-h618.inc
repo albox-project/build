@@ -1,11 +1,12 @@
 # Allwinner H618: what every board with this SoC shares. A board config
 # requires this file and adds only what is particular to the board.
 require conf/machine/include/arm/armv8a/tune-cortexa53.inc
-require conf/machine/include/solovox-rootfs-layout.inc
+require conf/machine/include/albox-rootfs-layout.inc
 
 MACHINEOVERRIDES =. "sun50i:allwinner:h618:"
 MACHINE_FEATURES = "usbhost usbgadget alsa screen"
 SERIAL_CONSOLES ?= "115200;ttyS0"
+ALBOX_BOOT_ARGS ?= "console=ttyS0,115200 console=tty0 panic=30 clk_ignore_unused"
 
 PREFERRED_PROVIDER_virtual/kernel ?= "linux-solovox"
 # NO_RECOMMENDATIONS drops what the kernel only recommends, so name it here. The
@@ -26,8 +27,4 @@ ALBOX_GRAPHICS_ROOTFS_FSTYPE ?= "${@'squashfs' if d.getVar('ALBOX_ROOTFS_LAYOUT'
 UBOOT_BINARY = "u-boot-sunxi-with-spl.bin"
 WKS_FILE ?= "solovox-z8pro-${ALBOX_ROOTFS_LAYOUT}${@'-squashfs' if d.getVar('ALBOX_ROOTFS_FSTYPE') == 'squashfs' else ''}.wks.in"
 IMAGE_FSTYPES = "wic wic.gz tar.gz wic.bmap"
-ALBOX_SOLOVOX_IMAGE = "${@'1' if 'solovox-p1-image' in (d.getVar('IMAGE_CLASSES') or '') else ''}"
-IMAGE_FSTYPES:append = "${@(' rootfs' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ' rootfs.gz rootfs.bmap') if d.getVar('ALBOX_SOLOVOX_IMAGE') == '1' else ''}"
-IMAGE_CLASSES += "solovox-wic-diskid solovox-layout-image solovox-p1-image"
 do_image_wic[depends] += "virtual/bootloader:do_deploy"
-do_image_wic[vardeps] += "ALBOX_ROOTFS_LAYOUT ALBOX_SLOT_SIZE_MIB ALBOX_SLOT_SIZE_BYTES"

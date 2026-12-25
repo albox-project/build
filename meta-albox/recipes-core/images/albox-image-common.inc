@@ -16,6 +16,7 @@ ALBOX_OVERLAY_ENABLED = "${@'1' if d.getVar('ALBOX_OVERLAY_SUPPORTED') == '1' an
 IMAGE_FEATURES:remove = "${@'read-only-rootfs' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
 
 inherit core-image
+require recipes-core/images/albox-image-layout.inc
 
 CORE_IMAGE_BASE_INSTALL = "packagegroup-core-boot"
 

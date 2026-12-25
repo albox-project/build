@@ -1,4 +1,4 @@
-# Extract the fixed-size root partition from the final Solovox WIC image.
+# Extract the fixed-size root partition from the final WIC image.
 # The disk ID class patches the WIC first; this class never writes the WIC.
 # In single layout p1 is the rootfs. In duo layout p2 is rootfs-A and p1 is
 # the shared boot partition finalized by the disk ID class.
