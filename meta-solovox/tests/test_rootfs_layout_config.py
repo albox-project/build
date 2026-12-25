@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MACHINE = ROOT / "meta-solovox/conf/machine/solovox-z8pro.conf"
+SOC_INC = ROOT / "meta-solovox/conf/machine/include/soc-allwinner-h618.inc"
 LAYOUT_INC = ROOT / "meta-solovox/conf/machine/include/solovox-rootfs-layout.inc"
 SINGLE_WKS = ROOT / "meta-solovox/wic/solovox-z8pro-single.wks.in"
 DUO_WKS = ROOT / "meta-solovox/wic/solovox-z8pro-duo.wks.in"
@@ -36,6 +37,15 @@ UPGRADE_RECIPE = ROOT / "meta-solovox/recipes-core/albox-upgrade/albox-upgrade_1
 GROW_DATA = ROOT / "meta-solovox/recipes-core/grow-data/files/grow-data"
 
 
+def machine_config():
+    board = MACHINE.read_text()
+    assert "require conf/machine/include/soc-allwinner-h618.inc" in board
+    # Every H618 board shares these, so a copy in the board config would drift.
+    for name in ("MACHINEOVERRIDES", "WKS_FILE", "IMAGE_FSTYPES", "IMAGE_CLASSES", "UBOOT_BINARY"):
+        assert not re.search(r"^%s\b" % name, board, re.M), "%s belongs in the SoC include" % name
+    return SOC_INC.read_text() + board
+
+
 def variable(name, text):
     match = re.search(r"^%s\s*\?\?=\s*\"([^\"]*)\"" % re.escape(name), text, re.M)
     if not match:
@@ -54,7 +64,7 @@ class MetadataVars:
 
 
 def override(name, text):
-    match = re.search(r"^%s\s*=\s*\"([^\"]+)\"" % re.escape(name), text, re.M)
+    match = re.search(r"^%s\s*\??=\s*\"([^\"]+)\"" % re.escape(name), text, re.M)
     assert match, "missing override %s" % name
     return match.group(1)
 
@@ -73,7 +83,7 @@ def check_image_fstype_selection():
     simple = SIMPLE_GRAPHICS_RECIPE.read_text()
     graphics = GRAPHICS_RECIPE.read_text()
     common_fstype = variable("ALBOX_ROOTFS_FSTYPE", ALBOX_IMAGE_COMMON.read_text())
-    machine = MACHINE.read_text()
+    machine = machine_config()
     machine_wks = override("WKS_FILE", machine)
     graphics_fstype = override("ALBOX_GRAPHICS_ROOTFS_FSTYPE", machine)
     assert common_fstype == "ext4", common_fstype
@@ -81,7 +91,7 @@ def check_image_fstype_selection():
     assert "WKS_FILE =" not in simple and "WKS_FILE =" not in graphics
     assert 'ALBOX_BOOT_PROFILE = "dev"' in graphics
     assert 'ALBOX_ROOTFS_FSTYPE = "${ALBOX_GRAPHICS_ROOTFS_FSTYPE}"' in graphics
-    assert 'ALBOX_OVERLAY_SUPPORTED = "1"' in machine
+    assert 'ALBOX_OVERLAY_SUPPORTED ?= "1"' in machine
     assert "proof" not in graphics.lower()
     assert 'bbfatal "SquashFS rootfs requires duo"' in IMAGE_COMMON.read_text()
     assert "proof metadata lacks" not in HELPER.read_text()
@@ -329,7 +339,7 @@ def check_built_initramfs():
 
 
 def main():
-    machine = MACHINE.read_text()
+    machine = machine_config()
     layout_inc = LAYOUT_INC.read_text()
     layout_class = LAYOUT_CLASS.read_text()
     p1_class = P1_CLASS.read_text()

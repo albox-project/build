@@ -15,7 +15,9 @@ and image overview is in [`README.md`](README.md).
   `openembedded-layer`, and `albox`). It contains the Ophub 6.18.53 kernel,
   X98H U-Boot, Panfrost/KMSRO Mesa settings, WIC layout and disk ID class,
   hostname/fstab settings, and Solovox image layout and early-boot wiring
-  applied to the albox-image-* images.
+  applied to the albox-image-* images. `conf/machine/include/soc-allwinner-h618.inc`
+  holds what every H618 board shares; `solovox-z8pro.conf` holds only what is
+  particular to that board.
 - `scripts/` contains `setup-layers.sh`, `yocto-docker.sh`, and
   `bitbake-mcp-init.sh`. `docker/Dockerfile` defines the Debian Bookworm host
   image `solovox-yocto-host:scarthgap`.
@@ -176,6 +178,11 @@ Rows: T-numbers in the board.
   a copy returns. T636 (MP) and T638 (non-MP) each carried a copy of the boot
   cleanup, the copies drifted, and the non-MP copy removed the proc/sysfs
   mounts.
+- **Shared images name no board.** Recipes in `meta-albox/recipes-core/images/`
+  read capability variables (`ALBOX_OVERLAY_SUPPORTED`,
+  `ALBOX_GRAPHICS_ROOTFS_FSTYPE`, `ALBOX_SGC_SUPPORTED`) that the machine config
+  sets. Never add a machine override or a `MACHINE` check there. To add a board,
+  follow "Add a board" in `README.md`.
 - **Non-MP uses the same architecture as MP.** Same initramfs, read-only lower
   rootfs, writable overlay on the data partition, `/home` and `/root` from
   data, same lower-ID and upgrade flow. They differ only in configuration and

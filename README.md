@@ -452,7 +452,9 @@ duo and single stamps and their SHA-256 hashes).
 
 ## Machine and BSP details
 
-The Solovox machine config selects the Cortex-A53 tuning, Ophub's pinned 6.18.53 BSP
+`meta-solovox/conf/machine/include/soc-allwinner-h618.inc` holds what every
+Allwinner H618 board shares, and `solovox-z8pro.conf` holds only what is
+particular to that board. Together they select the Cortex-A53 tuning, Ophub's pinned 6.18.53 BSP
 kernel and X98H U-Boot. Mainline kernel support is not substituted: the board's
 wired Ethernet relies on H618 vendor BSP support. The layer compiles and applies
 the Z8Pro overlay that changes the Ethernet PHY's MDIO address to zero. Its
@@ -478,10 +480,30 @@ included by default, so onboard Wi-Fi and Bluetooth firmware is absent. If you
 accept the firmware license, enable it with
 `LICENSE_FLAGS_ACCEPTED:append = " synaptics-killswitch"` in local.conf.
 
-To add another board, add its BSP layer to `bblayers.conf`, define a machine
-configuration with its kernel, bootloader, storage format and machine
-overrides, then verify both generic image recipes with `bitbake -p`, `bitbake
--g`, and `bitbake -e`. Keep board-specific recipes and overrides in that BSP.
+### Add a board
+
+1. **Pick the layer.** An H618 board goes in `meta-solovox`. For another SoC, add
+   its BSP layer to `bblayers.conf`; write a `soc-<name>.inc` like the H618 one
+   if more than one board will use it.
+2. **Write `conf/machine/<board>.conf`.** Require the SoC include and set only
+   what is particular to the board: the bootloader and kernel providers, extra
+   `MACHINE_FEATURES`, firmware in `MACHINE_ESSENTIAL_EXTRA_RDEPENDS`,
+   `VIRTUAL-RUNTIME_ir-keytable-keymaps`, the disk ID and `PACKAGE_FEED_ARCHS`.
+3. **Set the capabilities** that the shared images read. They are off by default:
+
+   | Variable | Set it when |
+   | --- | --- |
+   | `ALBOX_OVERLAY_SUPPORTED = "1"` | the board boots the overlay initramfs |
+   | `ALBOX_GRAPHICS_ROOTFS_FSTYPE` | `albox-image-graphics` is not on ext4 |
+   | `ALBOX_SGC_SUPPORTED = "1"` | `simple-graphics-controller` runs on it |
+
+4. **Add the board's recipes and overrides to the BSP layer.** Never name a
+   machine in `meta-albox/recipes-core/images/`; a test rejects it. The Solovox
+   boot, update and firmware recipes have a `COMPATIBLE_MACHINE` that must
+   accept the new board, and their `:solovox-z8pro` overrides must cover it.
+5. **Check both images** with `MACHINE=<board>` and `bitbake -p`, `bitbake -g`
+   and `bitbake -e`, then compare `bitbake -e` of the existing boards with the
+   output from before your change.
 
 ## Optional graphics daemon
 
