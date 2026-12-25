@@ -1,0 +1,50 @@
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 02:20:00 +0700
+Subject: [PATCH] Bluetooth: hci_aic8800: wait after the first reset
+
+The controller hangs when it gets a long command soon after the first HCI
+Reset that follows the firmware load. The kernel sends one there, Write
+Extended Inquiry Response with 245 bytes, so hci0 never came up:
+
+  Bluetooth: hci0: command 0x0c52 tx timeout
+  Bluetooth: hci0: Opcode 0x0c52 failed: -110
+
+Measured on an AIC8800D80 (Solovox Z8Pro): after 100 ms it still hangs,
+after 150 ms it does not. The order of the commands, flow control and a wait before
+the reset make no difference, and later resets do not need the wait.
+
+Upstream-Status: Pending
+---
+--- a/drivers/bluetooth/hci_aic8800.c	2026-12-26 02:16:27.181377019 +0700
++++ b/drivers/bluetooth/hci_aic8800.c	2026-12-26 02:16:27.185377018 +0700
+@@ -31,6 +31,7 @@
+ #endif
+ 
+ #define AIC_DEFAULT_BAUDRATE	115200
++#define AIC_FIRST_RESET_DELAY_MS	500
+ 
+ struct aic_dev {
+ 	struct hci_dev *hdev;
+@@ -204,9 +205,21 @@
+ 
+ static int aic_setup(struct hci_dev *hdev)
+ {
++	struct sk_buff *skb;
++
+ 	/* The Bluetooth firmware of the AIC8800 combo chip is loaded by the
+-	 * WiFi driver; nothing to do here.
++	 * WiFi driver. After its first HCI Reset it answers short commands at
++	 * once, but a long one within about the next 100 ms hangs it until the
++	 * chip is powered off. Give it that time before the stack starts.
+ 	 */
++	skb = __hci_cmd_sync(hdev, HCI_OP_RESET, 0, NULL, HCI_INIT_TIMEOUT);
++	if (IS_ERR(skb)) {
++		bt_dev_err(hdev, "first reset failed (%ld)", PTR_ERR(skb));
++		return PTR_ERR(skb);
++	}
++	kfree_skb(skb);
++	msleep(AIC_FIRST_RESET_DELAY_MS);
++
+ 	return 0;
+ }
+ 
