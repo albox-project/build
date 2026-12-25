@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# To use other servers, set ntp_servers in /etc/conf.d/ntpd.
+
+description="Set the clock from the network"
+supervisor=supervise-daemon
+: "${ntp_servers:=0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org}"
+command=/bin/busybox
+command_args="ntpd -n -N -S /usr/libexec/albox/albox-clock-save"
+for server in $ntp_servers; do
+	command_args="$command_args -p $server"
+done
+respawn_delay=10
+respawn_max=0
+retry=TERM/5/KILL/3
+output_logger="logger -t ntpd -p daemon.info"
+error_logger=$output_logger
+
+depend() {
+	need localmount
+	use net logger
+}

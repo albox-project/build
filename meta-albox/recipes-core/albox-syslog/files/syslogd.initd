@@ -1,0 +1,47 @@
+#!/sbin/openrc-run
+# The log is /run/log/messages, older parts are messages.0 to messages.3.
+# /run/log points to the data partition, or to RAM when that is not mounted.
+
+description="System log"
+supervisor=supervise-daemon
+command=/bin/busybox
+respawn_delay=1
+respawn_max=0
+retry=TERM/5/KILL/3
+
+SOCKET=/run/syslog/socket
+
+depend() {
+	need localmount
+	after clock
+	provide logger
+}
+
+start_pre() {
+	# syslogd makes its socket writable for everyone. The directory keeps apps
+	# out, so that they cannot push the messages of the services out of the log.
+	checkpath -d -m 0750 -o root:albox-sys /run/syslog
+	ln -sfn "$SOCKET" /dev/log
+
+	# KiB per file, and how many old files to keep.
+	local dir=/mnt/data/log size=1024 old=4
+	if ! mountinfo -q /mnt/data || ! checkpath -d -m 0700 -o root:root "$dir"; then
+		dir=/run/syslog/log size=256 old=1
+		checkpath -d -m 0700 -o root:root "$dir"
+	fi
+	ln -sfn "$dir" /run/log
+	# -t: the time of this daemon, because musl clients send UTC.
+	# -D: one line per second is enough for a service that repeats itself.
+	command_args="syslogd -n -t -D -s $size -b $old -O /run/log/messages"
+	return 0
+}
+
+start_post() {
+	local tries=0
+	until [ -S "$SOCKET" ]; do
+		[ "$tries" -lt 50 ] || break
+		tries=$((tries + 1))
+		sleep 0.1
+	done
+	return 0
+}

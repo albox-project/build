@@ -270,6 +270,14 @@ Rows: T-numbers in the board.
 - **"Started" must mean ready.** OpenRC starts the services that `need` this one
   as soon as it returns, so wait for the socket in `start_post`.
 - **Never `need net`.** A board without a cable or DHCP would lose the service.
+- **Service output goes to syslog.** `albox-service.sh` does this for the Albox
+  daemons; another supervised service sets `output_logger` and `error_logger`,
+  and `use logger`. Read it on the board in `/run/log/messages` (root only, at
+  most about 5 MiB with the older files). It is on the data partition, or in RAM
+  when that is not mounted.
+- **The board has no battery clock.** `albox-clock` starts at the last saved time
+  or the image build time, then `ntpd` steps to the network time. So wall time
+  can jump by weeks while services run: use monotonic time for timeouts.
 - **Do not enable OpenRC's own `root` service.** It remounts every `fstab` entry
   and so turns the overlay root read-only; ours replaces it.
 - **eudev manages `/dev`**; the rules are in `90-albox.rules`. libinput and the

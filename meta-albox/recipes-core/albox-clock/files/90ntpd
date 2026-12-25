@@ -1,0 +1,6 @@
+#!/bin/sh
+# Without a network ntpd waits minutes between its tries. Start it again when a
+# lease arrives. --nodeps and the background, because the networking service may
+# be waiting for this script.
+[ "$1" = bound ] || exit 0
+rc-service --ifstarted ntpd -- --nodeps restart >/dev/null 2>&1 &

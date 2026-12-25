@@ -1,0 +1,33 @@
+#!/sbin/openrc-run
+# The board has no battery for its clock, so a cold boot starts in 1970. Go to
+# the last saved time or the time of the image build, whichever is later. The
+# clock never goes back here; ntpd corrects it once there is a network.
+
+description="Set the clock to the last known time"
+
+depend() {
+	provide clock
+}
+
+start() {
+	local now best saved stamp built= t
+	now=$(date +%s)
+	best=$now
+	saved=$(stat -c %Y /mnt/data/.albox-clock 2>/dev/null)
+	# YYYYMMDDhhmmss, UTC
+	stamp=$(cat /etc/albox-platform/build 2>/dev/null)
+	[ "${#stamp}" -ne 14 ] || built=$(date -u -d "${stamp%??}.${stamp#????????????}" +%s 2>/dev/null)
+	for t in $saved $built; do
+		[ "$t" -le "$best" ] || best=$t
+	done
+	[ "$best" -ne "$now" ] || return 0
+	ebegin "Setting the clock to the last known time"
+	date -s "@$best" >/dev/null
+	eend $?
+}
+
+stop() {
+	ebegin "Saving the time"
+	/usr/libexec/albox/albox-clock-save
+	eend $?
+}

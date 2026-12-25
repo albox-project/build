@@ -101,6 +101,7 @@ def test_commands_users_and_restart_limits(tmp_path: pathlib.Path) -> None:
         # albox-spawn changes to the user of each app, so it stays root.
         assert s["command_user"] == ("" if name == "albox-spawn" else "albox-sys:albox-sys")
         assert s["supervisor"] == "supervise-daemon"
+        assert s["output_logger"] == s["error_logger"] == f"logger -t {name} -p daemon.info"
         assert (s["respawn_delay"], s["respawn_max"]) == ("1", "4")
         # Without KILL, a daemon that ignores TERM would never stop.
         assert s["retry"] == "TERM/5/KILL/3"

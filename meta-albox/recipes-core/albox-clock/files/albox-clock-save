@@ -1,0 +1,11 @@
+#!/bin/sh
+# Saves the time for the next boot, as the mtime of a file. ntpd runs this with
+# the name of an event: "step" after it set the clock, "periodic" every 11
+# minutes, so that pulling the plug loses little.
+case "${1:-save}" in
+	save|step|periodic) ;;
+	*) exit 0 ;;
+esac
+# Never create the file below an empty mount point.
+grep -q '^[^ ]* /mnt/data ext4 rw' /proc/mounts || exit 0
+touch /mnt/data/.albox-clock
