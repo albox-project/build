@@ -126,7 +126,8 @@ def prepare_root(root_device, layout):
             slot_id + '-' + ('b' if slot_id == 'B' else 'a') * 64 + '\n')
         assert not (mountpoint / 'etc/init.d/grow-data').exists()
         # Nothing that touches host devices, and no services beyond the base ones.
-        for service in ('sysinit/devfs', 'sysinit/mdev', 'boot/modules', 'boot/sysctl'):
+        for service in ('sysinit/devfs', 'sysinit/udev', 'sysinit/udev-trigger',
+                        'sysinit/udev-settle', 'boot/modules', 'boot/sysctl'):
             (mountpoint / 'etc/runlevels' / service).unlink()
         for service in (mountpoint / 'etc/runlevels/default').iterdir():
             if service.name != 'local':

@@ -46,7 +46,10 @@ fail() {
 	exit 1
 }
 
-mdev -s
+# On the root filesystem udev manages /dev, and mdev would reset the modes.
+if [ "$OVERLAY_INITRAMFS" = 1 ]; then
+	mdev -s
+fi
 
 if [ "$OVERLAY_INITRAMFS" != 1 ]; then
 	dev=$(busybox blkid | sed -n 's/^\([^:]*\):.*LABEL="data".*/\1/p' | head -n 1)

@@ -111,7 +111,7 @@ cmd_logs() {
 # Package paths that pkg-install refuses, anchored at the package root: first
 # persistent storage outside the upper (reset would not undo it), then what
 # console login, ssh and the network need.
-PKG_REFUSE='^\./((boot|home|root|mnt|opt/apps|etc/dropbear)/|s?bin/(init|sh|getty|login|mount|busybox)(\..*)?$|lib/ld-musl|usr/lib/libc\.so$|usr/sbin/(ttyrun$|dropbear)|usr/bin/opkg$|etc/(inittab|fstab|passwd|group|shadow|securetty|login\..*|nftables\.conf)$|etc/network/|s?bin/(openrc(-run)?|supervise-daemon|start-stop-daemon)$|lib/rc/|etc/runlevels/(sysinit|boot|shutdown)/|etc/init\.d/(root|sysfs|devfs|mdev|localmount|volatiles|networking|nftables|dropbear)$)'
+PKG_REFUSE='^\./((boot|home|root|mnt|opt/apps|etc/dropbear)/|s?bin/(init|sh|getty|login|mount|busybox)(\..*)?$|lib/ld-musl|usr/lib/libc\.so$|usr/sbin/(ttyrun$|dropbear)|usr/bin/opkg$|etc/(inittab|fstab|passwd|group|shadow|securetty|login\..*|nftables\.conf)$|etc/network/|s?bin/(openrc(-run)?|supervise-daemon|start-stop-daemon)$|lib/rc/|etc/runlevels/(sysinit|boot|shutdown)/|etc/init\.d/(root|sysfs|devfs|udev|udev-trigger|udev-settle|localmount|volatiles|networking|nftables|dropbear)$)'
 
 # Prefix of every remote pkg script. The marker is read from the read-only
 # lower, so creating it on the running board does not open this path.

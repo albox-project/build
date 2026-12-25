@@ -1,0 +1,6 @@
+# Solovox: never automount this system's own partitions under /run/media.
+# p1 is the shared boot partition, p2 and p3 are the root filesystem and the
+# inactive upgrade target, and LABEL=data is mounted once, at /mnt/data.
+case "$(blkid "/dev/$DEVICE" 2>/dev/null | tr 'A-Z' 'a-z')" in
+	*' label="data"'*|*' partuuid="abcd1234-01"'*|*' partuuid="abcd1234-02"'*|*' partuuid="abcd1234-03"'*) AUTOMOUNT=n ;;
+esac

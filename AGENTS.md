@@ -193,7 +193,8 @@ Rows: T-numbers in the board.
   runners) belong only in `albox-image-simple-graphics`. The Wayland stack
   (seatd, the Albox compositor, dispatcher, registry, launcher and session init)
   belongs only in `albox-image-graphics`. What works in only one image stays in
-  that image.
+  that image. Simple graphics is not maintained for now, and was not tested with
+  eudev.
 - **Analyze first.** Every defect, reopen or fix goes analyst, then
   counter-analyst, then coder. The manager never sends a quick fix straight to
   the coder. Each quick fix this session introduced the next defect.
@@ -213,13 +214,17 @@ Rows: T-numbers in the board.
 - **Never `need net`.** A board without a cable or DHCP would lose the service.
 - **Do not enable OpenRC's own `root` service.** It remounts every `fstab` entry
   and so turns the overlay root read-only; ours replaces it.
+- **eudev manages `/dev`**; the rules are in `90-albox.rules`. libinput and the
+  compositor learn about new devices only from udevd's messages. BusyBox `mdev`
+  sends none, so use it only in the initramfs. On the root filesystem `mdev -s`
+  would reset the modes of every device node.
 - **`meta-openrc` appends are masked with `BBMASK`** in `albox.conf` where this
   layer has its own. Check the mask when you update that layer.
 - **If `/sys` is not mounted, Mesa cannot read device info** and glmark2
   silently falls back to softpipe. Always check `mount | grep sysfs` before
   blaming the GPU driver.
 - **Panfrost is a module (`CONFIG_DRM_PANFROST=m`)** and nothing loaded it at
-  boot. The `mdev` service loads the modules of the devices it finds; the
+  boot. udev loads the modules of the devices it finds; the
   `modules` service also reads `/etc/modules-load.d/`. `linux-solovox-bsp` does not
   support `KERNEL_MODULE_AUTOLOAD`.
 - **Hardware graphics proof means `GL_RENDERER: Mali-G31 (Panfrost)` and a
