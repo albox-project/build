@@ -4,8 +4,8 @@
 | --- | --- |
 | Seen | Every frame costs about 7 ms of GPU time in the compositor, even if one app fills the screen |
 | Cause | The display can't read the app's picture, so the compositor copies it. **Proven.** |
-| Fix | Not finished. The display must show the app's buffer directly (*direct scanout*). |
-| Measured on | Kernel 6.18.53, 1720x1440 at 60 Hz, December 23 |
+| Fix | The display shows the app's buffer directly (*direct scanout*). kmscube: **58.8 instead of 26 frames per second.** |
+| Measured on | The cause: kernel 6.18.53, 1720x1440 at 60 Hz, December 23. The fix: kernel 6.18.71, 3440x1440 at 100 Hz, December 25 |
 
 ## Background
 
@@ -20,8 +20,9 @@ compositor another 7 ms. For a full-screen window the compositor has no real wor
 so its time is the cost of the copy.
 
 The cost grows with the number of pixels. 3440x1440 has twice as many as 1720x1440,
-so about 14 ms is *expected* there. This was not measured. At 100 Hz a frame has only
-10 ms.
+so about 14 ms was *expected* there. Later we measured about 22 ms for each picture
+with kmscube. That number can include waiting, because kmscube uses the GPU at the same
+time. At 100 Hz a frame has only 10 ms.
 
 ## Why doesn't the display just read the buffer?
 
@@ -51,13 +52,39 @@ screen:
   19.94 / 19.90 / 19.91 ms (normal / linear / normal). Measuring the normal case
   *twice* shows that the box did not change in between.
 - **Apps are not told the screen size.** Only the launcher is. A buffer with another
-  size can't be shown directly, so this must be fixed first. Found in the code.
+  size can't be shown directly, so this had to be fixed first. Found in the code.
 
-## What is left
+## The fix
 
-The kernel setting, then the screen size for all apps, then the compositor change.
-The expected gain is a calculation, not a measurement: 45-48 instead of 35 frames per
-second for the drawer, 39-42 instead of 31 for the grid.
+1. **Kernel:** the display reads memory through the IOMMU, with
+   [prefetch off](display-iommu-slowdown.md).
+2. **Compositor:** it tells every app the screen size, and asks apps for a linear
+   layout.
+3. **Compositor:** if one app covers the screen and its buffer has the size and line
+   length of the compositor's own buffers, the display gets that buffer. Every other
+   buffer is still copied. At start, the compositor tests if the display accepts GPU
+   buffers. If not, it copies everything, as before.
+
+## Did it help?
+
+To test only the compositor, we kept the kernel and the image, and exchanged one
+program. New and old compositor took turns, 60 s for each run:
+
+| Compositor | kmscube, frames per second | Shown without a copy | Frames with missing pixels |
+| --- | --- | --- | --- |
+| Old | 25.8, 26.0, 26.0 | none | 0 of 17981 |
+| New | 58.8, 58.8, 58.9 | all | 0 of 17985 |
+
+- **GPU time of the compositor:** 0 while kmscube runs. With the old one it was about
+  22 ms for each picture.
+- **Why more than the copy time?** One frame went from 38.5 to 17 ms, which is close to
+  those 22 ms. The app and the copy had to share one GPU.
+- **Switching** 20 times between two apps and the launcher gave no missing pixels.
+  Each compositor restart gives one bad frame, with the old compositor too.
+
+Not tested: video playback, HDMI unplug, other screen modes and runs of many hours.
+The launcher's own animations were not measured. The numbers calculated before (45-48
+instead of 35 frames per second for its drawer) are still only a calculation.
 
 ## What to remember
 
