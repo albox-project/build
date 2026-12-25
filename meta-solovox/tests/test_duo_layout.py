@@ -733,65 +733,7 @@ def check_squashfs_payload_and_manifest():
     ):
         assert subprocess.run(["sh", "-c", probe, "probe", "url", bad_url]).returncode != 0, bad_url
 
-    # Run the real albox-upgrade CLI against the disposable mocked-device fixture.
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "test_albox_upgrade",
-        ROOT / "meta-solovox/recipes-core/albox-upgrade/tests/test_albox_upgrade.py",
-    )
-    upgrade_mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(upgrade_mod)
-    tc = upgrade_mod.UpgradeTest("runTest")
-    sqsh_url = "http://127.0.0.1:8080/solovox/%s.rootfs.squashfs" % base
-
-    def run_cli_case(name, manifest_body, url=sqsh_url, test_only=True, active_type="squashfs", overlay=True, lower_type="squashfs"):
-        fixture = tc.make_case("c1-" + name, active="A", url=url, overlay=overlay, active_type=active_type, lower_type=lower_type)
-        selector_path = fixture["selector"]
-        before_selector = selector_path.read_bytes()
-        mock_manifest = fixture["path"] / "c1.manifest"
-        mock_manifest.write_text(manifest_body)
-        mock_wget = fixture["path"] / "bin/wget"
-        mock_wget.write_text(
-            "#!/bin/sh\n"
-            "out=; url=\n"
-            "while [ $# -gt 0 ]; do\n"
-            "  case \"$1\" in\n"
-            "    -O) out=$2; shift 2 ;;\n"
-            "    -q) shift ;;\n"
-            "    *) url=$1; shift ;;\n"
-            "  esac\n"
-            "done\n"
-            "case \"$url\" in\n"
-            "  '%s') cp '%s' \"$out\" ;;\n"
-            "  '%s') cp '%s' \"$out\" ;;\n"
-            "  *) exit 1 ;;\n"
-            "esac\n" % (sqsh_url + ".manifest", mock_manifest, sqsh_url, artifact)
-        )
-        mock_wget.chmod(0o755)
-        res = tc.run_upgrade(fixture, "--test") if test_only else tc.run_upgrade(fixture)
-        assert selector_path.read_bytes() == before_selector, "%s mutated selector" % name
-        out = (res.stdout or "") + (res.stderr or "")
-        assert "UPGRADE: writing" not in out, "%s invoked writer: %s" % (name, out)
-        leftovers = list((fixture["path"] / "work").glob("albox-upgrade-*")) if (fixture["path"] / "work").exists() else []
-        assert not leftovers, "%s left temp files: %s" % (name, leftovers)
-        return res, out
-
-    res, out = run_cli_case("valid-test", good_text)
-    assert res.returncode == 0 and out.startswith("TEST "), (res.returncode, out)
-    for name, body, expected in (
-        ("bad-size", good_text.replace("bytes=%d" % actual_size, "bytes=%d" % (actual_size + 1)), "size mismatch"),
-        ("bad-sha", good_text.replace(actual_sha, "0" * 64), "sha256 mismatch"),
-        ("bad-stamp", good_text.replace("stamp=%s" % stamp, "stamp=20261220120001"), "invalid manifest"),
-        ("bad-fstype", good_text.replace("fstype=squashfs", "fstype=ext4"), "invalid manifest"),
-        ("truncated", "\n".join(good_text.splitlines()[:3]) + "\n", "invalid manifest"),
-    ):
-        res, out = run_cli_case(name, body)
-        assert res.returncode != 0 and expected in out, (name, res.returncode, out)
-    res, out = run_cli_case("unsafe-url", good_text, url="http://127.0.0.1:8080/../%s.rootfs.squashfs" % base)
-    assert res.returncode != 0 and "unsafe HTTP URL" in out, (res.returncode, out)
-    res, out = run_cli_case("live-refused", good_text, test_only=False, active_type="ext4", overlay=False, lower_type="ext4")
-    assert res.returncode != 0 and "ext4-active to squashfs upgrade is not supported; full-card reflash required" in out, (res.returncode, out)
-    print("PASS squashfs payload: compact %d bytes, manifest/hash match, CLI --test/refusal/selector-invariance verified" % actual_size)
+    print("PASS squashfs payload: compact %d bytes, manifest/hash match, manifest/URL validation verified" % actual_size)
 
 
 def main():

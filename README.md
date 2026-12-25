@@ -309,14 +309,9 @@ be armed and never reboots or guesses a rollback. There is no automatic fallback
 a bad selected slot still needs the documented manual card-reader selector
 change back to the known-good label.
 
-```sh
-python3 -B -m unittest discover -s meta-solovox/recipes-core/albox-upgrade/tests -v
-```
-
-The loop proof uses a 2 GiB ext4 payload, prefilled unmapped gap blocks,
-`e2fsck -fn` and a real loop partition; it reports mapped bytes, input bytes,
-final progress, elapsed time and MB/s. Actual deployed-image and board upgrades
-belong to the final release proof.
+`albox-upgrade <http-url> --test` runs the checks on the board without writing
+anything. Actual deployed-image and board upgrades belong to the final release
+proof.
 
 ## Flash a full Solovox card on a PC
 
