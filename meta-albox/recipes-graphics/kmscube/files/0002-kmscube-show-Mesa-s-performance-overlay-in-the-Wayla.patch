@@ -1,0 +1,37 @@
+From 479811ac7fa35f6b5227a469055009f6c7213163 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 13:28:31 +0700
+Subject: [PATCH] kmscube: show Mesa's performance overlay in the Wayland
+ window
+
+Show the frame rate, the frame time and the CPU load. A TV launcher passes no
+environment, so set the overlay in the program. A GALLIUM_HUD from outside
+still wins.
+
+Upstream-Status: Inappropriate [Albox launcher]
+---
+ wayland.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/wayland.c b/wayland.c
+index e52ccda..0245647 100644
+--- a/wayland.c
++++ b/wayland.c
+@@ -268,6 +268,14 @@ const struct drm * init_wayland(unsigned int count)
+ 	struct xdg_surface *xdg_surface;
+ 	struct xdg_toplevel *toplevel;
+ 
++	/*
++	 * Mesa draws the performance overlay. It reads this when the context is
++	 * created, and a TV launcher passes no environment.
++	 */
++	setenv("GALLIUM_HUD", ".x20.y80fps,frametime,cpu", 0);
++	setenv("GALLIUM_HUD_SCALE", "2", 0);
++	setenv("GALLIUM_HUD_OPACITY", "90", 0);
++
+ 	wl.display = wl_display_connect(NULL);
+ 	if (!wl.display) {
+ 		printf("failed to connect to the Wayland display: %s\n", strerror(errno));
+-- 
+2.47.3
+
