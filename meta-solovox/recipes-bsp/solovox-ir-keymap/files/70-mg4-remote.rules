@@ -1,0 +1,6 @@
+# The MG4 Bluetooth remote sends TV codes for these buttons. Give them the
+# codes that the infrared keymap gives the same buttons.
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="MG4 Keyboard", \
+  ENV{KEYBOARD_KEY_c0041}="enter", ENV{KEYBOARD_KEY_c0224}="esc", \
+  ENV{KEYBOARD_KEY_c0223}="home", ENV{KEYBOARD_KEY_c002a}="menu", \
+  RUN{builtin}+="keyboard"
