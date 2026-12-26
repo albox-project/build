@@ -1,28 +1,25 @@
-From 0eb51553c454c557213a86c55b490c3a1ad8d7b3 Mon Sep 17 00:00:00 2001
+From f266f134e4963c931cd10c2fd257f15629cc5775 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Sat, 26 Dec 2026 13:08:53 +0700
+Date: Sat, 26 Dec 2026 14:10:06 +0700
 Subject: [PATCH 2/2] examples: turn mandelbrot into a stress test for a TV
 
 Fill the display and wait for its refresh. Draw the set at a quarter of the
 size and scale it up, which suits the GPU of a TV box. Add iterations until the
-frame rate drops, or by hand with Up and Down, because a TV has no mouse. Show
-Mesa's overlay (frame rate, frame time, CPU load). Use the ES 2 shader with an
-ES 2 raylib. Find the shader next to the program.
+frame rate drops, or by hand with Up and Down, because a TV has no mouse. Use
+the ES 2 shader with an ES 2 raylib. Find the shader next to the program.
 
 Upstream-Status: Inappropriate [Albox launcher]
 ---
- examples/shaders/shaders_mandelbrot_set.c | 179 ++++++++--------------
- 1 file changed, 60 insertions(+), 119 deletions(-)
+ examples/shaders/shaders_mandelbrot_set.c | 173 +++++++---------------
+ 1 file changed, 54 insertions(+), 119 deletions(-)
 
 diff --git a/examples/shaders/shaders_mandelbrot_set.c b/examples/shaders/shaders_mandelbrot_set.c
-index b5c8a8e..9d01fec 100644
+index b5c8a8e94..68720970e 100644
 --- a/examples/shaders/shaders_mandelbrot_set.c
 +++ b/examples/shaders/shaders_mandelbrot_set.c
-@@ -23,29 +23,17 @@
- 
+@@ -24,28 +24,15 @@
  #include "raylib.h"
  #include <math.h>
-+#include <stdlib.h>                 // Required for: setenv()
  
 -#if defined(PLATFORM_DESKTOP)
 +#define ITERATIONS_STEP     10      // Iterations added or removed at once
@@ -53,16 +50,11 @@ index b5c8a8e..9d01fec 100644
  const float startingZoom = 0.6f;
  const float startingOffset[2] = { -0.5f, 0.0f };
  
-@@ -56,27 +44,31 @@ int main(void)
+@@ -56,27 +43,26 @@ int main(void)
  {
      // Initialization
      //--------------------------------------------------------------------------------------
 -    InitWindow(screenWidth, screenHeight, "raylib [shaders] example - mandelbrot set");
-+    // Mesa draws the performance overlay. It reads this when the context is created
-+    setenv("GALLIUM_HUD", ".x20.y80fps,frametime,cpu", 0);
-+    setenv("GALLIUM_HUD_SCALE", "2", 0);
-+    setenv("GALLIUM_HUD_OPACITY", "90", 0);
-+
 +    // Fill the display, and wait for it: the result is the number of iterations before the rate drops
 +    SetConfigFlags(FLAG_FULLSCREEN_MODE | FLAG_VSYNC_HINT);
 +    InitWindow(0, 0, "raylib [shaders] example - mandelbrot set");
@@ -96,7 +88,7 @@ index b5c8a8e..9d01fec 100644
  
      // Get variable (uniform) locations on the shader to connect with the program
      // NOTE: If uniform variable could not be found in the shader, function returns -1
-@@ -89,9 +81,9 @@ int main(void)
+@@ -89,9 +75,9 @@ int main(void)
      SetShaderValue(shader, offsetLoc, offset, SHADER_UNIFORM_VEC2);
      SetShaderValue(shader, maxIterationsLoc, &maxIterations, SHADER_UNIFORM_INT);
  
@@ -109,7 +101,7 @@ index b5c8a8e..9d01fec 100644
      //--------------------------------------------------------------------------------------
  
      // Main game loop
-@@ -99,86 +91,37 @@ int main(void)
+@@ -99,86 +85,37 @@ int main(void)
      {
          // Update
          //----------------------------------------------------------------------------------
@@ -138,15 +130,6 @@ index b5c8a8e..9d01fec 100644
 -            offset[1] = pointsOfInterest[interestIndex][1];
 -            zoom = pointsOfInterest[interestIndex][2];
 -            updateShader = true;
--        }
--
--        // If "R" is pressed, reset zoom and offset
--        if (IsKeyPressed(KEY_R))
--        {
--            offset[0] = startingOffset[0];
--            offset[1] = startingOffset[1];
--            zoom = startingZoom;
--            updateShader = true;
 +            if (key == KEY_ENTER) automatic = true;
 +            else if (key == KEY_UP)
 +            {
@@ -161,41 +144,50 @@ index b5c8a8e..9d01fec 100644
 +            }
          }
  
--        if (IsKeyPressed(KEY_F1)) showControls = !showControls;  // Toggle whether or not to show controls
--
--        // Change number of max iterations with UP and DOWN keys
--        // WARNING: Increasing the number of max iterations greatly impacts performance
--        if (IsKeyPressed(KEY_UP))
+-        // If "R" is pressed, reset zoom and offset
+-        if (IsKeyPressed(KEY_R))
 +        // GetFPS() is an average of the last half second, so give it time to follow
 +        if (automatic && ((GetTime() - lastStep) >= 1.0))
          {
--            maxIterationsMultiplier *= 1.4f;
+-            offset[0] = startingOffset[0];
+-            offset[1] = startingOffset[1];
+-            zoom = startingZoom;
 -            updateShader = true;
 +            lastStep = GetTime();
 +            if (fullRate == 0) fullRate = GetFPS();
 +            if (GetFPS()*10 >= fullRate*9) maxIterations += ITERATIONS_STEP;
          }
+ 
+-        if (IsKeyPressed(KEY_F1)) showControls = !showControls;  // Toggle whether or not to show controls
+-
+-        // Change number of max iterations with UP and DOWN keys
+-        // WARNING: Increasing the number of max iterations greatly impacts performance
+-        if (IsKeyPressed(KEY_UP))
+-        {
+-            maxIterationsMultiplier *= 1.4f;
+-            updateShader = true;
+-        }
 -        else if (IsKeyPressed(KEY_DOWN))
 -        {
 -            maxIterationsMultiplier /= 1.4f;
 -            updateShader = true;
 -        }
--
++        // Move a little, so that a late frame can be seen
++        offset[0] = startingOffset[0] + 0.05f*sinf((float)GetTime());
+ 
 -        // If either left or right button is pressed, zoom in/out
 -        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) || IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
 -        {
 -            // Change zoom. If Mouse left -> zoom in. Mouse right -> zoom out
 -            zoom *= IsMouseButtonDown(MOUSE_BUTTON_LEFT)? zoomSpeed : (1.0f/zoomSpeed);
- 
+-
 -            const Vector2 mousePos = GetMousePosition();
 -            Vector2 offsetVelocity;
 -            // Find the velocity at which to change the camera. Take the distance of the mouse
 -            // From the center of the screen as the direction, and adjust magnitude based on the current zoom
 -            offsetVelocity.x = (mousePos.x/(float)screenWidth - 0.5f)*offsetSpeedMul/zoom;
 -            offsetVelocity.y = (mousePos.y/(float)screenHeight - 0.5f)*offsetSpeedMul/zoom;
-+        // Move a little, so that a late frame can be seen
-+        offset[0] = startingOffset[0] + 0.05f*sinf((float)GetTime());
- 
+-
 -            // Apply move velocity to camera
 -            offset[0] += GetFrameTime()*offsetVelocity.x;
 -            offset[1] += GetFrameTime()*offsetVelocity.y;
@@ -220,7 +212,7 @@ index b5c8a8e..9d01fec 100644
          //----------------------------------------------------------------------------------
  
          // Draw
-@@ -194,25 +137,22 @@ int main(void)
+@@ -194,25 +131,22 @@ int main(void)
              DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), BLACK);
          EndTextureMode();
  
@@ -258,7 +250,7 @@ index b5c8a8e..9d01fec 100644
          EndDrawing();
          //----------------------------------------------------------------------------------
      }
-@@ -221,6 +161,7 @@ int main(void)
+@@ -221,6 +155,7 @@ int main(void)
      //--------------------------------------------------------------------------------------
      UnloadShader(shader);               // Unload shader
      UnloadRenderTexture(target);        // Unload render texture

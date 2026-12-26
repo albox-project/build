@@ -267,7 +267,7 @@ def run_python_hook(name, root, app_id="com.albox.app.launcher"):
 def install_manifest(root, app_id, manifest_id=None):
     app = root / "usr/apps" / app_id
     app.mkdir(parents=True)
-    (app / "app.toml").write_text(f'id = "{manifest_id or app_id}"\ncommand = "/usr/apps/{app_id}/run"\n')
+    (app / "app.toml").write_text(f'id = "{manifest_id or app_id}"\ncommand = ["/usr/apps/{app_id}/run"]\n')
     return app
 
 
@@ -378,8 +378,9 @@ def test_real_launcher_archive_and_install():
     assert 'SRCREV_albox-ipc' not in recipe
     assert 'crate://crates.io/albox-ipc/0.1.0' in crates
     assert manifest["id"] == "com.albox.app.launcher"
-    assert manifest["command"] == "/usr/apps/com.albox.app.launcher/albox-launcher"
-    assert set(manifest) == {"id", "name", "icon", "command"}
+    assert manifest["command"] == ["/usr/apps/com.albox.app.launcher/albox-launcher"]
+    assert set(manifest) == {"id", "name", "icon", "command", "env"}
+    assert manifest["env"] == {"WAYLAND_SOCKET": "3"}
     assert "mv ${D}${bindir}/albox-launcher ${D}/usr/apps/com.albox.app.launcher/albox-launcher" in recipe
     assert "rmdir ${D}${bindir} 2>/dev/null || true" in recipe
     assert "${WORKDIR}/app.toml ${D}/usr/apps/com.albox.app.launcher/app.toml" in recipe

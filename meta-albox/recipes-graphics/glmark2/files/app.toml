@@ -1,4 +1,11 @@
 id = "com.github.glmark2.glmark2"
 name = "glmark2"
 icon = "icon.svg"
-command = "/opt/apps/com.github.glmark2.glmark2/glmark2-es2-wayland"
+command = ["/opt/apps/com.github.glmark2.glmark2/glmark2-es2-wayland", "--fullscreen", "--annotate", "--run-forever"]
+
+[env]
+WAYLAND_SOCKET = "3"
+# Mesa's performance overlay.
+GALLIUM_HUD = ".x20.y80fps,frametime,cpu"
+GALLIUM_HUD_SCALE = "2"
+GALLIUM_HUD_OPACITY = "90"

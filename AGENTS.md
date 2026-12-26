@@ -137,8 +137,13 @@ enforce this. Images contain no test apps: use an installed vendor app such as
 kmscube, as the graphics smoke does.
 
 The recipe is named after the app id and packages only `/opt/apps/<id>`: the
-program (a binary, not a script) and an `app.toml` with exactly `id`, `name`,
-`icon` and `command`. `command` is one path, without arguments. Do not inherit
+program (a binary, not a script) and an `app.toml` with `id`, `name`, `icon` and
+`command`. `command` is a list: the full path of the program,
+then its arguments. Prefer arguments to a patch. Its `[env]` table
+of strings is the complete environment of the app: nothing else is set. A
+Wayland app needs `WAYLAND_SOCKET = "3"`, the fd that holds its socket. The
+values are literal, so write full paths below `/opt/apps/<id>`. Put variables
+there, not in the code of the app. Do not inherit
 `albox-app.bbclass`: it writes the older manifest, which the dispatcher refuses.
 
 Build the ipk with `bitbake <id>`, copy it to the box and run
@@ -146,10 +151,18 @@ Build the ipk with `bitbake <id>`, copy it to the box and run
 `albox-install remove <id>` closes the app if it runs, then removes it. An app
 draws in a Wayland window; the compositor holds the display.
 
+The libraries of a vendor app:
+
+- Link the app static if it can be. An app that draws cannot be fully static: it
+  loads Mesa from the image.
+- A library that only this app needs goes in `/opt/apps/<id>/lib`, never next to
+  the program. Set `LD_LIBRARY_PATH` to that directory in `[env]`.
+- A general library that many apps need, such as libjpeg, goes in the graphics
+  image.
+
 The stress tests `com.github.glmark2.glmark2`, `com.raylib.bunnymark` and
-`com.raylib.mandelbrot`, and kmscube, show a performance overlay. The launcher
-passes no arguments or environment, so each program sets `GALLIUM_HUD`, Mesa's
-overlay, itself.
+`com.raylib.mandelbrot`, and kmscube, show a performance overlay. It is
+Mesa's, and `GALLIUM_HUD` in `[env]` turns it on.
 
 ## Submodule workflow
 
