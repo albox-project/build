@@ -79,6 +79,7 @@ cap + one marker line.
 | launcher.log | `LAUNCHER_ACTION`, `LAUNCHER_FOCUS`, `LAUNCHER_VIEW`, `LAUNCHER_DRAWER` | launcher decisions |
 | launcher.log | `LAUNCHER_ANIM` | intent marker only |
 | launcher.log | `LAUNCHER_FRAME_STATS` | aggregate since the last `LAUNCHER_ANIM`, written just before `LAUNCHER_IDLE`, only when frames were rendered: `frames= min_ms= median_ms= max_ms= over2= render_ms_{min,median,max}= api=` |
+| launcher.log | `LAUNCHER_RENDERER` | once per launcher start, at the first GPU frame written while the log exists: `renderer= api= gl_renderer= gpu=`. `gpu=yes` means Panfrost or Mali draws. No line means no GPU frame (software) |
 | launcher.log | `LAUNCHER_IDLE` | `after=<tag>`, single-shot 450 ms after the last logged event |
 
 `LAUNCHER_ANIM` lines mark intent (an animation was requested), not progress or

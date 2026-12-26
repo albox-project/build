@@ -375,6 +375,32 @@ def test_real_launcher_archive_and_install():
         assert tomllib.loads(cargo)["dependencies"]["albox-ipc"] == "0.1.0"
     assert "a0033c864b332af8716d3dfceb47c117c32960f6" in recipe
     assert "file://app.toml" in recipe
+    assert "--features backend-wayland,renderer-skia-opengl,renderer-software" in recipe
+    assert "renderer-femtovg" not in recipe
+    assert ";name=skia;unpack=0" in recipe
+    assert "SRC_URI[skia.sha256sum]" in recipe
+    assert 'export SKIA_BINARIES_URL = "file://${DL_DIR}/${SKIA_ARCHIVE}"' in recipe
+    # Whole lines, so a dropped or commented out step is seen.
+    lines = [line.strip() for line in recipe.splitlines()]
+    assert 'RUSTFLAGS:append = " -C link-arg=${B}/skia-musl-shim.o"' in lines
+    assert re.search(r'sha256sum -c - \\\n\s*\|\| bbfatal "Skia archive', recipe)
+    licenses = "${D}${datadir}/albox-launcher/licenses"
+    assert f"install -d {licenses}" in lines
+    assert f"tar -xzf ${{DL_DIR}}/${{SKIA_ARCHIVE}} -O skia-binaries/LICENSE_SKIA > {licenses}/skia-LICENSE" in lines
+    for source, name in (
+        ("${COMMON_LICENSE_DIR}/libpng-2.0", "libpng"),
+        ("${COMMON_LICENSE_DIR}/MIT", "expat"),
+        ("${COMMON_LICENSE_DIR}/Zlib", "zlib"),
+        ("${WORKDIR}/skia-vma-LICENSE", "vulkanmemoryallocator"),
+        ("${WORKDIR}/skia-NOTICE", "NOTICE"),
+    ):
+        assert f"install -m 0644 {source} {licenses}/{name}" in lines
+    assert "file://skia-vma-LICENSE" in recipe
+    assert "file://skia-musl-shim.c" in recipe
+    assert "file://skia-NOTICE" in recipe
+    shim = (directory / "files/skia-musl-shim.c").read_text()
+    assert re.sub(r"/\*.*?\*/", "", shim, flags=re.S).strip() == "char __libc_single_threaded = 0;"
+    assert "${datadir}/albox-launcher/licenses" in recipe
     assert 'SRCREV_albox-ipc' not in recipe
     assert 'crate://crates.io/albox-ipc/0.1.0' in crates
     assert manifest["id"] == "com.albox.app.launcher"

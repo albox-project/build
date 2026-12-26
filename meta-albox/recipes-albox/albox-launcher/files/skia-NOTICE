@@ -1,0 +1,7 @@
+The launcher statically links Skia (BSD-3-Clause, `skia-LICENSE`, from rust-skia
+skia-binaries 0.157.0), together with the libraries Skia bundles that the binary
+contains: libpng (`libpng`), Expat (`expat`), zlib (`zlib`) and Vulkan Memory
+Allocator (MIT, Advanced Micro Devices, `vulkanmemoryallocator`). The libpng,
+Expat and zlib texts are the SPDX texts. The Vulkan Memory Allocator text is the
+LICENSE.txt of the copy in the Flutter 3.50.1 engine sources; its copyright years
+are to be confirmed against Skia's revision before a public release.
