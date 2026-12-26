@@ -1,0 +1,61 @@
+From: lulkien <lulkien@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 09:50:00 +0700
+Subject: [PATCH] Bluetooth: hci_aic8800: mask connection parameter requests
+
+A Bluetooth LE remote lost its link soon after every connection. About six
+seconds after connecting it asks for power saving with the link layer's
+connection parameters request (10 to 12.5 ms, latency 100, timeout 6 s).
+Measured on an AIC8800D80 (Solovox Z8Pro) with an MG4 remote:
+
+- request accepted: the link times out 9 s later
+- request refused: the link times out 41 s later, about the 40 s that the
+  link layer allows a procedure to take
+- event masked: the host sees no request, and the link stayed up for the
+  three minutes of the test, with key presses
+
+Clear the event's bit in LE Set Event Mask. The remote then keeps the
+parameters of the connection, without the latency that it asked for.
+
+Upstream-Status: Pending
+---
+--- a/drivers/bluetooth/hci_aic8800.c	2026-12-26 09:48:10.964943790 +0700
++++ b/drivers/bluetooth/hci_aic8800.c	2026-12-26 09:48:10.972943801 +0700
+@@ -32,6 +32,8 @@
+ 
+ #define AIC_DEFAULT_BAUDRATE	115200
+ #define AIC_FIRST_RESET_DELAY_MS	500
++/* LE Remote Connection Parameter Request, in byte 0 of the LE event mask */
++#define AIC_LE_CONN_PARAM_REQ_EVENT	BIT(5)
+ 
+ struct aic_dev {
+ 	struct hci_dev *hdev;
+@@ -177,10 +179,29 @@
+ 	return 0;
+ }
+ 
++/* The controller offers the link layer's connection parameters request but does
++ * not finish it: the link is lost whether the host accepts or refuses. Leave
++ * the event masked, so that the host never has to answer such a request.
++ */
++static void aic_mask_conn_param_req(struct sk_buff *skb)
++{
++	struct hci_command_hdr *hdr = (void *)skb->data;
++	struct hci_cp_le_set_event_mask *cp = (void *)(hdr + 1);
++
++	if (hci_skb_pkt_type(skb) != HCI_COMMAND_PKT ||
++	    skb->len < sizeof(*hdr) + sizeof(*cp) ||
++	    le16_to_cpu(hdr->opcode) != HCI_OP_LE_SET_EVENT_MASK)
++		return;
++
++	cp->mask[0] &= ~AIC_LE_CONN_PARAM_REQ_EVENT;
++}
++
+ static int aic_send_frame(struct hci_dev *hdev, struct sk_buff *skb)
+ {
+ 	struct aic_dev *adev = hci_get_drvdata(hdev);
+ 
++	aic_mask_conn_param_req(skb);
++
+ 	/* Prepend H4 packet type byte */
+ 	memcpy(skb_push(skb, 1), &hci_skb_pkt_type(skb), 1);
+ 	serdev_device_write_buf(adev->serdev, skb->data, skb->len);

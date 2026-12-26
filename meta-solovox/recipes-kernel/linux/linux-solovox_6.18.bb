@@ -23,6 +23,7 @@ SRC_URI += " \
     file://0001-drm-sun4i-give-the-H616-display-engine-priority-for-.patch \
     file://0002-iommu-sun50i-turn-off-prefetch-for-the-display.patch \
     file://0003-Bluetooth-hci_aic8800-wait-after-the-first-reset.patch \
+    file://0004-Bluetooth-hci_aic8800-mask-connection-parameter-requests.patch \
 "
 
 DEPENDS += "elfutils-native flex-native openssl-native util-linux-native"
