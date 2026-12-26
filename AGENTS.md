@@ -239,6 +239,9 @@ Rows: T-numbers in the board.
   rootfs**, so a rootfs change keeps user data. Persistent identity (SSH host
   key) needs a stable data path because MP overlay uppers are keyed by the lower
   ID and go dormant when the rootfs changes.
+  At boot `overlay_carry_identity` copies the machine ID and a root password
+  that was set from the root that ran last. Every other change made by hand in
+  `/etc` stays with its image.
 - **Flash mode is still used for the single-rootfs layout.** `albox-upgrade`
   covers only the duo (A/B) layout, so flash-mode rows are not obsolete.
 - **Two images, two flavours; do not mix them.** SGC packages

@@ -617,6 +617,52 @@ def check_boot_modes():
     print('PASS overlay boot modes: exact safe, one-shot factory nonce; conflicts and unconfirmed factory plain ro')
 
 
+def check_carry_identity(mutation=None):
+    """Boot roots in turn; each has its own upper, as after an update."""
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp)
+        image_shadow = 'root:{}:15069:0:99999:7:::\ndaemon:*:15069:0:99999:7:::\n{}'
+
+        def boot(slot, letter, image_password='', account=''):
+            """Returns /etc of the booted root; an existing upper is used again."""
+            upper = path / f'data/overlay/root/{slot}/ids/duo-{letter * 64}/upper'
+            etc = upper / 'etc'
+            if not etc.exists():
+                etc.mkdir(parents=True)
+                (etc / 'shadow').write_text(image_shadow.format(image_password, account))
+                (etc / 'shadow').chmod(0o600)
+            result = state_script(path, f'OVERLAY_DATA={path}/data; OVERLAY_SLOT={slot}; OVERLAY_ID=duo-{letter * 64}\n'
+                                  f'. ./state; overlay_carry_identity {upper}', mutation)
+            assert result.returncode == 0 and not result.stderr, result
+            assert not list(etc.glob('.*.new'))
+            return etc
+
+        first = boot('A', 'a')
+        assert not (first / 'machine-id').exists()
+        (first / 'machine-id').write_text('1' * 32 + '\n')
+        (first / 'shadow').write_text(image_shadow.format('$6$salt$one', ''))
+
+        second = boot('B', 'b', account='new:*:15069:0:99999:7:::\n')
+        assert (second / 'machine-id').exists() and (second / 'machine-id').read_text() == '1' * 32 + '\n', 'the machine ID changed'
+        assert (second / 'shadow').read_text() == image_shadow.format('$6$salt$one', 'new:*:15069:0:99999:7:::\n')
+        assert (second / 'shadow').stat().st_mode & 0o777 == 0o600
+
+        # A later password wins on the same root and in the old slot.
+        (second / 'shadow').write_text(image_shadow.format('$6$salt$two', ''))
+        assert '$6$salt$two' in (boot('B', 'b') / 'shadow').read_text(), 'a reboot brought an old password back'
+        assert '$6$salt$two' in (boot('A', 'a') / 'shadow').read_text(), 'the old slot kept its old password'
+
+        # An empty password never replaces the one of an image; a bad ID is not used.
+        (first / 'shadow').write_text(image_shadow.format('', ''))
+        (first / 'machine-id').write_text('bad\n')
+        third = boot('B', 'c', image_password='$6$salt$image')
+        assert '$6$salt$image' in (third / 'shadow').read_text(), 'an empty password replaced the one of the image'
+        assert not (third / 'machine-id').exists()
+    assert INIT.read_text().index('mount -t overlay overlay') < INIT.read_text().index('overlay_carry_identity /merged') \
+        < INIT.read_text().index('switch_root /merged')
+    print('PASS overlay identity: the machine ID and a set root password follow the last booted root')
+
+
 def check_dev_profile_boot():
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)
@@ -1138,6 +1184,10 @@ def main():
 
     check_boot_modes()
     check_dev_profile_boot()
+    check_carry_identity()
+    mutation_killed('empty root password guard', lambda: check_carry_identity(("'^root:[^:]'", "'^root:'")))
+    mutation_killed('last booted record', lambda: check_carry_identity(
+        ('mv -f "$record.new" "$record"', 'rm -f "$record.new"')))
     check_apps_bind_mount()
     check_apps_bind_mount(unsafe=True)
     mutation_killed('apps bind mount', lambda: check_apps_bind_mount(

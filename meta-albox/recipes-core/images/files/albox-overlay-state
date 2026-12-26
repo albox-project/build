@@ -150,6 +150,40 @@ overlay_select_upper() {
 	return 0
 }
 
+# A new image starts with an empty upper. Two things must not change with it:
+# the machine ID and a root password that somebody set. The root that ran last
+# has their newest values, whatever its slot, so take them from its upper.
+# Other changes in /etc stay with their image. $1 is the mounted overlay root.
+overlay_carry_identity() {
+	local root="$1" record="$OVERLAY_DATA/overlay/root/last-booted" slot= id= last file
+	[ ! -L "$record" ] || { overlay_fail "last booted record is a symlink"; return 1; }
+	[ ! -f "$record" ] || read -r slot id < "$record" || true
+	if [ "$slot $id" != "$OVERLAY_SLOT $OVERLAY_ID" ]; then
+		last="$OVERLAY_DATA/overlay/root/$slot/ids/$id/upper/etc"
+		if overlay_token_ok "$slot" && overlay_token_ok "$id" && overlay_dir_ok "$last"; then
+			file="$last/machine-id"
+			if overlay_file_ok "$file" && grep -qxE '[0-9a-f]{32}' "$file"; then
+				cp "$file" "$root/etc/.machine-id.new" && mv -f "$root/etc/.machine-id.new" "$root/etc/machine-id" ||
+					{ overlay_fail "cannot keep the machine ID"; return 1; }
+			fi
+			# Only the password of root: the accounts belong to the image. Never
+			# carry an empty one, which would open an image that has a password.
+			file="$last/shadow"
+			if overlay_file_ok "$file" && grep -q '^root:[^:]' "$file" && overlay_file_ok "$root/etc/shadow"; then
+				cp -p "$root/etc/shadow" "$root/etc/.shadow.new" &&
+					awk -F: 'NR == FNR { if ($1 == "root") line = $0; next } $1 == "root" { print line; next } { print }' \
+						"$file" "$root/etc/shadow" > "$root/etc/.shadow.new" &&
+					mv -f "$root/etc/.shadow.new" "$root/etc/shadow" ||
+					{ rm -f "$root/etc/.shadow.new"; overlay_fail "cannot keep the root password"; return 1; }
+			fi
+		fi
+		overlay_sync
+		printf '%s %s\n' "$OVERLAY_SLOT" "$OVERLAY_ID" > "$record.new" && overlay_sync && mv -f "$record.new" "$record" ||
+			{ overlay_fail "cannot record the booted root"; return 1; }
+		overlay_sync
+	fi
+}
+
 overlay_write_request() {
 	local op="$1" nonce="$2" confirm="${3:-}" control="$OVERLAY_DATA/.overlay-control" tmp
 	overlay_token_ok "$nonce" || { overlay_fail "invalid reset nonce"; return 1; }
