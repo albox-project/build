@@ -14,28 +14,34 @@ Measured on an AIC8800D80 (Solovox Z8Pro) with an MG4 remote:
   three minutes of the test, with key presses
 
 Clear the event's bit in LE Set Event Mask. The remote then keeps the
-parameters of the connection, without the latency that it asked for.
+parameters of the connection, so start connections with a latency of 30
+events and a timeout of 6 s: at the default interval of up to 50 ms a remote
+may sleep for 1.5 s, and it still sends a key at its next event.
 
 Upstream-Status: Pending
 ---
 --- a/drivers/bluetooth/hci_aic8800.c	2026-12-26 09:48:10.964943790 +0700
-+++ b/drivers/bluetooth/hci_aic8800.c	2026-12-26 09:48:10.972943801 +0700
-@@ -32,6 +32,8 @@
++++ b/drivers/bluetooth/hci_aic8800.c	2026-12-26 09:53:59.121393880 +0700
+@@ -32,6 +32,11 @@
  
  #define AIC_DEFAULT_BAUDRATE	115200
  #define AIC_FIRST_RESET_DELAY_MS	500
 +/* LE Remote Connection Parameter Request, in byte 0 of the LE event mask */
 +#define AIC_LE_CONN_PARAM_REQ_EVENT	BIT(5)
++/* Connection events that a peripheral may skip, and the link timeout (10 ms) */
++#define AIC_LE_CONN_LATENCY	30
++#define AIC_LE_SUPV_TIMEOUT	600
  
  struct aic_dev {
  	struct hci_dev *hdev;
-@@ -177,10 +179,29 @@
+@@ -177,10 +182,30 @@
  	return 0;
  }
  
 +/* The controller offers the link layer's connection parameters request but does
 + * not finish it: the link is lost whether the host accepts or refuses. Leave
-+ * the event masked, so that the host never has to answer such a request.
++ * the event masked, so that the host never has to answer such a request. The
++ * probe gives new connections a latency instead.
 + */
 +static void aic_mask_conn_param_req(struct sk_buff *skb)
 +{
@@ -59,3 +65,14 @@ Upstream-Status: Pending
  	/* Prepend H4 packet type byte */
  	memcpy(skb_push(skb, 1), &hci_skb_pkt_type(skb), 1);
  	serdev_device_write_buf(adev->serdev, skb->data, skb->len);
+@@ -307,6 +332,10 @@
+ 	hdev->bus = HCI_UART;
+ 	hci_set_drvdata(hdev, adev);
+ 
++	/* Peripherals cannot ask for power saving, see aic_mask_conn_param_req() */
++	hdev->le_conn_latency = AIC_LE_CONN_LATENCY;
++	hdev->le_supv_timeout = AIC_LE_SUPV_TIMEOUT;
++
+ 	hdev->open	= aic_open;
+ 	hdev->close	= aic_close;
+ 	hdev->flush	= aic_flush;
