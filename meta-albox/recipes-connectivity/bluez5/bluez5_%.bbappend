@@ -1,6 +1,10 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
-SRC_URI += "file://bluetooth.initd file://main.conf"
+SRC_URI += " \
+    file://bluetooth.initd \
+    file://main.conf \
+    file://0001-device-Fix-Pair-method-not-setting-auto_connect.patch \
+"
 
 # Input devices only. File transfer and tethering are not used.
 PACKAGECONFIG:remove = "obex-profiles network-profiles deprecated"
