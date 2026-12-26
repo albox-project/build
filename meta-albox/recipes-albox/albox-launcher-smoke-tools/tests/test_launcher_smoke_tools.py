@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -18,18 +19,18 @@ GENERATOR = LAYER / "files/generate-spawn-table.py"
 SPAWN_CLASS = LAYER / "classes/albox-spawn-table.bbclass"
 
 
-def write_app(apps: Path, dirname: str, app_id: str, command: str) -> None:
+def write_app(apps: Path, dirname: str, app_id: str, *command: str) -> None:
     app = apps / dirname
     app.mkdir(parents=True)
     (app / "app.toml").write_text(
-        f'id = "{app_id}"\nname = "{app_id}"\ncommand = "{command}"\n'
+        f'id = "{app_id}"\nname = "{app_id}"\ncommand = {json.dumps(command)}\n'
     )
 
 
 def test_spawn_table_matches_spawn_core_format(tmp_path: Path) -> None:
     apps = tmp_path / "usr/apps"
-    write_app(apps, "com.albox.app.settings", "com.albox.app.settings", "/usr/apps/com.albox.app.settings/run --demo")
-    write_app(apps, "com.albox.app.player", "com.albox.app.player", "/usr/apps/com.albox.app.player/start arg")
+    write_app(apps, "com.albox.app.settings", "com.albox.app.settings", "/usr/apps/com.albox.app.settings/run", "--demo")
+    write_app(apps, "com.albox.app.player", "com.albox.app.player", "/usr/apps/com.albox.app.player/start", "arg")
     output = tmp_path / "etc/albox-dispatch/spawn.table"
     result = subprocess.run(
         [sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True
@@ -43,13 +44,21 @@ def test_spawn_table_matches_spawn_core_format(tmp_path: Path) -> None:
 
     (apps / "com.albox.app.settings/app.toml").write_text(
         'id = "different-id"\nname = "Mismatch"\n'
-        'command = "/usr/apps/com.albox.app.settings/run"\n'
+        'command = ["/usr/apps/com.albox.app.settings/run"]\n'
     )
     failed = subprocess.run(
         [sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True
     )
     assert failed.returncode != 0
     assert "must match directory com.albox.app.settings" in failed.stderr
+
+    (apps / "com.albox.app.settings/app.toml").write_text(
+        'id = "com.albox.app.settings"\ncommand = "/usr/apps/com.albox.app.settings/run"\n'
+    )
+    failed = subprocess.run(
+        [sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True
+    )
+    assert failed.returncode != 0 and "invalid argv" in failed.stderr, "command must be a list"
     print("SPAWN_TABLE_MATCH PASS")
 
 
@@ -145,7 +154,7 @@ def test_spawn_generator_rejects_legacy_and_malformed_ids(tmp_path: Path) -> Non
     for invalid in ("settings", "com.albox.app.bad_name", "com.albox.app.", "com.albox.app.UPPER"):
         app = apps / invalid
         app.mkdir(parents=True)
-        (app / "app.toml").write_text(f'id = "{invalid}"\ncommand = "/usr/apps/{invalid}/run"\n')
+        (app / "app.toml").write_text(f'id = "{invalid}"\ncommand = ["/usr/apps/{invalid}/run"]\n')
         result = subprocess.run([sys.executable, str(GENERATOR), str(apps), str(tmp_path / "table")], capture_output=True, text=True)
         assert result.returncode != 0
         (app / "app.toml").unlink()

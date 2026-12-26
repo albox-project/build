@@ -1,7 +1,7 @@
 id = "org.freedesktop.kmscube"
 name = "kmscube"
 icon = "icon.svg"
-command = "/opt/apps/org.freedesktop.kmscube/kmscube"
+command = ["/opt/apps/org.freedesktop.kmscube/kmscube"]
 
 [env]
 WAYLAND_SOCKET = "3"

@@ -1,7 +1,7 @@
 id = "com.raylib.bunnymark"
 name = "Bunnymark"
 icon = "icon.svg"
-command = "/opt/apps/com.raylib.bunnymark/bunnymark"
+command = ["/opt/apps/com.raylib.bunnymark/bunnymark"]
 
 [env]
 WAYLAND_SOCKET = "3"

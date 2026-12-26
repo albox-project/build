@@ -2,7 +2,7 @@
 # Board-only session runtime proof. Stream over SSH; never install this file.
 set -u
 COMPOSITOR_PIN=b4b8faceeb6eebccbfb98dc2b9aa988c03213a75
-DISPATCHER_PIN=d1f8655823b816b708d6a9c94055bc1d1c3bd82a
+DISPATCHER_PIN=d247e1a09ab67a9dea5c592415941118fc24ebc5
 # Dispatcher backoff and crash-loop behavior remains unchanged from 4854d8a.
 FAST_FAILURE_S=${FAST_FAILURE_S:-10}
 PROBE_S=${PROBE_S:-12} ROOT_PROBE_S=${ROOT_PROBE_S:-12}
@@ -77,7 +77,7 @@ check_app_bundle(){
  [ "$(file_mode "$exe")" = 755 ] || fail "$id executable mode mismatch"
  regular_file "$dir/app.toml" && [ -r "$dir/app.toml" ] || fail "$id manifest missing"
  grep -qxF "id = \"$id\"" "$dir/app.toml" || fail "$id manifest id mismatch"
- grep -qxF "command = \"$exe\"" "$dir/app.toml" || fail "$id manifest command mismatch"
+ grep -qxF "command = [\"$exe\"]" "$dir/app.toml" || fail "$id manifest command mismatch"
  if [ "$need_icon" = 1 ]; then [ -f "$dir/icon.svg" ] || fail "$id icon missing"; fi
 }
 etc_albox_clean(){
@@ -700,8 +700,8 @@ plant_one(){
  parent=$1; missing=
  while [ ! -d "$parent" ]; do missing="$parent $missing"; parent=${parent%/*}; [ -n "$parent" ] || parent=/; done
  for m in $missing "$1/evil"; do mkdir "$m" || fail "plant path already exists: $m"; PLANTED="$PLANTED $m"; done
- sed -e 's|^id = ".*"$|id = "evil"|' -e "s|^command = \".*\"\$|command = \"$1/evil/run\"|" "$FIXTURE_DIR/app.toml" > "$1/evil/app.toml"
- [ "$(grep -cxF 'id = "evil"' "$1/evil/app.toml")" = 1 ] && [ "$(grep -cxF "command = \"$1/evil/run\"" "$1/evil/app.toml")" = 1 ] && ! grep -q '^id = "com.albox.app.launcher"' "$1/evil/app.toml" || fail 'manifest template did not rewrite id and command'
+ sed -e 's|^id = ".*"$|id = "evil"|' -e "s|^command = .*\$|command = [\"$1/evil/run\"]|" "$FIXTURE_DIR/app.toml" > "$1/evil/app.toml"
+ [ "$(grep -cxF 'id = "evil"' "$1/evil/app.toml")" = 1 ] && [ "$(grep -cxF "command = [\"$1/evil/run\"]" "$1/evil/app.toml")" = 1 ] && ! grep -q '^id = "com.albox.app.launcher"' "$1/evil/app.toml" || fail 'manifest template did not rewrite id and command'
  while IFS= read -r l; do detail "manifest $1: $l"; done < "$1/evil/app.toml"
  printf '#!/bin/sh\n: > %s/evil-ran\n' "$WITNESS_DIR" > "$1/evil/run"; chmod 0755 "$1/evil/run"
 }

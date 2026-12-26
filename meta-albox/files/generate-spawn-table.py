@@ -2,7 +2,6 @@
 """Generate spawn-core's tab-separated table from installed app bundles."""
 import os
 import re
-import shlex
 import sys
 import tomllib
 
@@ -19,8 +18,7 @@ def generate(apps_root: str) -> str:
         with open(manifest, "rb") as stream:
             app = tomllib.load(stream)
         app_id = app.get("id")
-        command = app.get("command")
-        argv = shlex.split(command) if isinstance(command, str) else command
+        argv = app.get("command")
         if not isinstance(app_id, str) or not re.fullmatch(r"com\.albox\.app\.[a-z0-9-]+", app_id) or app_id != dirname:
             raise ValueError(f"app id must match directory {dirname}")
         if not isinstance(argv, list) or not argv or any(

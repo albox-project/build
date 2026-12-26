@@ -1,7 +1,7 @@
 id = "com.github.glmark2.glmark2"
 name = "glmark2"
 icon = "icon.svg"
-command = "/opt/apps/com.github.glmark2.glmark2/glmark2-es2-wayland"
+command = ["/opt/apps/com.github.glmark2.glmark2/glmark2-es2-wayland", "--fullscreen", "--annotate", "--run-forever"]
 
 [env]
 WAYLAND_SOCKET = "3"

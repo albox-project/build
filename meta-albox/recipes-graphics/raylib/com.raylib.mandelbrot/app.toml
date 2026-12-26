@@ -1,7 +1,7 @@
 id = "com.raylib.mandelbrot"
 name = "Mandelbrot"
 icon = "icon.svg"
-command = "/opt/apps/com.raylib.mandelbrot/mandelbrot"
+command = ["/opt/apps/com.raylib.mandelbrot/mandelbrot"]
 
 [env]
 WAYLAND_SOCKET = "3"

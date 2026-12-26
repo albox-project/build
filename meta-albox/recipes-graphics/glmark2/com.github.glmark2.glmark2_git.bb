@@ -8,7 +8,6 @@ LIC_FILES_CHKSUM = "file://COPYING;md5=d32239bcb673463ab874e80d47fae504 \
                     file://COPYING.SGI;md5=7125c8894bd29eddfd44ede5ce3ab1e4"
 
 SRC_URI = "git://github.com/glmark2/glmark2;protocol=https;branch=master \
-           file://0001-main-run-fullscreen-and-forever-when-started-without.patch \
            file://app.toml \
            file://icon.svg"
 SRCREV = "22c527cb0556f3a1ac4445aaa52cc532760928d5"
