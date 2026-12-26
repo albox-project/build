@@ -1,0 +1,4 @@
+id = "com.raylib.mandelbrot"
+name = "Mandelbrot"
+icon = "icon.svg"
+command = "/opt/apps/com.raylib.mandelbrot/mandelbrot"

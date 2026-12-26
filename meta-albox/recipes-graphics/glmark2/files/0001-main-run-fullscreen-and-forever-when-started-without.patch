@@ -1,0 +1,53 @@
+From 062950f640a5a82bda599833c99c0c80a60126be Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 12:47:36 +0700
+Subject: [PATCH] main: run fullscreen and forever when started without
+ arguments
+
+A TV launcher starts a program without arguments. In the Wayland flavor run
+the benchmarks in a loop then, on the whole screen, with the frame rate and
+Mesa's overlay (frame rate, frame time, CPU load) on it. With any argument
+nothing changes.
+
+Upstream-Status: Inappropriate [Albox launcher]
+---
+ src/main.cpp | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/src/main.cpp b/src/main.cpp
+index 3d6fff8..cf85d38 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -176,6 +176,29 @@ main(int argc, char *argv[])
+     NativeStateNull native_state;
+ #endif
+ 
++#if GLMARK2_USE_WAYLAND
++    /*
++     * A TV launcher starts a program without arguments. Run the benchmarks over
++     * and over then, on the whole screen and with the frame rate on it.
++     */
++    if (argc == 1) {
++        static char *kiosk_argv[] = {
++            argv[0],
++            const_cast<char *>("--fullscreen"),
++            const_cast<char *>("--annotate"),
++            const_cast<char *>("--run-forever"),
++            nullptr
++        };
++        argc = 4;
++        argv = kiosk_argv;
++
++        /* Mesa draws the overlay with the CPU load and the frame time. */
++        setenv("GALLIUM_HUD", ".x20.y80fps,frametime,cpu", 0);
++        setenv("GALLIUM_HUD_SCALE", "2", 0);
++        setenv("GALLIUM_HUD_OPACITY", "90", 0);
++    }
++#endif
++
+     if (!Options::parse_args(argc, argv))
+         return 1;
+ 
+-- 
+2.47.3
+

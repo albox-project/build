@@ -1,0 +1,271 @@
+From 0eb51553c454c557213a86c55b490c3a1ad8d7b3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 13:08:53 +0700
+Subject: [PATCH 2/2] examples: turn mandelbrot into a stress test for a TV
+
+Fill the display and wait for its refresh. Draw the set at a quarter of the
+size and scale it up, which suits the GPU of a TV box. Add iterations until the
+frame rate drops, or by hand with Up and Down, because a TV has no mouse. Show
+Mesa's overlay (frame rate, frame time, CPU load). Use the ES 2 shader with an
+ES 2 raylib. Find the shader next to the program.
+
+Upstream-Status: Inappropriate [Albox launcher]
+---
+ examples/shaders/shaders_mandelbrot_set.c | 179 ++++++++--------------
+ 1 file changed, 60 insertions(+), 119 deletions(-)
+
+diff --git a/examples/shaders/shaders_mandelbrot_set.c b/examples/shaders/shaders_mandelbrot_set.c
+index b5c8a8e..9d01fec 100644
+--- a/examples/shaders/shaders_mandelbrot_set.c
++++ b/examples/shaders/shaders_mandelbrot_set.c
+@@ -23,29 +23,17 @@
+ 
+ #include "raylib.h"
+ #include <math.h>
++#include <stdlib.h>                 // Required for: setenv()
+ 
+-#if defined(PLATFORM_DESKTOP)
++#define ITERATIONS_STEP     10      // Iterations added or removed at once
++#define SCENE_DIVIDER        4      // A TV box's GPU is too slow to draw the set at full size
++
++#if defined(PLATFORM_DESKTOP) && !defined(GRAPHICS_API_OPENGL_ES2)
+     #define GLSL_VERSION            330
+ #else   // PLATFORM_ANDROID, PLATFORM_WEB
+     #define GLSL_VERSION            100
+ #endif
+ 
+-// A few good interesting places
+-const float pointsOfInterest[6][3] =
+-{
+-    { -1.76826775f, -0.00422996283f, 28435.9238f },
+-    { 0.322004497f, -0.0357099883f, 56499.7266f },
+-    { -0.748880744f, -0.0562955774f, 9237.59082f },
+-    { -1.78385007f, -0.0156200649f, 14599.5283f },
+-    { -0.0985441282f, -0.924688697f, 26259.8535f },
+-    { 0.317785531f, -0.0322612226f, 29297.9258f },
+-};
+-
+-const int screenWidth = 800;
+-const int screenHeight = 450;
+-const float zoomSpeed = 1.01f;
+-const float offsetSpeedMul = 2.0f;
+-
+ const float startingZoom = 0.6f;
+ const float startingOffset[2] = { -0.5f, 0.0f };
+ 
+@@ -56,27 +44,31 @@ int main(void)
+ {
+     // Initialization
+     //--------------------------------------------------------------------------------------
+-    InitWindow(screenWidth, screenHeight, "raylib [shaders] example - mandelbrot set");
++    // Mesa draws the performance overlay. It reads this when the context is created
++    setenv("GALLIUM_HUD", ".x20.y80fps,frametime,cpu", 0);
++    setenv("GALLIUM_HUD_SCALE", "2", 0);
++    setenv("GALLIUM_HUD_OPACITY", "90", 0);
++
++    // Fill the display, and wait for it: the result is the number of iterations before the rate drops
++    SetConfigFlags(FLAG_FULLSCREEN_MODE | FLAG_VSYNC_HINT);
++    InitWindow(0, 0, "raylib [shaders] example - mandelbrot set");
++    ChangeDirectory(GetApplicationDirectory());
+ 
+     // Load mandelbrot set shader
+     // NOTE: Defining 0 (NULL) for vertex shader forces usage of internal default vertex shader
+     Shader shader = LoadShader(0, TextFormat("resources/shaders/glsl%i/mandelbrot_set.fs", GLSL_VERSION));
+ 
+     // Create a RenderTexture2D to be used for render to texture
+-    RenderTexture2D target = LoadRenderTexture(GetScreenWidth(), GetScreenHeight());
++    RenderTexture2D target = LoadRenderTexture(GetScreenWidth()/SCENE_DIVIDER, GetScreenHeight()/SCENE_DIVIDER);
++
++    // The set is drawn here, then scaled up to the screen
++    RenderTexture2D scene = LoadRenderTexture(target.texture.width, target.texture.height);
++    SetTextureFilter(scene.texture, TEXTURE_FILTER_BILINEAR);
+ 
+     // Offset and zoom to draw the mandelbrot set at. (centered on screen and default size)
+     float offset[2] = { startingOffset[0], startingOffset[1] };
+     float zoom = startingZoom;
+-    // Depending on the zoom the mximum number of iterations must be adapted to get more detail as we zzoom in
+-    // The solution is not perfect, so a control has been added to increase/decrease the number of iterations with UP/DOWN keys
+-#if defined(PLATFORM_DESKTOP)
+-    int maxIterations = 333;
+-    float maxIterationsMultiplier = 166.5f;
+-#else
+-    int maxIterations = 43;
+-    float maxIterationsMultiplier = 22.0f;
+-#endif
++    int maxIterations = ITERATIONS_STEP;
+ 
+     // Get variable (uniform) locations on the shader to connect with the program
+     // NOTE: If uniform variable could not be found in the shader, function returns -1
+@@ -89,9 +81,9 @@ int main(void)
+     SetShaderValue(shader, offsetLoc, offset, SHADER_UNIFORM_VEC2);
+     SetShaderValue(shader, maxIterationsLoc, &maxIterations, SHADER_UNIFORM_INT);
+ 
+-    bool showControls = true;           // Show controls
+-
+-    SetTargetFPS(60);                   // Set our game to run at 60 frames-per-second
++    bool automatic = true;          // Add iterations until the frame rate drops
++    int fullRate = 0;               // The frame rate with the fewest iterations
++    double lastStep = GetTime() + 2.0;  // Let the frame rate settle first
+     //--------------------------------------------------------------------------------------
+ 
+     // Main game loop
+@@ -99,86 +91,37 @@ int main(void)
+     {
+         // Update
+         //----------------------------------------------------------------------------------
+-        bool updateShader = false;
+-
+-        // Press [1 - 6] to reset c to a point of interest
+-        if (IsKeyPressed(KEY_ONE) ||
+-            IsKeyPressed(KEY_TWO) ||
+-            IsKeyPressed(KEY_THREE) ||
+-            IsKeyPressed(KEY_FOUR) ||
+-            IsKeyPressed(KEY_FIVE) ||
+-            IsKeyPressed(KEY_SIX))
++        // Up and Down change the iterations by hand, OK goes back to automatic
++        // NOTE: Take the keys from the queue, a short press can begin and end within one slow frame
++        for (int key = GetKeyPressed(); key != 0; key = GetKeyPressed())
+         {
+-            int interestIndex = 0;
+-            if (IsKeyPressed(KEY_ONE)) interestIndex = 0;
+-            else if (IsKeyPressed(KEY_TWO)) interestIndex = 1;
+-            else if (IsKeyPressed(KEY_THREE)) interestIndex = 2;
+-            else if (IsKeyPressed(KEY_FOUR)) interestIndex = 3;
+-            else if (IsKeyPressed(KEY_FIVE)) interestIndex = 4;
+-            else if (IsKeyPressed(KEY_SIX)) interestIndex = 5;
+-
+-            offset[0] = pointsOfInterest[interestIndex][0];
+-            offset[1] = pointsOfInterest[interestIndex][1];
+-            zoom = pointsOfInterest[interestIndex][2];
+-            updateShader = true;
+-        }
+-
+-        // If "R" is pressed, reset zoom and offset
+-        if (IsKeyPressed(KEY_R))
+-        {
+-            offset[0] = startingOffset[0];
+-            offset[1] = startingOffset[1];
+-            zoom = startingZoom;
+-            updateShader = true;
++            if (key == KEY_ENTER) automatic = true;
++            else if (key == KEY_UP)
++            {
++                automatic = false;
++                // A GPU driver stops a frame that takes too long, so do not go below 5 FPS
++                if (GetFPS() > 5) maxIterations += ITERATIONS_STEP;
++            }
++            else if (key == KEY_DOWN)
++            {
++                automatic = false;
++                if (maxIterations > ITERATIONS_STEP) maxIterations -= ITERATIONS_STEP;
++            }
+         }
+ 
+-        if (IsKeyPressed(KEY_F1)) showControls = !showControls;  // Toggle whether or not to show controls
+-
+-        // Change number of max iterations with UP and DOWN keys
+-        // WARNING: Increasing the number of max iterations greatly impacts performance
+-        if (IsKeyPressed(KEY_UP))
++        // GetFPS() is an average of the last half second, so give it time to follow
++        if (automatic && ((GetTime() - lastStep) >= 1.0))
+         {
+-            maxIterationsMultiplier *= 1.4f;
+-            updateShader = true;
++            lastStep = GetTime();
++            if (fullRate == 0) fullRate = GetFPS();
++            if (GetFPS()*10 >= fullRate*9) maxIterations += ITERATIONS_STEP;
+         }
+-        else if (IsKeyPressed(KEY_DOWN))
+-        {
+-            maxIterationsMultiplier /= 1.4f;
+-            updateShader = true;
+-        }
+-
+-        // If either left or right button is pressed, zoom in/out
+-        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) || IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
+-        {
+-            // Change zoom. If Mouse left -> zoom in. Mouse right -> zoom out
+-            zoom *= IsMouseButtonDown(MOUSE_BUTTON_LEFT)? zoomSpeed : (1.0f/zoomSpeed);
+ 
+-            const Vector2 mousePos = GetMousePosition();
+-            Vector2 offsetVelocity;
+-            // Find the velocity at which to change the camera. Take the distance of the mouse
+-            // From the center of the screen as the direction, and adjust magnitude based on the current zoom
+-            offsetVelocity.x = (mousePos.x/(float)screenWidth - 0.5f)*offsetSpeedMul/zoom;
+-            offsetVelocity.y = (mousePos.y/(float)screenHeight - 0.5f)*offsetSpeedMul/zoom;
++        // Move a little, so that a late frame can be seen
++        offset[0] = startingOffset[0] + 0.05f*sinf((float)GetTime());
+ 
+-            // Apply move velocity to camera
+-            offset[0] += GetFrameTime()*offsetVelocity.x;
+-            offset[1] += GetFrameTime()*offsetVelocity.y;
+-
+-            updateShader = true;
+-        }
+-
+-        // In case a parameter has been changed, update the shader values
+-        if (updateShader)
+-        {
+-            // As we zoom in, increase the number of max iterations to get more detail
+-            // Aproximate formula, but it works-ish
+-            maxIterations = (int)(sqrtf(2.0f*sqrtf(fabsf(1.0f - sqrtf(37.5f*zoom))))*maxIterationsMultiplier);
+-
+-            // Update the shader uniform values!
+-            SetShaderValue(shader, zoomLoc, &zoom, SHADER_UNIFORM_FLOAT);
+-            SetShaderValue(shader, offsetLoc, offset, SHADER_UNIFORM_VEC2);
+-            SetShaderValue(shader, maxIterationsLoc, &maxIterations, SHADER_UNIFORM_INT);
+-        }
++        SetShaderValue(shader, offsetLoc, offset, SHADER_UNIFORM_VEC2);
++        SetShaderValue(shader, maxIterationsLoc, &maxIterations, SHADER_UNIFORM_INT);
+         //----------------------------------------------------------------------------------
+ 
+         // Draw
+@@ -194,25 +137,22 @@ int main(void)
+             DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), BLACK);
+         EndTextureMode();
+ 
+-        BeginDrawing();
+-            ClearBackground(BLACK);     // Clear screen background
+-
+-            // Draw the saved texture and rendered mandelbrot set with shader
+-            // NOTE: We do not invert texture on Y, already considered inside shader
++        // Draw the saved texture and rendered mandelbrot set with shader
++        BeginTextureMode(scene);
+             BeginShaderMode(shader);
+-                // WARNING: If FLAG_WINDOW_HIGHDPI is enabled, HighDPI monitor scaling should be considered
+-                // When rendering the RenderTexture2D to fit in the HighDPI scaled Window
+                 DrawTextureEx(target.texture, (Vector2){ 0.0f, 0.0f }, 0.0f, 1.0f, WHITE);
+             EndShaderMode();
++        EndTextureMode();
+ 
+-            if (showControls)
+-            {
+-                DrawText("Press Mouse buttons right/left to zoom in/out and move", 10, 15, 10, RAYWHITE);
+-                DrawText("Press F1 to toggle these controls", 10, 30, 10, RAYWHITE);
+-                DrawText("Press [1 - 6] to change point of interest", 10, 45, 10, RAYWHITE);
+-                DrawText("Press UP | DOWN to change number of iterations", 10, 60, 10, RAYWHITE);
+-                DrawText("Press R to recenter the camera", 10, 75, 10, RAYWHITE);
+-            }
++        BeginDrawing();
++            // NOTE: Render texture must be y-flipped due to default OpenGL coordinates (left-bottom)
++            DrawTexturePro(scene.texture, (Rectangle){ 0, 0, (float)scene.texture.width, (float)-scene.texture.height },
++                (Rectangle){ 0, 0, (float)GetScreenWidth(), (float)GetScreenHeight() }, (Vector2){ 0, 0 }, 0.0f, WHITE);
++
++            DrawRectangle(0, 0, GetScreenWidth(), 60, BLACK);
++            DrawText(TextFormat("%i FPS", GetFPS()), 20, 15, 30, LIME);
++            DrawText(TextFormat("iterations: %i", maxIterations), 220, 15, 30, GREEN);
++            DrawText(automatic? "automatic   Up/Down: change by hand" : "by hand   OK: automatic", 620, 15, 30, LIGHTGRAY);
+         EndDrawing();
+         //----------------------------------------------------------------------------------
+     }
+@@ -221,6 +161,7 @@ int main(void)
+     //--------------------------------------------------------------------------------------
+     UnloadShader(shader);               // Unload shader
+     UnloadRenderTexture(target);        // Unload render texture
++    UnloadRenderTexture(scene);         // Unload render texture
+ 
+     CloseWindow();                      // Close window and OpenGL context
+     //--------------------------------------------------------------------------------------
+-- 
+2.47.3
+
