@@ -10,6 +10,7 @@ RECIPE = ROOT / "meta-solovox/recipes-bsp/solovox-ir-keymap"
 SCRIPT = RECIPE / "files/ir-keytable.initd"
 OPENRC_RUN = ROOT / "meta-albox/recipes-init/openrc/tests/openrc_run.sh"
 KEYMAP = RECIPE / "files/solovox-z8pro.toml"
+BLUETOOTH_RULES = RECIPE / "files/70-mg4-remote.rules"
 RC_MAPS_CFG = RECIPE / "files/rc_maps.cfg"
 MACHINE_CONF = ROOT / "meta-solovox/conf/machine/solovox-z8pro.conf"
 IMAGE_INC = ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics-common.inc"
@@ -27,6 +28,14 @@ SCANCODES = {
     "0x9f758": "KEY_VOLUMEUP",
     "0x9f75d": "KEY_VOLUMEDOWN",
     "0x9f70d": "KEY_MUTE",
+}
+
+# HID usages of the MG4 Bluetooth remote and the infrared code of the same button.
+BLUETOOTH_USAGES = {
+    "c0041": "0x9f71f",
+    "c0224": "0x9f71c",
+    "c0223": "0x9f70c",
+    "c002a": "0x9f71a",
 }
 
 
@@ -55,6 +64,12 @@ def check_static():
     for scancode, key in SCANCODES.items():
         if f'{scancode} = "{key}"' not in keymap:
             fail(f"keymap lacks {scancode} = {key}")
+
+    rules = BLUETOOTH_RULES.read_text()
+    for usage, scancode in BLUETOOTH_USAGES.items():
+        key = SCANCODES[scancode].removeprefix("KEY_").lower()
+        if f'ENV{{KEYBOARD_KEY_{usage}}}="{key}"' not in rules:
+            fail(f"Bluetooth rule lacks {usage} = {key}")
 
     if RC_MAPS_CFG.read_text().strip() != "* rc-empty /etc/rc_keymaps/solovox-z8pro.toml":
         fail("rc_maps.cfg content mismatch")
