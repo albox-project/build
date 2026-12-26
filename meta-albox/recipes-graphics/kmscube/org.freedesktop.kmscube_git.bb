@@ -7,6 +7,7 @@ LIC_FILES_CHKSUM = "file://COPYING;md5=2a12bf7a66f5f663d75186bf01eb607b"
 
 SRC_URI = "git://gitlab.freedesktop.org/mesa/kmscube;protocol=https;branch=master \
            file://0001-kmscube-add-a-Wayland-window-mode.patch \
+           file://0002-kmscube-show-Mesa-s-performance-overlay-in-the-Wayla.patch \
            file://app.toml \
            file://icon.svg"
 SRCREV = "f60e50e887d3c49e91ac9b06d8199b36152632fa"

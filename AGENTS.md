@@ -146,6 +146,11 @@ Build the ipk with `bitbake <id>`, copy it to the box and run
 `albox-install remove <id>` closes the app if it runs, then removes it. An app
 draws in a Wayland window; the compositor holds the display.
 
+The stress tests `com.github.glmark2.glmark2`, `com.raylib.bunnymark` and
+`com.raylib.mandelbrot`, and kmscube, show a performance overlay. The launcher
+passes no arguments or environment, so each program sets `GALLIUM_HUD`, Mesa's
+overlay, itself.
+
 ## Submodule workflow
 
 Clone with `git clone --recurse-submodules --shallow-submodules`, or clone and
