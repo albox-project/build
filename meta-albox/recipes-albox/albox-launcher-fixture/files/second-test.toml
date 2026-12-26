@@ -1,4 +1,0 @@
-id = "com.albox.app.second-test"
-name = "Second Test"
-icon = "icon.svg"
-command = "/usr/apps/com.albox.app.second-test/second-test"

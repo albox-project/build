@@ -2,8 +2,9 @@
 
 Stream `smoke_graphics_z8.sh` to the **OTA-upgraded Z8** with the session stack
 stopped. The image must contain the broker, registry v2, dispatcher, compositor,
-`albox-launcher`, the two immutable test apps and the smoke helpers. The script
-never installs itself, changes `/etc`, or starts a privileged container. The
+`albox-launcher` and the smoke helpers. The test app is kmscube, a vendor app that
+no image contains, so install it first: `albox-install install <kmscube ipk>`
+(build it with `bitbake org.freedesktop.kmscube`). The script never installs itself, changes `/etc`, or starts a privileged container. The
 manager performs the board run; a host pytest pass is not board proof.
 
 The image starts the session at boot. On the board, run
@@ -36,23 +37,23 @@ stderr into the precreated albox-owned 0600 log, injects
 `/proc/<pid>/exe`, the Wayland fd, and that the production table and launcher
 binary are untouched. The observer is never used by the boot configuration.
 
-Two distinct root-owned, non-writable apps are installed:
-`com.albox.app.alpha-test` and `com.albox.app.second-test`. A root-only probe
-authenticates to the broker and requires the dispatcher list to contain exactly
-the launcher and those two ids, with the launcher excluded from the tiles.
-Vendor apps installed in `/opt/apps` are covered with an empty directory while
-the smoke runs. Input
+A root-only probe authenticates to the broker and requires the dispatcher list to
+contain exactly the launcher and `org.freedesktop.kmscube`, with the launcher
+excluded from the tiles. While the smoke runs, `/opt/apps` is covered with a
+directory that holds only a copy of kmscube, so other vendor apps do not matter
+and the installed files are never touched. Input
 is either a bounded `/dev/uinput` helper sending KEY_RIGHT then KEY_ENTER, or,
 when `/dev/uinput` is absent, two physical key confirmations written to
 `input-right` and `input-enter` in the run directory. The smoke never emits PASS
 without actual input. It then requires ordered, separately sourced
 `LAUNCHER_TILE_SELECTED`, `LAUNCHER_DISPATCH_REQUEST`,
 `DISPATCHER_REQUEST`, `CONTROL_APP_FOCUS` and `CONTROL_APP_PRESENTED` lines,
-an immutable second-app binary under `/proc/<pid>/exe` and no alpha process.
+the kmscube binary under `/proc/<pid>/exe`, and no kmscube process before the
+input.
 The focus and presented lines must appear before the root probe sends its own
 `activate`: the launch alone has to bring the app to the front. It then requires
 a root-probe activate/stop round trip before `LAUNCHER_DISPATCHER_ONLY PASS` and
-`SECOND_APP_TILE PASS`.
+`VENDOR_APP_TILE PASS`.
 
 Expected default proof also includes `BROKER_UP PASS`, `SPAWN_DROP_PRIVS PASS`,
 `LAUNCHER_START PASS`, `LAUNCHER_FIRST_BUFFER PASS`, `ALBOXREGCTL PASS`,
@@ -68,7 +69,7 @@ Host checks (BusyBox and a host C compiler required):
 ```sh
 python3 -m pytest -q \
   meta-albox/recipes-core/images/tests/test_graphics_image.py \
-  meta-albox/recipes-albox/albox-launcher-fixture/tests/test_launcher_fixture.py
+  meta-albox/recipes-albox/albox-launcher-smoke-tools/tests/test_launcher_smoke_tools.py
 busybox sh -n scripts/on-board/smoke_graphics_z8.sh
 git diff --check
 ```

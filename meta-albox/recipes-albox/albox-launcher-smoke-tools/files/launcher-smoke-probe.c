@@ -82,24 +82,13 @@ static int read_frame(int fd, char *body, size_t cap)
     return 0;
 }
 
+/* The rule of the dispatcher: a vendor app may use any reverse domain name. */
 static int valid_id(const char *id)
 {
-    static const char prefix[] = "com.albox.app.";
-    size_t length;
-    if (strncmp(id, prefix, sizeof(prefix) - 1) != 0) {
-        return 0;
-    }
-    id += sizeof(prefix) - 1;
-    length = strlen(id);
-    if (!length || length > 64 - sizeof(prefix) + 1) {
-        return 0;
-    }
-    for (size_t i = 0; i < length; ++i) {
-        if (!((id[i] >= 'a' && id[i] <= 'z') || (id[i] >= '0' && id[i] <= '9') || id[i] == '-')) {
-            return 0;
-        }
-    }
-    return 1;
+    static const char allowed[] = "abcdefghijklmnopqrstuvwxyz0123456789._-";
+    size_t length = strlen(id);
+
+    return length && length <= 64 && strspn(id, allowed) == length && strspn(id, ".") != length;
 }
 
 int main(int argc, char **argv)

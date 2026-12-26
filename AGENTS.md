@@ -133,7 +133,8 @@ A vendor app is never part of an image: the user installs it with
 `albox-install`. The apps that ship in an image are first-party apps, and only
 they have ids like `com.albox.app.<name>`. A vendor app uses the reverse domain
 name of its vendor, for example `org.freedesktop.kmscube`. The tools do not
-enforce this.
+enforce this. Images contain no test apps: use an installed vendor app such as
+kmscube, as the graphics smoke does.
 
 The recipe is named after the app id and packages only `/opt/apps/<id>`: the
 program (a binary, not a script) and an `app.toml` with exactly `id`, `name`,

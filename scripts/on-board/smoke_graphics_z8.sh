@@ -13,14 +13,15 @@ CHORD_WAIT_S=${CHORD_WAIT_S:-120} CONFIRM_WAIT_S=${CONFIRM_WAIT_S:-120}
 STOP_WAIT_S=${STOP_WAIT_S:-5} INPUT_WAIT_S=${INPUT_WAIT_S:-20} UINPUT_READY_WAIT_S=${UINPUT_READY_WAIT_S:-8}
 PROBE_CALL_S=${PROBE_CALL_S:-5} ACTIVATE_WAIT_S=${ACTIVATE_WAIT_S:-$FIXTURE_UP_S}
 RUN_ROOT=${RUN_ROOT:-/run} BIN_DIR=${BIN_DIR:-/usr/bin} ETC_DIR=${ETC_DIR:-/etc}
-LAUNCHER_ID=com.albox.app.launcher ALPHA_ID=com.albox.app.alpha-test SECOND_ID=com.albox.app.second-test
+# The test app is a vendor app: install it with albox-install before the run.
+LAUNCHER_ID=com.albox.app.launcher APP_ID=org.freedesktop.kmscube
 LAUNCHER_PATH=${LAUNCHER_PATH:-/usr/apps/$LAUNCHER_ID/albox-launcher}
 FIXTURE_PATH=${FIXTURE_PATH:-$LAUNCHER_PATH}
-ALPHA_PATH=${ALPHA_PATH:-/usr/apps/$ALPHA_ID/alpha-test}
-SECOND_PATH=${SECOND_PATH:-/usr/apps/$SECOND_ID/second-test}
 APPS_ROOT=${APPS_ROOT:-/usr/apps}
-VENDOR_APPS=${VENDOR_APPS:-/opt/apps} VENDOR_APPS_HIDDEN=0
-FIXTURE_DIR=${FIXTURE_DIR:-$APPS_ROOT/$ALPHA_ID}
+VENDOR_APPS=${VENDOR_APPS:-/opt/apps} VENDOR_APPS_COVERED=0
+APP_PATH=${APP_PATH:-$VENDOR_APPS/$APP_ID/kmscube}
+INSTALLED_TABLE=${INSTALLED_TABLE:-/mnt/data/albox-install/spawn.table}
+FIXTURE_DIR=${FIXTURE_DIR:-$APPS_ROOT/$LAUNCHER_ID}
 WRAPPER_PATH=${WRAPPER_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-wrapper}
 PROBE_PATH=${PROBE_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-probe}
 INPUT_PATH=${INPUT_PATH:-$APPS_ROOT/$LAUNCHER_ID/launcher-smoke-input}
@@ -86,15 +87,15 @@ etc_albox_clean(){
 }
 preflight(){
  [ "$(user_id)" = 0 ] || fail 'run as root'
- for p in albox-compositor albox-dispatcher albox-launcher albox-launcher-smoke-apps albox-launcher-smoke-tools albox-session-init albox-registry albox-ipc-broker seatd; do
+ for p in albox-compositor albox-dispatcher albox-launcher albox-launcher-smoke-tools albox-session-init albox-registry albox-ipc-broker seatd; do
   opkg status "$p" 2>/dev/null | grep -q '^Status: install ok installed$' || fail "package not installed: $p"
  done
  [ -x "$BIN_DIR/albox-compositor" ] && [ -x "$BIN_DIR/albox-dispatcher" ] && [ -x "$BIN_DIR/albox-registry" ] && [ -x "$BIN_DIR/albox-ipc-broker" ] && [ -x "$BIN_DIR/alboxregctl" ] && [ -x "$BIN_DIR/fcntl-lock" ] || fail 'missing compositor, dispatcher, registry, broker, cli, or lock helper'
  [ -x "$WRAPPER_PATH" ] && [ -x "$PROBE_PATH" ] && [ -x "$INPUT_PATH" ] || fail 'smoke helper executable missing'
  [ -r "$ETC_DIR/albox-preference/system.toml" ] && [ -r "$ETC_DIR/albox-preference/compositor.toml" ] && [ ! -e "$ETC_DIR/albox-preference/ui.toml" ] && [ ! -e "$ETC_DIR/albox-preference/session.toml" ] || fail 'preference declarations missing'
  grep -qxF 'default = "com.albox.app.launcher"' "$ETC_DIR/albox-preference/system.toml" || fail 'system launcher preference mismatch'
- check_app_bundle "$ALPHA_ID" "$ALPHA_PATH" "$APPS_ROOT/$ALPHA_ID"
- check_app_bundle "$SECOND_ID" "$SECOND_PATH" "$APPS_ROOT/$SECOND_ID"
+ [ -d "$VENDOR_APPS/$APP_ID" ] || fail "$APP_ID is not installed: run albox-install install <ipk> first"
+ check_app_bundle "$APP_ID" "$APP_PATH" "$VENDOR_APPS/$APP_ID"
  check_app_bundle "$LAUNCHER_ID" "$LAUNCHER_PATH" "$APPS_ROOT/$LAUNCHER_ID" 0
  for identity in com.albox.system.dispatcher com.albox.system.registry com.albox.system.alboxregctl; do [ -r "$ETC_DIR/albox-ipc-broker/identity.d/$identity.toml" ] || fail "identity missing: $identity"; done
  etc_albox_clean || fail 'legacy /etc/albox exists'
@@ -102,14 +103,13 @@ preflight(){
  [ "$(user_uid albox)" = 1500 ] && [ "$(user_uid albox-sys)" = 1501 ] || fail 'session user uid mismatch'
  table=$ETC_DIR/albox-dispatch/spawn.table
  [ "$(grep -cxF "$(printf '%s\t%s' "$LAUNCHER_ID" "$LAUNCHER_PATH")" "$table")" = 1 ] || fail 'spawn.table launcher entry missing'
- [ "$(grep -cxF "$(printf '%s\t%s' "$ALPHA_ID" "$ALPHA_PATH")" "$table")" = 1 ] || fail 'spawn.table alpha entry missing'
- [ "$(grep -cxF "$(printf '%s\t%s' "$SECOND_ID" "$SECOND_PATH")" "$table")" = 1 ] || fail 'spawn.table second entry missing'
+ [ "$(grep -cxF "$(printf '%s\t%s' "$APP_ID" "$APP_PATH")" "$INSTALLED_TABLE")" = 1 ] || fail 'installed spawn.table app entry missing'
  ! grep -qF "$WRAPPER_PATH" "$table" || fail 'smoke observer in production spawn.table'
  [ -r "$ETC_DIR/albox-compositor/compositor-session.toml" ] || fail 'session compositor config missing'
  # Every session service needs the broker, so this covers all of them.
  [ ! -e "$RUN_ROOT/openrc/started/albox-ipc-broker" ] || fail 'session services are started; refuse to race OpenRC'
  [ -z "$(fixture_pids)" ] || fail 'launcher already running'
- [ -z "$(app_pids "$SECOND_PATH")" ] || fail 'second test app already running'
+ [ -z "$(app_pids "$APP_PATH")" ] || fail 'test app already running'
  for p in albox-compositor albox-dispatcher albox-ipc-broker albox-registry albox-spawn simple-graphics-controller; do pidof "$p" >/dev/null 2>&1 && fail "already running: $p"; done
  for p in albox albox-compositor albox-dispatcher albox-spawn; do [ ! -e "$RUN_ROOT/$p" ] || fail "runtime path already exists: $RUN_ROOT/$p"; done
  for root in $PLANT_ROOTS; do
@@ -429,11 +429,12 @@ check_dispatcher_tiles_and_launch(){
  launcher_off=$(log_offset "$LAUNCHER_LOG") dispatcher_off=$(log_offset "$RUN_DIR/dispatcher.log") compositor_off=$(log_offset "$RUN_DIR/compositor.log")
  probe_dispatcher "$RUN_DIR/dispatcher-list" list
  ids=$(grep -o '"id":"[^"]*"' "$RUN_DIR/dispatcher-list" | cut -d'"' -f4 | LC_ALL=C sort | tr '\n' ' ')
- expected=$(printf '%s\n' "$LAUNCHER_ID" "$ALPHA_ID" "$SECOND_ID" | LC_ALL=C sort | tr '\n' ' ')
+ expected=$(printf '%s\n' "$LAUNCHER_ID" "$APP_ID" | LC_ALL=C sort | tr '\n' ' ')
  [ "$ids" = "$expected" ] || fail "dispatcher list ids mismatch: $ids"
  note "DISPATCHER_APP_LIST $ids"
  probe_dispatcher "$RUN_DIR/dispatcher-snapshot" snapshot
  grep -qF "\"$LAUNCHER_ID\"" "$RUN_DIR/dispatcher-snapshot" || fail 'dispatcher snapshot has no launcher'
+ [ -z "$(app_pids "$APP_PATH")" ] || fail 'test app started without input'
  if uinput_present; then
   dev_line=$(wait_line_after "$RUN_DIR/compositor.log" 0 "^BOARD_INPUT_DEVICE_ADDED name=\"albox-smoke-keys\" sysname=$UINPUT_DEV keyboard=true$") || { dump_input_diagnostics; fail 'uinput device not discovered by compositor'; }
   note "$dev_line"
@@ -443,7 +444,7 @@ check_dispatcher_tiles_and_launch(){
   note "$in_right"
   comp_right=$(wait_line_after "$RUN_DIR/compositor.log" "$comp_right_off" '^BOARD_INPUT_KEY .* evdev=106 ') || { dump_input_diagnostics; fail 'compositor did not receive RIGHT key'; }
   note "$comp_right"
-  selected=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_TILE_SELECTED id=$SECOND_ID$") || { dump_input_diagnostics; fail 'second tile selection missing'; }
+  selected=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_TILE_SELECTED id=$APP_ID$") || { dump_input_diagnostics; fail 'test app tile selection missing'; }
   note "$selected"
   comp_enter_off=$(log_offset "$RUN_DIR/compositor.log")
   send_uinput_step 2-enter
@@ -451,57 +452,56 @@ check_dispatcher_tiles_and_launch(){
   note "$in_enter"
   comp_enter=$(wait_line_after "$RUN_DIR/compositor.log" "$comp_enter_off" '^BOARD_INPUT_KEY .* evdev=28 ') || { dump_input_diagnostics; fail 'compositor did not receive ENTER key'; }
   note "$comp_enter"
-  request=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_DISPATCH_REQUEST op=launch id=$SECOND_ID$") || { dump_input_diagnostics; fail 'launcher dispatch request missing'; }
+  request=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_DISPATCH_REQUEST op=launch id=$APP_ID$") || { dump_input_diagnostics; fail 'launcher dispatch request missing'; }
   note "$request"
   selected_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$selected" | head -n1); request_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$request" | head -n1)
   [ -n "$selected_line" ] && [ -n "$request_line" ] && [ "${selected_line%%:*}" -lt "${request_line%%:*}" ] || { dump_input_diagnostics; fail 'tile selection did not precede dispatch request'; }
   stop_uinput_helper
  else
   send_board_input
-  selected=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_TILE_SELECTED id=$SECOND_ID$") || { dump_input_diagnostics; fail 'second tile selection missing'; }
-  request=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_DISPATCH_REQUEST op=launch id=$SECOND_ID$") || { dump_input_diagnostics; fail 'launcher dispatch request missing'; }
+  selected=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_TILE_SELECTED id=$APP_ID$") || { dump_input_diagnostics; fail 'test app tile selection missing'; }
+  request=$(wait_line_after "$LAUNCHER_LOG" "$launcher_off" "^LAUNCHER_DISPATCH_REQUEST op=launch id=$APP_ID$") || { dump_input_diagnostics; fail 'launcher dispatch request missing'; }
   selected_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$selected" | head -n1); request_line=$(lines_after "$LAUNCHER_LOG" "$launcher_off" | grep -nxF "$request" | head -n1)
   [ -n "$selected_line" ] && [ -n "$request_line" ] && [ "${selected_line%%:*}" -lt "${request_line%%:*}" ] || { dump_input_diagnostics; fail 'tile selection did not precede dispatch request'; }
   note "$selected"
   note "$request"
  fi
- disp_launch=$(wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=$LAUNCHER_ID op=launch id=$SECOND_ID result=ok$") || { dump_input_diagnostics; fail 'dispatcher did not accept launcher launch'; }
+ disp_launch=$(wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=$LAUNCHER_ID op=launch id=$APP_ID result=ok$") || { dump_input_diagnostics; fail 'dispatcher did not accept launcher launch'; }
  note "$disp_launch"
- p=$(wait_app_pid "$SECOND_PATH") || { dump_input_diagnostics; fail 'second test app did not start'; }
- [ "$(printf '%s\n' "$p" | wc -l)" = 1 ] || { dump_input_diagnostics; fail 'second test app count is not one'; }
- SECOND_PID=$p
- st=$(proc_status "$SECOND_PID"); printf '%s\n' "$st" | grep -q '^Uid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || { dump_input_diagnostics; fail 'second app uid mismatch'; }
- exe=$(exe_of "$SECOND_PID"); [ -n "$exe" ] && [ "$(stat -Lc '%d:%i' "$exe")" = "$(stat -Lc '%d:%i' "$SECOND_PATH")" ] || { dump_input_diagnostics; fail 'second app /proc exe mismatch'; }
- [ -z "$(app_pids "$ALPHA_PATH")" ] || { dump_input_diagnostics; fail 'alpha test app started without input'; }
+ p=$(wait_app_pid "$APP_PATH") || { dump_input_diagnostics; fail 'test app did not start'; }
+ [ "$(printf '%s\n' "$p" | wc -l)" = 1 ] || { dump_input_diagnostics; fail 'test app count is not one'; }
+ APP_PID=$p
+ st=$(proc_status "$APP_PID"); printf '%s\n' "$st" | grep -q '^Uid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || { dump_input_diagnostics; fail 'test app uid mismatch'; }
+ exe=$(exe_of "$APP_PID"); [ -n "$exe" ] && [ "$(stat -Lc '%d:%i' "$exe")" = "$(stat -Lc '%d:%i' "$APP_PATH")" ] || { dump_input_diagnostics; fail 'test app /proc exe mismatch'; }
  # Before our own activate: the launch alone has to bring the app to the front.
- comp_focus=$(wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_FOCUS.*label=$SECOND_ID") || { dump_input_diagnostics; fail 'compositor focus for second app missing'; }
+ comp_focus=$(wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_FOCUS.*label=$APP_ID") || { dump_input_diagnostics; fail 'compositor focus for test app missing'; }
  note "$comp_focus"
- comp_pres=$(wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_PRESENTED.*label=$SECOND_ID") || { dump_input_diagnostics; fail 'compositor presentation for second app missing'; }
+ comp_pres=$(wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_PRESENTED.*label=$APP_ID") || { dump_input_diagnostics; fail 'compositor presentation for test app missing'; }
  note "$comp_pres"
  deadline=$(( $(now_ms) + ACTIVATE_WAIT_S*1000 ))
  while :; do
   now=$(now_ms)
-  if [ "$now" -ge "$deadline" ]; then dump_input_diagnostics; fail "dispatcher activate timed out: $SECOND_ID"; fi
+  if [ "$now" -ge "$deadline" ]; then dump_input_diagnostics; fail "dispatcher activate timed out: $APP_ID"; fi
   call_end=$(( now + PROBE_CALL_S*1000 ))
   [ "$call_end" -le "$deadline" ] || call_end=$deadline
-  rc=0; run_probe_bounded "$RUN_DIR/activate-reply" "$RUN_DIR/activate-err" "$call_end" "$PROBE_PATH" activate "$SECOND_ID" || rc=$?
-  if [ "$rc" = 124 ]; then dump_input_diagnostics; fail "dispatcher probe timed out: activate $SECOND_ID"; fi
+  rc=0; run_probe_bounded "$RUN_DIR/activate-reply" "$RUN_DIR/activate-err" "$call_end" "$PROBE_PATH" activate "$APP_ID" || rc=$?
+  if [ "$rc" = 124 ]; then dump_input_diagnostics; fail "dispatcher probe timed out: activate $APP_ID"; fi
   if [ "$rc" = 0 ]; then break; fi
   if grep -qF '"message":"app_unavailable"' "$RUN_DIR/activate-err"; then
    sleep .1
    continue
   fi
-  dump_input_diagnostics; fail "dispatcher probe failed: activate $SECOND_ID"
+  dump_input_diagnostics; fail "dispatcher probe failed: activate $APP_ID"
  done
  grep -qF '"kind":"reply"' "$RUN_DIR/activate-reply" || { dump_input_diagnostics; fail 'dispatcher activate was refused'; }
- disp_act=$(wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=activate id=$SECOND_ID result=ok$") || { dump_input_diagnostics; fail 'dispatcher did not activate second app'; }
+ disp_act=$(wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=activate id=$APP_ID result=ok$") || { dump_input_diagnostics; fail 'dispatcher did not activate test app'; }
  note "$disp_act"
- probe_dispatcher "$RUN_DIR/stop-reply" stop "$SECOND_ID"
+ probe_dispatcher "$RUN_DIR/stop-reply" stop "$APP_ID"
  grep -qF '"kind":"reply"' "$RUN_DIR/stop-reply" || { dump_input_diagnostics; fail 'dispatcher stop was refused'; }
- wait_no_app "$SECOND_PATH" || { dump_input_diagnostics; fail 'second app survived dispatcher stop'; }
- disp_stop=$(wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=stop id=$SECOND_ID result=ok$") || { dump_input_diagnostics; fail 'dispatcher did not stop second app'; }
+ wait_no_app "$APP_PATH" || { dump_input_diagnostics; fail 'test app survived dispatcher stop'; }
+ disp_stop=$(wait_line_after "$RUN_DIR/dispatcher.log" "$dispatcher_off" "^DISPATCHER_REQUEST from=root op=stop id=$APP_ID result=ok$") || { dump_input_diagnostics; fail 'dispatcher did not stop test app'; }
  note "$disp_stop"
- report 'APP_STOP_ACTIVATE PASS'; report 'LAUNCHER_DISPATCHER_ONLY PASS'; report 'SECOND_APP_TILE PASS'
+ report 'APP_STOP_ACTIVATE PASS'; report 'LAUNCHER_DISPATCHER_ONLY PASS'; report 'VENDOR_APP_TILE PASS'
 }
 stop_dispatcher_clean(){
  stop_daemon dispatcher TERM "$STOP_WAIT_S"
@@ -808,26 +808,29 @@ check_clean_stop(){
  stop_daemon spawn TERM "$STOP_WAIT_S"; [ ! -e "$SPAWN" ] || fail 'spawn socket left after stop'
  kill_daemon registry; kill_daemon broker; kill_daemon seatd; note 'CLEAN_STOP PASS'
 }
-# The checks expect only the apps of the image, so cover the installed vendor apps.
-hide_vendor_apps(){
- [ -d "$VENDOR_APPS" ] || return 0
- mkdir "$RUN_DIR/no-vendor-apps" && mount --bind "$RUN_DIR/no-vendor-apps" "$VENDOR_APPS" || fail "cannot cover $VENDOR_APPS"
- VENDOR_APPS_HIDDEN=1
+# The checks expect the launcher and the test app only, so cover the installed
+# vendor apps with a copy of the test app. A copy, so that no cleanup can reach
+# the installed one.
+cover_vendor_apps(){
+ cover=$RUN_DIR/vendor-apps
+ mkdir -m 0755 "$cover" && cp -a "$VENDOR_APPS/$APP_ID" "$cover/" || fail 'cannot copy the test app'
+ mount --bind "$cover" "$VENDOR_APPS" || fail "cannot cover $VENDOR_APPS"
+ VENDOR_APPS_COVERED=1
 }
 cleanup(){
  status=$?; trap - EXIT INT TERM
  if [ -n "${LOCK_PID:-}" ]; then kill_daemon "$LOCK_PID"; fi
  for n in input probe probe_app probe_root dispatcher registry broker compositor spawn seatd; do kill_daemon "$n"; done
-  if [ "$STACK_STARTED" = 1 ]; then for p in $(fixture_pids) $(app_pids "$SECOND_PATH") $(app_pids "$ALPHA_PATH") $(plant_pids); do kill_daemon "$p"; done; fi
+  if [ "$STACK_STARTED" = 1 ]; then for p in $(fixture_pids) $(app_pids "$APP_PATH") $(plant_pids); do kill_daemon "$p"; done; fi
  remove_plants || :
- if [ "$VENDOR_APPS_HIDDEN" = 1 ]; then umount "$VENDOR_APPS" || note "cleanup: cannot uncover $VENDOR_APPS"; fi
+ if [ "$VENDOR_APPS_COVERED" = 1 ]; then umount "$VENDOR_APPS" || note "cleanup: cannot uncover $VENDOR_APPS"; fi
  if [ "$RUNTIME_CREATED" = 1 ]; then rm -rf "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher" "$RUN_ROOT/albox-spawn"; fi
  if [ "$RUN_DIR_CREATED" = 1 ]; then rm -rf "$RUN_DIR"; fi
  if [ "$SEATD_STOCK_WAS_RUNNING" = 1 ]; then note 'cleanup: restoring stock seatd'; stock_seatd start >/dev/null 2>&1 || :; fi
  exit "$status"
 }
 run_phases(){
- check_build; preflight; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; hide_vendor_apps; : > "$DETAILS"; detail "SEATD_STOCK_WAS_RUNNING=$SEATD_STOCK_WAS_RUNNING"
+ check_build; preflight; mkdir "$RUN_DIR" || fail 'cannot create run directory'; RUN_DIR_CREATED=1; chmod 0711 "$RUN_DIR"; cover_vendor_apps; : > "$DETAILS"; detail "SEATD_STOCK_WAS_RUNNING=$SEATD_STOCK_WAS_RUNNING"
  setup_runtime; start_stack; check_uids; check_sockets; check_public_socket_off; check_fixture_up "$CONTENT_START_OFFSET"
  check_dispatcher_tiles_and_launch; restore_normal
  check_label_deny; check_spawn_kill_on_disconnect; check_backoff; check_registry_persistence; check_no_start_cycle; check_no_fallback; check_manifest_only; restore_normal; check_broker_down; check_registry_down; check_compositor_exit
