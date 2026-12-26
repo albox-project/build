@@ -6,7 +6,7 @@ ALBOX_BOOT_PROFILE = "dev"
 # The board chooses it, and its WKS_FILE follows ALBOX_ROOTFS_FSTYPE.
 ALBOX_ROOTFS_FSTYPE = "${ALBOX_GRAPHICS_ROOTFS_FSTYPE}"
 
-IMAGE_INSTALL:append = " seatd wayland wayland-utils libinput libdrm libgbm mesa-megadriver libegl-mesa libgles2-mesa libxkbcommon xkeyboard-config ir-keytable ttf-dejavu-sans albox-dispatcher albox-compositor albox-launcher albox-launcher-smoke-apps albox-launcher-smoke-tools albox-session-init albox-registry albox-install albox-syslog albox-clock"
+IMAGE_INSTALL:append = " seatd wayland wayland-utils libinput libdrm libgbm mesa-megadriver libegl-mesa libgles2-mesa libxkbcommon xkeyboard-config ir-keytable ttf-dejavu-sans albox-dispatcher albox-compositor albox-launcher albox-launcher-smoke-tools albox-session-init albox-registry albox-install albox-syslog albox-clock"
 # Bluetooth remotes and keyboards.
 IMAGE_INSTALL:append = "${@' bluez5' if d.getVar('ALBOX_BLUETOOTH_SUPPORTED') == '1' else ''}"
 inherit albox-spawn-table

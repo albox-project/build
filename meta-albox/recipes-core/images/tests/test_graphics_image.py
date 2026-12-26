@@ -28,20 +28,19 @@ def test_graphics_image_composition():
 	assert "albox-" + "man" + "aged-init" not in text
 	assert "inherit albox-spawn-table" in text
 	assert "albox-launcher-sgc" not in text
-	assert "albox-launcher-fixture" not in text
 	assert "fake-registry" not in text
 	print("NO_OLD_LAUNCHER_IN_GRAPHICS PASS")
 
 
-def test_graphics_image_installs_smoke_apps_and_tools():
+def test_graphics_image_installs_smoke_tools_but_no_test_apps():
 	line = next(line for line in IMAGE.read_text().splitlines()
 	            if line.startswith("IMAGE_INSTALL:append"))
 	packages = line.split('"')[1].split()
-	for package in ("albox-launcher", "albox-launcher-smoke-apps", "albox-launcher-smoke-tools"):
+	for package in ("albox-launcher", "albox-launcher-smoke-tools"):
 		assert package in packages
-	assert "albox-launcher-fixture" not in packages
+	assert "albox-launcher-smoke-apps" not in packages
 	assert "squashfs" not in packages and "ext4" not in packages
-	print("SMOKE_APPS_IN_GRAPHICS PASS")
+	print("SMOKE_TOOLS_IN_GRAPHICS PASS")
 
 def graphics_script():
 	text = IMAGE.read_text()
@@ -231,11 +230,8 @@ def test_registry_only_in_graphics_and_build_time_check():
     for other in (ESSENTIAL, SIMPLE):
         assert "albox-registry" not in other.read_text()
     registry = ROOT / "meta-albox/recipes-albox/albox-registry"
-    fixture = ROOT / "meta-albox/recipes-albox/albox-launcher-fixture"
     assert not (registry / "files/ui.toml").exists()
-    assert not (fixture / "files/session.toml").exists()
     assert "ui.toml" not in next(registry.glob("*.bb")).read_text()
-    assert "session.toml" not in next(fixture.glob("*.bb")).read_text()
     compositor = COMPOSITOR.read_text()
     assert "file://compositor-preference.toml" in compositor
     assert "${D}${sysconfdir}/albox-preference/compositor.toml" in compositor
@@ -471,7 +467,6 @@ def test_simple_graphics_launcher_startup_remains_separate():
     assert "${S}/data/tiles.toml" in common
     assert 'OPENRC_SERVICES:${PN} = "albox-launcher"' in sgc
     assert "albox-launcher-sgc" in (ROOT / "meta-albox/recipes-core/images/albox-image-simple-graphics-common.inc").read_text()
-    assert "albox-launcher-fixture" not in IMAGE.read_text()
 
 
 def sgc_check_script():

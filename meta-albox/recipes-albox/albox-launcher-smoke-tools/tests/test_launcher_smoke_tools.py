@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import sys
 import textwrap
-import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,7 +13,7 @@ import pytest
 
 LAYER = Path(__file__).resolve().parents[3]
 RECIPE_DIR = Path(__file__).resolve().parents[1]
-RECIPE = RECIPE_DIR / "albox-launcher-fixture_0.1.0.bb"
+RECIPE = RECIPE_DIR / "albox-launcher-smoke-tools_0.1.0.bb"
 GENERATOR = LAYER / "files/generate-spawn-table.py"
 SPAWN_CLASS = LAYER / "classes/albox-spawn-table.bbclass"
 
@@ -27,38 +26,30 @@ def write_app(apps: Path, dirname: str, app_id: str, command: str) -> None:
     )
 
 
-def test_pinned_dispatcher_revision() -> None:
-    text = RECIPE.read_text()
-    assert 'SRCREV = "ad4e12b900b1416c780b9c7c45aad6b3b8812bf9"' in text
-    assert "file://session.toml" not in text
-    assert not (RECIPE_DIR / "files/session.toml").exists()
-    assert "/usr/apps/com.albox.app.launcher-fixture" in text
-
-
 def test_spawn_table_matches_spawn_core_format(tmp_path: Path) -> None:
     apps = tmp_path / "usr/apps"
-    write_app(apps, "com.albox.app.launcher-fixture", "com.albox.app.launcher-fixture", "/usr/apps/com.albox.app.launcher-fixture/run --demo")
-    write_app(apps, "com.albox.app.alpha-app", "com.albox.app.alpha-app", "/usr/apps/com.albox.app.alpha-app/start arg")
+    write_app(apps, "com.albox.app.settings", "com.albox.app.settings", "/usr/apps/com.albox.app.settings/run --demo")
+    write_app(apps, "com.albox.app.player", "com.albox.app.player", "/usr/apps/com.albox.app.player/start arg")
     output = tmp_path / "etc/albox-dispatch/spawn.table"
     result = subprocess.run(
         [sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
     assert output.read_text() == (
-        "com.albox.app.alpha-app\t/usr/apps/com.albox.app.alpha-app/start\targ\n"
-        "com.albox.app.launcher-fixture\t/usr/apps/com.albox.app.launcher-fixture/run\t--demo\n"
+        "com.albox.app.player\t/usr/apps/com.albox.app.player/start\targ\n"
+        "com.albox.app.settings\t/usr/apps/com.albox.app.settings/run\t--demo\n"
     )
     assert output.stat().st_mode & 0o777 == 0o644
 
-    (apps / "com.albox.app.launcher-fixture/app.toml").write_text(
+    (apps / "com.albox.app.settings/app.toml").write_text(
         'id = "different-id"\nname = "Mismatch"\n'
-        'command = "/usr/apps/com.albox.app.launcher-fixture/run"\n'
+        'command = "/usr/apps/com.albox.app.settings/run"\n'
     )
     failed = subprocess.run(
         [sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True
     )
     assert failed.returncode != 0
-    assert "must match directory com.albox.app.launcher-fixture" in failed.stderr
+    assert "must match directory com.albox.app.settings" in failed.stderr
     print("SPAWN_TABLE_MATCH PASS")
 
 
@@ -93,13 +84,13 @@ def run_rootfs_task(image_root: Path, *, fatal_on_error: bool = True) -> None:
 
 def test_rootfs_class_generates_aggregate_table(tmp_path: Path) -> None:
     apps = tmp_path / "image/usr/apps"
-    write_app(apps, "com.albox.app.launcher-fixture", "com.albox.app.launcher-fixture", "/usr/apps/com.albox.app.launcher-fixture/run")
-    write_app(apps, "com.albox.app.alpha-app", "com.albox.app.alpha-app", "/usr/apps/com.albox.app.alpha-app/start")
+    write_app(apps, "com.albox.app.settings", "com.albox.app.settings", "/usr/apps/com.albox.app.settings/run")
+    write_app(apps, "com.albox.app.player", "com.albox.app.player", "/usr/apps/com.albox.app.player/start")
     run_rootfs_task(tmp_path / "image")
     table = tmp_path / "image/etc/albox-dispatch/spawn.table"
     assert table.read_text() == (
-        "com.albox.app.alpha-app\t/usr/apps/com.albox.app.alpha-app/start\n"
-        "com.albox.app.launcher-fixture\t/usr/apps/com.albox.app.launcher-fixture/run\n"
+        "com.albox.app.player\t/usr/apps/com.albox.app.player/start\n"
+        "com.albox.app.settings\t/usr/apps/com.albox.app.settings/run\n"
     )
     assert table.stat().st_mode & 0o777 == 0o644
     print("ROOTFS_SPAWN_TABLE_MULTI_APP PASS")
@@ -116,12 +107,12 @@ def test_rootfs_class_writes_empty_table_without_apps_dir(tmp_path: Path) -> Non
 
 def test_rootfs_class_fails_on_mismatched_app_id(tmp_path: Path) -> None:
     apps = tmp_path / "image/usr/apps"
-    write_app(apps, "com.albox.app.alpha-app", "wrong-id", "/usr/apps/com.albox.app.alpha-app/start")
-    with pytest.raises(FatalError, match="must match directory com.albox.app.alpha-app"):
+    write_app(apps, "com.albox.app.player", "wrong-id", "/usr/apps/com.albox.app.player/start")
+    with pytest.raises(FatalError, match="must match directory com.albox.app.player"):
         run_rootfs_task(tmp_path / "image")
 
 
-def test_recipe_and_class_wiring_and_no_old_launcher() -> None:
+def test_recipe_and_class_wiring() -> None:
     recipe = RECIPE.read_text()
     spawn_class = SPAWN_CLASS.read_text()
     assert "/etc/albox-dispatch/spawn.table" not in recipe
@@ -129,60 +120,9 @@ def test_recipe_and_class_wiring_and_no_old_launcher() -> None:
     assert "etc/" + "albox/spawn.table" not in spawn_class
     assert "ROOTFS_POSTPROCESS_COMMAND:append" in spawn_class
     assert "do_rootfs[file-checksums]" in spawn_class
-    all_files = [path for path in RECIPE_DIR.rglob("*") if path.is_file()]
-    relative_names = [path.relative_to(RECIPE_DIR).as_posix() for path in all_files]
-    assert not any("albox-launcher-sgc" in name for name in relative_names)
-    assert not any(Path(name).name in {"albox-launcher", "launcher"} for name in relative_names)
-    print("FIXTURE_NOT_OLD_LAUNCHER PASS")
-
-
-def parse_dispatcher_manifest(text: str) -> dict[str, object]:
-    """Strictly model catalog.rs AppManifest with serde(deny_unknown_fields)."""
-    manifest = tomllib.loads(text)
-    allowed = {"id", "name", "icon", "command", "preferences"}
-    unknown = set(manifest) - allowed
-    if unknown:
-        field = sorted(unknown)[0]
-        raise ValueError(f"unknown field `{field}`")
-    required = {"id", "name", "icon", "command"}
-    missing = required - set(manifest)
-    if missing:
-        raise ValueError(f"missing field `{sorted(missing)[0]}`")
-    for field in required:
-        if not isinstance(manifest[field], str):
-            raise ValueError(f"field `{field}` must be a string")
-    if "preferences" in manifest and not isinstance(manifest["preferences"], dict):
-        raise ValueError("field `preferences` must be a table")
-    return manifest
-
-
-def test_shipped_manifest_matches_dispatcher_schema() -> None:
-    manifest_path = RECIPE_DIR / "files/app.toml"
-    manifest = parse_dispatcher_manifest(manifest_path.read_text())
-    assert {"id", "name", "icon", "command"} <= set(manifest)
-    # Match AppManifest's serde(deny_unknown_fields) schema; TOML accepts the
-    # same primitive/container values represented by this manifest.
-    assert isinstance(manifest["id"], str)
-    assert manifest["id"] == "com.albox.app.launcher-fixture"
-    assert isinstance(manifest["name"], str)
-    assert isinstance(manifest["icon"], str)
-    assert isinstance(manifest["command"], str)
-    if "preferences" in manifest:
-        assert isinstance(manifest["preferences"], dict)
-
-    # AppManifest uses deny_unknown_fields; this is the exact rejection that
-    # broke the shipped fixture before the version field was removed.
-    rejected = manifest_path.read_text() + '\nversion = "0.1.0"\n'
-    with pytest.raises(ValueError, match="unknown field `version`"):
-        parse_dispatcher_manifest(rejected)
-    print("FIXTURE_MANIFEST_SCHEMA PASS")
-
-
 def test_spawn_generator_combined_graphics_layout(tmp_path: Path) -> None:
     apps = tmp_path / "usr/apps"
     write_app(apps, "com.albox.app.launcher", "com.albox.app.launcher", "/usr/apps/com.albox.app.launcher/albox-launcher")
-    write_app(apps, "com.albox.app.alpha-test", "com.albox.app.alpha-test", "/usr/apps/com.albox.app.alpha-test/alpha-test")
-    write_app(apps, "com.albox.app.second-test", "com.albox.app.second-test", "/usr/apps/com.albox.app.second-test/second-test")
     launcher_dir = apps / "com.albox.app.launcher"
     for helper in ("launcher-smoke-wrapper", "launcher-smoke-probe", "launcher-smoke-input"):
         (launcher_dir / helper).write_text("")
@@ -191,20 +131,18 @@ def test_spawn_generator_combined_graphics_layout(tmp_path: Path) -> None:
     result = subprocess.run([sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert output.read_text() == (
-        "com.albox.app.alpha-test\t/usr/apps/com.albox.app.alpha-test/alpha-test\n"
         "com.albox.app.launcher\t/usr/apps/com.albox.app.launcher/albox-launcher\n"
-        "com.albox.app.second-test\t/usr/apps/com.albox.app.second-test/second-test\n"
     )
-    bad = apps / "com.albox.app.launcher-fixture/.debug"
+    bad = apps / "com.albox.app.settings/.debug"
     bad.mkdir(parents=True)
-    (bad / "launcher-fixture").write_text("")
+    (bad / "settings").write_text("")
     failed = subprocess.run([sys.executable, str(GENERATOR), str(apps), str(output)], capture_output=True, text=True)
     assert failed.returncode != 0
 
 
 def test_spawn_generator_rejects_legacy_and_malformed_ids(tmp_path: Path) -> None:
     apps = tmp_path / "apps"
-    for invalid in ("launcher-fixture", "com.albox.app.bad_name", "com.albox.app.", "com.albox.app.UPPER"):
+    for invalid in ("settings", "com.albox.app.bad_name", "com.albox.app.", "com.albox.app.UPPER"):
         app = apps / invalid
         app.mkdir(parents=True)
         (app / "app.toml").write_text(f'id = "{invalid}"\ncommand = "/usr/apps/{invalid}/run"\n')
@@ -214,35 +152,23 @@ def test_spawn_generator_rejects_legacy_and_malformed_ids(tmp_path: Path) -> Non
         app.rmdir()
 
 
-def test_smoke_apps_and_helpers_are_packaged() -> None:
+def test_smoke_tools_are_packaged_without_test_apps() -> None:
     recipe = RECIPE.read_text()
     wrapper = (RECIPE_DIR / "files/launcher-smoke-wrapper.c").read_text()
-    image = (LAYER / "recipes-core/images/albox-image-graphics.bb").read_text()
     assert 'PACKAGE_DEBUG_SPLIT_STYLE = "debug-file-directory"' in recipe
     assert '#define ALBOX_LAUNCHER_PATH "/usr/apps/com.albox.app.launcher/albox-launcher"' in wrapper
-    for name in ("alpha-test.toml", "second-test.toml", "launcher-smoke-wrapper.c",
-                 "launcher-smoke-probe.c", "launcher-smoke-input.c"):
+    for name in ("launcher-smoke-wrapper.c", "launcher-smoke-probe.c", "launcher-smoke-input.c"):
         assert f"file://{name}" in recipe
-    assert "albox-launcher-smoke-apps albox-launcher-smoke-tools" in image
-    assert "albox-launcher-fixture" not in image
-    for package in ("albox-launcher-smoke-apps", "albox-launcher-smoke-tools"):
-        assert f"PACKAGES =+ " in recipe and package in recipe
-        assert f"FILES:{package} =" in recipe
-    for app_id, tool in (("com.albox.app.alpha-test", "alpha-test"), ("com.albox.app.second-test", "second-test")):
-        manifest = tomllib.loads((RECIPE_DIR / "files" / f"{tool}.toml").read_text())
-        assert manifest == {
-            "id": app_id,
-            "name": f"{tool.split('-')[0].title()} Test",
-            "icon": "icon.svg",
-            "command": f"/usr/apps/{app_id}/{tool}",
-        }
-    print("SMOKE_APPS_PACKAGED PASS")
+    # The one test app is a vendor app the user installs, so nothing here is an app.
+    assert "app.toml" not in recipe
+    assert not list((RECIPE_DIR / "files").glob("*.toml"))
+    print("SMOKE_TOOLS_PACKAGED PASS")
 
 
-def extract_do_compile_append() -> str:
+def extract_do_compile() -> str:
     recipe = RECIPE.read_text()
-    match = re.search(r"^do_compile:append\(\) \{\n(.*?)^\}", recipe, re.M | re.S)
-    assert match, "recipe must define do_compile:append()"
+    match = re.search(r"^do_compile\(\) \{\n(.*?)^\}", recipe, re.M | re.S)
+    assert match, "recipe must define do_compile()"
     return textwrap.dedent(match.group(1))
 
 
@@ -267,8 +193,8 @@ def run_helper_compile(
             "CFLAGS": (
                 "-O2 -g -fstack-protector-strong -D_FORTIFY_SOURCE=2 "
                 "-Wformat -Wformat-security -Werror=format-security "
-                f"-fdebug-prefix-map={builddir}=/usr/src/debug/albox-launcher-fixture/0.1.0 "
-                f"-fmacro-prefix-map={builddir}=/usr/src/debug/albox-launcher-fixture/0.1.0"
+                f"-fdebug-prefix-map={builddir}=/usr/src/debug/albox-launcher-smoke-tools/0.1.0 "
+                f"-fmacro-prefix-map={builddir}=/usr/src/debug/albox-launcher-smoke-tools/0.1.0"
             ),
             "LDFLAGS": "-Wl,-O1 -Wl,--hash-style=gnu -Wl,--as-needed -Wl,-z,relro,-z,now",
         }
@@ -290,7 +216,7 @@ def inspect_helper_elf(elf: Path) -> tuple[str, str, bytes]:
 
 def test_smoke_helper_compile_qa_flags_and_no_buildpaths(tmp_path: Path) -> None:
     assert "INSANE_SKIP" not in RECIPE.read_text()
-    body = extract_do_compile_append()
+    body = extract_do_compile()
     helpers = ("launcher-smoke-wrapper", "launcher-smoke-probe", "launcher-smoke-input")
 
     good_work = tmp_path / "good/work"
@@ -340,11 +266,8 @@ def test_smoke_helper_compile_qa_flags_and_no_buildpaths(tmp_path: Path) -> None
 def test_debug_capable_marker_packaging() -> None:
     recipe = RECIPE.read_text()
     assert "install -m 0644 /dev/null ${D}/etc/albox/debug-capable" in recipe
-    files_line = re.search(r"^FILES:albox-launcher-smoke-tools = \"(.*)\"$", recipe, re.M).group(1)
+    files_line = re.search(r"^FILES:\$\{PN\} = \"(.*)\"$", recipe, re.M).group(1)
     assert "/etc/albox/debug-capable" in files_line.split()
-    for package in ("FILES:${PN}", "FILES:albox-launcher-smoke-apps"):
-        line = re.search(rf"^{re.escape(package)} \+?= \"(.*)\"$", recipe, re.M).group(1)
-        assert "/etc/albox" not in line
     owners = [p for p in LAYER.rglob("*.bb") if "debug-capable" in p.read_text()]
     assert owners == [RECIPE]
     essential = LAYER / "recipes-core/images/albox-image-essential.bb"
@@ -355,7 +278,7 @@ def test_debug_capable_marker_packaging() -> None:
 
 def test_debug_keys_service_is_ready_before_the_compositor(tmp_path: Path) -> None:
     recipe = RECIPE.read_text()
-    assert 'OPENRC_SERVICES:albox-launcher-smoke-tools = "albox-debug-keys"' in recipe
+    assert 'OPENRC_SERVICES:${PN} = "albox-debug-keys"' in recipe
     keys = tmp_path / "albox-debug-keys"
     service = tmp_path / "albox-debug-keys.initd"
     source = (RECIPE_DIR / "files/albox-debug-keys.initd").read_text()
