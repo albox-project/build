@@ -379,7 +379,8 @@ def test_real_launcher_archive_and_install():
     assert 'crate://crates.io/albox-ipc/0.1.0' in crates
     assert manifest["id"] == "com.albox.app.launcher"
     assert manifest["command"] == "/usr/apps/com.albox.app.launcher/albox-launcher"
-    assert set(manifest) == {"id", "name", "icon", "command"}
+    assert set(manifest) == {"id", "name", "icon", "command", "env"}
+    assert manifest["env"] == {"WAYLAND_SOCKET": "3"}
     assert "mv ${D}${bindir}/albox-launcher ${D}/usr/apps/com.albox.app.launcher/albox-launcher" in recipe
     assert "rmdir ${D}${bindir} 2>/dev/null || true" in recipe
     assert "${WORKDIR}/app.toml ${D}/usr/apps/com.albox.app.launcher/app.toml" in recipe

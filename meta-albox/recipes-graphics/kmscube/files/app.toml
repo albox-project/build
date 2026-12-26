@@ -2,3 +2,10 @@ id = "org.freedesktop.kmscube"
 name = "kmscube"
 icon = "icon.svg"
 command = "/opt/apps/org.freedesktop.kmscube/kmscube"
+
+[env]
+WAYLAND_SOCKET = "3"
+# Mesa's performance overlay.
+GALLIUM_HUD = ".x20.y80fps,frametime,cpu"
+GALLIUM_HUD_SCALE = "2"
+GALLIUM_HUD_OPACITY = "90"

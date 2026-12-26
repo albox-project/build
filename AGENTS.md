@@ -138,9 +138,11 @@ kmscube, as the graphics smoke does.
 
 The recipe is named after the app id and packages only `/opt/apps/<id>`: the
 program (a binary, not a script) and an `app.toml` with `id`, `name`, `icon` and
-`command`. `command` is one path, without arguments. An optional `[env]` table
-of strings is added to the environment of the app; the values are literal, so
-write full paths below `/opt/apps/<id>`. Do not inherit
+`command`. `command` is one path, without arguments. Its `[env]` table
+of strings is the complete environment of the app: nothing else is set. A
+Wayland app needs `WAYLAND_SOCKET = "3"`, the fd that holds its socket. The
+values are literal, so write full paths below `/opt/apps/<id>`. Put variables
+there, not in the code of the app. Do not inherit
 `albox-app.bbclass`: it writes the older manifest, which the dispatcher refuses.
 
 Build the ipk with `bitbake <id>`, copy it to the box and run
@@ -158,8 +160,8 @@ The libraries of a vendor app:
   image.
 
 The stress tests `com.github.glmark2.glmark2`, `com.raylib.bunnymark` and
-`com.raylib.mandelbrot`, and kmscube, show a performance overlay. Each
-program sets `GALLIUM_HUD`, Mesa's overlay, itself.
+`com.raylib.mandelbrot`, and kmscube, show a performance overlay. It is
+Mesa's, and `GALLIUM_HUD` in `[env]` turns it on.
 
 ## Submodule workflow
 

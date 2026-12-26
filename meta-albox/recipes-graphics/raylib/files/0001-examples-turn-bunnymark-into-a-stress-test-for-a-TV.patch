@@ -1,34 +1,31 @@
-From 5d4f9bca76f8c8dfa0680491123daef5ae31bdb5 Mon Sep 17 00:00:00 2001
+From 557e3d2a9eed035dd86ba3c7d088222ea71dde69 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Sat, 26 Dec 2026 12:47:36 +0700
+Date: Sat, 26 Dec 2026 14:10:06 +0700
 Subject: [PATCH 1/2] examples: turn bunnymark into a stress test for a TV
 
 Fill the display and wait for its refresh. Add bunnies until the frame rate
-drops, or by hand with Up and Down, because a TV has no mouse. Show Mesa's
-overlay (frame rate, frame time, CPU load). Find the texture next to the
-program.
+drops, or by hand with Up and Down, because a TV has no mouse. Find the texture
+next to the program.
 
 Upstream-Status: Inappropriate [Albox launcher]
 ---
- examples/textures/textures_bunnymark.c | 74 ++++++++++++++++----------
- 1 file changed, 47 insertions(+), 27 deletions(-)
+ examples/textures/textures_bunnymark.c | 67 ++++++++++++++++----------
+ 1 file changed, 41 insertions(+), 26 deletions(-)
 
 diff --git a/examples/textures/textures_bunnymark.c b/examples/textures/textures_bunnymark.c
-index 295fd50..0e1b80b 100644
+index 295fd50e3..84c484e2e 100644
 --- a/examples/textures/textures_bunnymark.c
 +++ b/examples/textures/textures_bunnymark.c
-@@ -15,7 +15,9 @@
+@@ -17,6 +17,8 @@
  
- #include "raylib.h"
+ #include <stdlib.h>                 // Required for: malloc(), free()
  
--#include <stdlib.h>                 // Required for: malloc(), free()
-+#include <stdlib.h>                 // Required for: malloc(), free(), setenv()
-+
 +#define BUNNIES_STEP        1000    // Bunnies added or removed at once
- 
++
  #define MAX_BUNNIES        80000    // 80K bunnies limit
  
-@@ -35,14 +37,32 @@ typedef struct Bunny {
+ // This is the maximum amount of elements (quads) per batch
+@@ -35,14 +37,27 @@ typedef struct Bunny {
  //------------------------------------------------------------------------------------
  // Program main entry point
  //------------------------------------------------------------------------------------
@@ -47,11 +44,6 @@ index 295fd50..0e1b80b 100644
 +
  int main(void)
  {
-+    // Mesa draws the performance overlay. It reads this when the context is created
-+    setenv("GALLIUM_HUD", ".x20.y80fps,frametime,cpu", 0);
-+    setenv("GALLIUM_HUD_SCALE", "2", 0);
-+    setenv("GALLIUM_HUD_OPACITY", "90", 0);
-+
      // Initialization
      //--------------------------------------------------------------------------------------
 -    const int screenWidth = 800;
@@ -65,7 +57,7 @@ index 295fd50..0e1b80b 100644
  
      // Load bunny texture
      Texture2D texBunny = LoadTexture("resources/raybunny.png");
-@@ -52,8 +72,10 @@ int main(void)
+@@ -52,8 +67,10 @@ int main(void)
      int bunniesCount = 0;           // Bunnies counter
  
      bool paused = false;
@@ -77,7 +69,7 @@ index 295fd50..0e1b80b 100644
      //--------------------------------------------------------------------------------------
  
      // Main game loop
-@@ -61,25 +83,23 @@ int main(void)
+@@ -61,25 +78,23 @@ int main(void)
      {
          // Update
          //----------------------------------------------------------------------------------
@@ -117,7 +109,7 @@ index 295fd50..0e1b80b 100644
  
          if (!paused)
          {
-@@ -114,11 +134,11 @@ int main(void)
+@@ -114,11 +129,11 @@ int main(void)
                  DrawTexture(texBunny, (int)bunnies[i].position.x, (int)bunnies[i].position.y, bunnies[i].color);
              }
  
