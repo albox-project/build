@@ -373,7 +373,7 @@ def test_real_launcher_archive_and_install():
         assert hashlib.sha256(wallpaper).hexdigest() == "d43307e2cc4dbd805232038439768ec3b074112c29577f9b3bd0a76b0fdd08bb"
         cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
         assert tomllib.loads(cargo)["dependencies"]["albox-ipc"] == "0.1.0"
-    assert "a0033c864b332af8716d3dfceb47c117c32960f6" in recipe
+    assert "f8e25369c5d3ed4e90890eeca6a4a288b29e3b6b" in recipe
     assert "file://app.toml" in recipe
     assert 'SRCREV_albox-ipc' not in recipe
     assert 'crate://crates.io/albox-ipc/0.1.0' in crates
