@@ -46,6 +46,7 @@ do_install:append() {
     chmod 0755 ${D}/usr/apps/com.albox.app.launcher/albox-launcher
     rmdir ${D}${bindir} 2>/dev/null || true
     install -m 0644 ${WORKDIR}/app.toml ${D}/usr/apps/com.albox.app.launcher/app.toml
+    install -D -m 0644 ${S}/data/launcher-preference.toml ${D}${sysconfdir}/albox-preference/launcher.toml
     install -D -m 0644 ${S}/assets/home-wallpaper.jpg ${D}${datadir}/albox-launcher/home-wallpaper.jpg
     install -d ${D}${datadir}/albox-launcher/licenses
     tar -xzf ${DL_DIR}/${SKIA_ARCHIVE} -O skia-binaries/LICENSE_SKIA > ${D}${datadir}/albox-launcher/licenses/skia-LICENSE
@@ -56,4 +57,4 @@ do_install:append() {
     install -m 0644 ${WORKDIR}/skia-NOTICE ${D}${datadir}/albox-launcher/licenses/NOTICE
 }
 
-FILES:${PN} += "/usr/apps/com.albox.app.launcher/albox-launcher /usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.jpg ${datadir}/albox-launcher/licenses"
+FILES:${PN} += "/usr/apps/com.albox.app.launcher/albox-launcher /usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.jpg ${datadir}/albox-launcher/licenses ${sysconfdir}/albox-preference/launcher.toml"

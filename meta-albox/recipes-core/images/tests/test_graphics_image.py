@@ -238,6 +238,9 @@ def test_registry_only_in_graphics_and_build_time_check():
     assert "${sysconfdir}/albox-preference/compositor.toml" in compositor
     declaration = tomllib.loads((COMPOSITOR.parent / "files/compositor-preference.toml").read_text())
     assert declaration == {"example.abc": {"type": "string", "default": "abc", "persistence": "persistent", "read": "public", "write": []}}
+    launcher = (ROOT / "meta-albox/recipes-albox/albox-launcher/albox-launcher_0.1.0.bb").read_text()
+    assert "install -D -m 0644 ${S}/data/launcher-preference.toml ${D}${sysconfdir}/albox-preference/launcher.toml" in launcher
+    assert "${sysconfdir}/albox-preference/launcher.toml" in launcher.split("FILES:${PN}", 1)[1]
     print("NO_OLD_LAUNCHER_IN_GRAPHICS PASS")
 
 
