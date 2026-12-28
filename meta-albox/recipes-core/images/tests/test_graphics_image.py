@@ -16,7 +16,7 @@ SGC_RECIPE = ROOT / "meta-albox/recipes-graphics/simple-graphics-controller/simp
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
-COMMIT = 'b4b8faceeb6eebccbfb98dc2b9aa988c03213a75'
+COMMIT = '629ffcfffe8022d09e27c057802d55949aebec89'
 
 def test_graphics_image_composition():
 	text = IMAGE.read_text()
@@ -385,7 +385,7 @@ def test_real_launcher_archive_and_install():
         assert hashlib.sha256(wallpaper).hexdigest() == "d43307e2cc4dbd805232038439768ec3b074112c29577f9b3bd0a76b0fdd08bb"
         cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
         assert tomllib.loads(cargo)["dependencies"]["albox-ipc"] == "0.1.0"
-    assert "f8e25369c5d3ed4e90890eeca6a4a288b29e3b6b" in recipe
+    assert "97d3c759070303ae7a01e8eb498c52c550f60631" in recipe
     assert "file://app.toml" not in recipe
     assert not (directory / "files/app.toml").exists()
     assert "--features backend-wayland,renderer-skia-opengl,renderer-software" in recipe
