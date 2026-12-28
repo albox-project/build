@@ -4,8 +4,7 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 
 SRC_URI = "git://github.com/albox-project/albox-compositor.git;protocol=https;branch=main \
            file://compositor.toml \
-           file://compositor-session.toml \
-           file://compositor-preference.toml"
+           file://compositor-session.toml"
 SRCREV = "b4b8faceeb6eebccbfb98dc2b9aa988c03213a75"
 S = "${WORKDIR}/git"
 
@@ -31,10 +30,8 @@ do_install:append() {
     install -d ${D}${sysconfdir}/albox-compositor
     install -m 0644 ${WORKDIR}/compositor.toml ${D}${sysconfdir}/albox-compositor/compositor.toml
     install -m 0644 ${WORKDIR}/compositor-session.toml ${D}${sysconfdir}/albox-compositor/compositor-session.toml
-    install -d ${D}${sysconfdir}/albox-preference
-    install -m 0644 ${WORKDIR}/compositor-preference.toml ${D}${sysconfdir}/albox-preference/compositor.toml
 }
 
-FILES:${PN} += "${sysconfdir}/albox-compositor/compositor.toml ${sysconfdir}/albox-compositor/compositor-session.toml ${sysconfdir}/albox-preference/compositor.toml"
+FILES:${PN} += "${sysconfdir}/albox-compositor/compositor.toml ${sysconfdir}/albox-compositor/compositor-session.toml"
 
 BBCLASSEXTEND = "native"
