@@ -2,9 +2,8 @@ SUMMARY = "Albox process dispatcher and spawn helper"
 LICENSE = "Unlicense"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 
-SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;branch=main \
-           file://com.albox.system.dispatcher.toml"
-SRCREV = "d247e1a09ab67a9dea5c592415941118fc24ebc5"
+SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;branch=main"
+SRCREV = "07125002091fc8a81d32aed5904bebab9693edf2"
 S = "${WORKDIR}/git"
 
 inherit cargo cargo-update-recipe-crates
@@ -17,7 +16,7 @@ do_install:append() {
     install -m 0755 ${B}/target/${TARGET_SYS}/release/albox-dispatcher ${D}${bindir}/albox-dispatcher
     install -m 0755 ${B}/target/${TARGET_SYS}/release/albox-spawn ${D}${bindir}/albox-spawn
     install -d -m 0755 ${D}${sysconfdir}/albox-ipc-broker/identity.d
-    install -m 0644 ${WORKDIR}/com.albox.system.dispatcher.toml ${D}${sysconfdir}/albox-ipc-broker/identity.d/
+    install -m 0644 ${S}/files/albox-ipc/com.albox.system.dispatcher.toml ${D}${sysconfdir}/albox-ipc-broker/identity.d/
 }
 
 FILES:${PN} += "${sysconfdir}/albox-ipc-broker/identity.d/com.albox.system.dispatcher.toml"

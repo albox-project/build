@@ -16,7 +16,7 @@ SGC_RECIPE = ROOT / "meta-albox/recipes-graphics/simple-graphics-controller/simp
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
-COMMIT = 'b4b8faceeb6eebccbfb98dc2b9aa988c03213a75'
+COMMIT = '629ffcfffe8022d09e27c057802d55949aebec89'
 
 def test_graphics_image_composition():
 	text = IMAGE.read_text()
@@ -233,11 +233,12 @@ def test_registry_only_in_graphics_and_build_time_check():
     assert not (registry / "files/ui.toml").exists()
     assert "ui.toml" not in next(registry.glob("*.bb")).read_text()
     compositor = COMPOSITOR.read_text()
-    assert "file://compositor-preference.toml" in compositor
-    assert "${D}${sysconfdir}/albox-preference/compositor.toml" in compositor
-    assert "${sysconfdir}/albox-preference/compositor.toml" in compositor
-    declaration = tomllib.loads((COMPOSITOR.parent / "files/compositor-preference.toml").read_text())
-    assert declaration == {"example.abc": {"type": "string", "default": "abc", "persistence": "persistent", "read": "public", "write": []}}
+    assert "compositor-" + "preference" not in compositor
+    assert "albox-preference" not in compositor
+    assert not (COMPOSITOR.parent / ("files/compositor-" + "preference.toml")).exists()
+    launcher = (ROOT / "meta-albox/recipes-albox/albox-launcher/albox-launcher_0.1.0.bb").read_text()
+    assert "install -D -m 0644 ${S}/files/albox-ipc/launcher-preference.toml ${D}${sysconfdir}/albox-preference/launcher.toml" in launcher
+    assert "${sysconfdir}/albox-preference/launcher.toml" in launcher.split("FILES:${PN}", 1)[1]
     print("NO_OLD_LAUNCHER_IN_GRAPHICS PASS")
 
 
@@ -308,16 +309,28 @@ def test_identity_exe_validation(tmp_path):
     exe.parent.mkdir(parents=True)
     exe.write_text("#!/bin/sh\n")
     exe.chmod(0o755)
-    identity.write_text('exe = "/usr/bin/daemon"\n')
+    (tmp_path / "etc/passwd").write_text("albox-sys:!:1501:1501::/nonexistent:/bin/false\n")
+    identity.write_text('exe = "/usr/bin/daemon"\nuid = 1501\n')
     run_python_hook("albox_graphics_check_identities", tmp_path)
+    for uid in ("uid = 1500\n", 'uid = "1501"\n', "uid = 1501.0\n", ""):
+        identity.write_text('exe = "/usr/bin/daemon"\n' + uid)
+        with pytest.raises(HookFatal, match="broker identity uid is not albox-sys"):
+            run_python_hook("albox_graphics_check_identities", tmp_path)
+    identity.write_text('exe = "/usr/bin/daemon"\nuid = 1501\n')
+    passwd = tmp_path / "etc/passwd"
+    users = passwd.read_text()
+    passwd.write_text("albox:!:1500:1500::/nonexistent:/bin/false\n")
+    with pytest.raises(HookFatal, match="albox-sys is not in the image passwd"):
+        run_python_hook("albox_graphics_check_identities", tmp_path)
+    passwd.write_text(users)
     exe.unlink()
     with pytest.raises(HookFatal, match="missing"):
         run_python_hook("albox_graphics_check_identities", tmp_path)
     for path in ("/usr/bin/../bin/daemon", "/../../etc/passwd"):
-        identity.write_text(f'exe = "{path}"\n')
+        identity.write_text(f'exe = "{path}"\nuid = 1501\n')
         with pytest.raises(HookFatal, match="invalid"):
             run_python_hook("albox_graphics_check_identities", tmp_path)
-    identity.write_text('exe = "/usr/bin/daemon"\n')
+    identity.write_text('exe = "/usr/bin/daemon"\nuid = 1501\n')
     exe.symlink_to("/bin/sh")
     with pytest.raises(HookFatal, match="missing"):
         run_python_hook("albox_graphics_check_identities", tmp_path)
@@ -334,7 +347,7 @@ def test_preference_conflict_rejected_by_rootfs_hook(tmp_path):
     stubdir.mkdir()
     argv = tmp_path / "argv"
     stub = stubdir / "albox-registry"
-    stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGV_LOG\"\n[ \"$1\" = check ] && [ \"$2\" = --allow-nonroot-owner ] && [ \"$3\" = --apps-root ] || exit 2\n[ -f \"$5/system.toml\" ] && [ -f \"$5/compositor.toml\" ] || exit 3\n[ ! -f \"$5/conflict.toml\" ] || exit 4\n")
+    stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGV_LOG\"\n[ \"$1\" = check ] && [ \"$2\" = --allow-nonroot-owner ] && [ \"$3\" = --apps-root ] || exit 2\n[ -f \"$5/system.toml\" ] && [ -f \"$5/launcher.toml\" ] || exit 3\n[ ! -f \"$5/conflict.toml\" ] || exit 4\n")
     stub.chmod(0o755)
     script = tmp_path / "check.sh"
     script.write_text(_check_preferences_function())
@@ -342,12 +355,12 @@ def test_preference_conflict_rejected_by_rootfs_hook(tmp_path):
     install_manifest(root, "com.albox.app.launcher")
     run_python_hook("albox_graphics_generate_system_preference", root)
     pref = root / "etc/albox-preference"
-    (pref / "compositor.toml").write_text((COMPOSITOR.parent / "files/compositor-preference.toml").read_text())
+    (pref / "launcher.toml").write_text('["apps.favorites"]\ntype = "string"\ndefault = ""\n')
     env = dict(os.environ, IMAGE_ROOTFS=str(root), sysconfdir="/etc", ARGV_LOG=str(argv), PATH=str(stubdir) + ":" + os.environ["PATH"])
     result = subprocess.run(["/bin/sh", str(script)], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert argv.read_text().splitlines() == ["check", "--allow-nonroot-owner", "--apps-root", str(root / "usr/apps"), str(pref)]
-    (pref / "conflict.toml").write_text('["example.abc"]\ntype = "string"\n')
+    (pref / "conflict.toml").write_text('["apps.favorites"]\ntype = "string"\n')
     result = subprocess.run(["/bin/sh", str(script)], env=env, capture_output=True, text=True)
     assert result.returncode != 0 and "preference declaration check failed" in result.stderr
     print("PREF_DECL_CONFLICT_REJECTED PASS")
@@ -362,7 +375,6 @@ def test_real_launcher_archive_and_install():
     directory = ROOT / "meta-albox/recipes-albox/albox-launcher"
     recipe = (directory / "albox-launcher_0.1.0.bb").read_text()
     crates = (directory / "albox-launcher-crates.inc").read_text()
-    manifest = tomllib.loads((directory / "files/app.toml").read_text())
     archive = directory / "files/albox-launcher-0.1.0.tar.gz"
     assert f'SRC_URI[sha256sum] = "{hashlib.sha256(archive.read_bytes()).hexdigest()}"' in recipe
     with tarfile.open(fileobj=io.BytesIO(gzip.decompress(archive.read_bytes()))) as tar:
@@ -373,17 +385,40 @@ def test_real_launcher_archive_and_install():
         assert hashlib.sha256(wallpaper).hexdigest() == "d43307e2cc4dbd805232038439768ec3b074112c29577f9b3bd0a76b0fdd08bb"
         cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
         assert tomllib.loads(cargo)["dependencies"]["albox-ipc"] == "0.1.0"
-    assert "f8e25369c5d3ed4e90890eeca6a4a288b29e3b6b" in recipe
-    assert "file://app.toml" in recipe
+    assert "97d3c759070303ae7a01e8eb498c52c550f60631" in recipe
+    assert "file://app.toml" not in recipe
+    assert not (directory / "files/app.toml").exists()
+    assert "--features backend-wayland,renderer-skia-opengl,renderer-software" in recipe
+    assert "renderer-femtovg" not in recipe
+    assert ";name=skia;unpack=0" in recipe
+    assert "SRC_URI[skia.sha256sum]" in recipe
+    assert 'export SKIA_BINARIES_URL = "file://${DL_DIR}/${SKIA_ARCHIVE}"' in recipe
+    # Whole lines, so a dropped or commented out step is seen.
+    lines = [line.strip() for line in recipe.splitlines()]
+    assert 'RUSTFLAGS:append = " -C link-arg=${B}/skia-musl-shim.o"' in lines
+    assert re.search(r'sha256sum -c - \\\n\s*\|\| bbfatal "Skia archive', recipe)
+    licenses = "${D}${datadir}/albox-launcher/licenses"
+    assert f"install -d {licenses}" in lines
+    assert f"tar -xzf ${{DL_DIR}}/${{SKIA_ARCHIVE}} -O skia-binaries/LICENSE_SKIA > {licenses}/skia-LICENSE" in lines
+    for source, name in (
+        ("${COMMON_LICENSE_DIR}/libpng-2.0", "libpng"),
+        ("${COMMON_LICENSE_DIR}/MIT", "expat"),
+        ("${COMMON_LICENSE_DIR}/Zlib", "zlib"),
+        ("${WORKDIR}/skia-vma-LICENSE", "vulkanmemoryallocator"),
+        ("${WORKDIR}/skia-NOTICE", "NOTICE"),
+    ):
+        assert f"install -m 0644 {source} {licenses}/{name}" in lines
+    assert "file://skia-vma-LICENSE" in recipe
+    assert "file://skia-musl-shim.c" in recipe
+    assert "file://skia-NOTICE" in recipe
+    shim = (directory / "files/skia-musl-shim.c").read_text()
+    assert re.sub(r"/\*.*?\*/", "", shim, flags=re.S).strip() == "char __libc_single_threaded = 0;"
+    assert "${datadir}/albox-launcher/licenses" in recipe
     assert 'SRCREV_albox-ipc' not in recipe
     assert 'crate://crates.io/albox-ipc/0.1.0' in crates
-    assert manifest["id"] == "com.albox.app.launcher"
-    assert manifest["command"] == ["/usr/apps/com.albox.app.launcher/albox-launcher"]
-    assert set(manifest) == {"id", "name", "icon", "command", "env"}
-    assert manifest["env"] == {"WAYLAND_SOCKET": "3"}
     assert "mv ${D}${bindir}/albox-launcher ${D}/usr/apps/com.albox.app.launcher/albox-launcher" in recipe
     assert "rmdir ${D}${bindir} 2>/dev/null || true" in recipe
-    assert "${WORKDIR}/app.toml ${D}/usr/apps/com.albox.app.launcher/app.toml" in recipe
+    assert "${S}/files/albox-ipc/app.toml ${D}/usr/apps/com.albox.app.launcher/app.toml" in recipe
     assert "${S}/assets/home-wallpaper.jpg ${D}${datadir}/albox-launcher/home-wallpaper.jpg" in recipe
     assert "/usr/apps/com.albox.app.launcher/albox-launcher /usr/apps/com.albox.app.launcher/app.toml ${datadir}/albox-launcher/home-wallpaper.jpg" in recipe
     assert "init.d/albox-launcher" not in recipe and "OPENRC_SERVICES" not in recipe
@@ -393,7 +428,10 @@ def test_real_launcher_archive_and_install():
         apps = Path(tmp) / "usr/apps"
         bundle = apps / "com.albox.app.launcher"
         bundle.mkdir(parents=True)
-        (bundle / "app.toml").write_text((directory / "files/app.toml").read_text())
+        (bundle / "app.toml").write_text(
+            'id = "com.albox.app.launcher"\nname = "Albox Launcher"\nicon = "x"\n'
+            'command = ["/usr/apps/com.albox.app.launcher/albox-launcher"]\n'
+            '[env]\nWAYLAND_SOCKET = "3"\n')
         table = Path(tmp) / "spawn.table"
         result = subprocess.run([sys.executable, str(generator), str(apps), str(table)], capture_output=True, text=True)
         assert result.returncode == 0, result.stderr

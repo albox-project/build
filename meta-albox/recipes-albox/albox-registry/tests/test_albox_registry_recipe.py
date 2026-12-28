@@ -8,7 +8,7 @@ RECIPE = RECIPES / "albox-registry/albox-registry_0.1.0.bb"
 
 def test_registry_pin_and_client_install() -> None:
     text = RECIPE.read_text()
-    assert 'SRCREV = "c4691681d1569e5e85449caef336e15761582407"' in text
+    assert 'SRCREV = "29995fe8a1bbfbafd04b46b5e2261e16c622f817"' in text
     assert 'SRCREV_albox-ipc' not in text
     assert 'crate://crates.io/albox-ipc/0.1.0' in (RECIPE.parent / 'albox-registry-crates.inc').read_text()
     build_flags = re.search(

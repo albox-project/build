@@ -1,8 +1,8 @@
 #!/bin/sh
 # Board-only session runtime proof. Stream over SSH; never install this file.
 set -u
-COMPOSITOR_PIN=b4b8faceeb6eebccbfb98dc2b9aa988c03213a75
-DISPATCHER_PIN=d247e1a09ab67a9dea5c592415941118fc24ebc5
+COMPOSITOR_PIN=629ffcfffe8022d09e27c057802d55949aebec89
+DISPATCHER_PIN=07125002091fc8a81d32aed5904bebab9693edf2
 # Dispatcher backoff and crash-loop behavior remains unchanged from 4854d8a.
 FAST_FAILURE_S=${FAST_FAILURE_S:-10}
 PROBE_S=${PROBE_S:-12} ROOT_PROBE_S=${ROOT_PROBE_S:-12}
@@ -92,7 +92,7 @@ preflight(){
  done
  [ -x "$BIN_DIR/albox-compositor" ] && [ -x "$BIN_DIR/albox-dispatcher" ] && [ -x "$BIN_DIR/albox-registry" ] && [ -x "$BIN_DIR/albox-ipc-broker" ] && [ -x "$BIN_DIR/alboxregctl" ] && [ -x "$BIN_DIR/fcntl-lock" ] || fail 'missing compositor, dispatcher, registry, broker, cli, or lock helper'
  [ -x "$WRAPPER_PATH" ] && [ -x "$PROBE_PATH" ] && [ -x "$INPUT_PATH" ] || fail 'smoke helper executable missing'
- [ -r "$ETC_DIR/albox-preference/system.toml" ] && [ -r "$ETC_DIR/albox-preference/compositor.toml" ] && [ ! -e "$ETC_DIR/albox-preference/ui.toml" ] && [ ! -e "$ETC_DIR/albox-preference/session.toml" ] || fail 'preference declarations missing'
+ [ -r "$ETC_DIR/albox-preference/system.toml" ] && [ -r "$ETC_DIR/albox-preference/launcher.toml" ] && [ ! -e "$ETC_DIR/albox-preference/ui.toml" ] && [ ! -e "$ETC_DIR/albox-preference/session.toml" ] || fail 'preference declarations missing'
  grep -qxF 'default = "com.albox.app.launcher"' "$ETC_DIR/albox-preference/system.toml" || fail 'system launcher preference mismatch'
  [ -d "$VENDOR_APPS/$APP_ID" ] || fail "$APP_ID is not installed: run albox-install install <ipk> first"
  check_app_bundle "$APP_ID" "$APP_PATH" "$VENDOR_APPS/$APP_ID"
@@ -542,7 +542,7 @@ no_fallback_case(){
  decl=$ETC_DIR/albox-preference; db=$RUN_DIR/$kind-state/db/$kind.db; make_db_dir "${db%/*}"
  case "$mode" in
   corrupt) printf 'invalid sqlite fixture\n' > "$db"; chown albox-sys:albox-sys "$db"; chmod 0600 "$db" ;;
-  unknown) decl=$RUN_DIR/decl-unknown-$kind; mkdir "$decl"; chmod 0755 "$decl"; cp "$ETC_DIR/albox-preference/compositor.toml" "$decl/compositor.toml"; chmod 0644 "$decl/compositor.toml" ;;
+  unknown) decl=$RUN_DIR/decl-unknown-$kind; mkdir "$decl"; chmod 0755 "$decl"; cp "$ETC_DIR/albox-preference/launcher.toml" "$decl/launcher.toml"; chmod 0644 "$decl/launcher.toml" ;;
   locked) : > "$db"; chown albox-sys:albox-sys "$db"; chmod 0600 "$db"; "$BIN_DIR/fcntl-lock" -x "$db" sh -c 'exec sleep 60' & LOCK_PID=$!; sleep .2 ;;
   normal) decl=$RUN_DIR/decl-$kind; write_decl "$decl" system "[\"boot.launcher_app_id\"]\ntype = \"string\"\npersistence = \"persistent\"\ndefault = \"$launcher\"\nread = \"private\"\nread_access = [\"com.albox.system.dispatcher\"]\nwrite = []" ;;
  esac
@@ -583,21 +583,21 @@ check_alboxregctl(){
  [ "$rc" = 0 ] && [ "$out" = 'OK system.boot.launcher_app_id = com.albox.app.launcher' ] || fail 'alboxregctl root get failed'
  out=$(as_sys "$BIN_DIR/alboxregctl --bus $BROKER get system.boot.launcher_app_id"); rc=$?
  [ "$rc" = 1 ] && printf '%s\n' "$out" | grep -q '^FAILED permission_denied:' || fail 'alboxregctl private ACL failed'
- out=$(ctl set compositor.example.abc smoke); rc=$?
- [ "$rc" = 0 ] && [ "$out" = 'OK compositor.example.abc = smoke' ] || fail 'alboxregctl set failed'
- out=$(ctl --json get compositor.example.abc); rc=$?
+ out=$(ctl set launcher.apps.favorites smoke); rc=$?
+ [ "$rc" = 0 ] && [ "$out" = 'OK launcher.apps.favorites = smoke' ] || fail 'alboxregctl set failed'
+ out=$(ctl --json get launcher.apps.favorites); rc=$?
  [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -q '"value":"smoke"' || fail 'alboxregctl json failed'
  out=$(ctl list); rc=$?
- [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -q '^OK compositor.example.abc = smoke$' || fail 'alboxregctl list failed'
+ [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -q '^OK launcher.apps.favorites = smoke$' || fail 'alboxregctl list failed'
  kill_daemon registry; start_registry "$ETC_DIR/albox-preference" "$RUN_DIR/reg-state/db/registry.db"
- wait_registry; out=$(ctl get compositor.example.abc); rc=$?
- [ "$rc" = 0 ] && [ "$out" = 'OK compositor.example.abc = smoke' ] || fail 'alboxregctl persistence failed'
+ wait_registry; out=$(ctl get launcher.apps.favorites); rc=$?
+ [ "$rc" = 0 ] && [ "$out" = 'OK launcher.apps.favorites = smoke' ] || fail 'alboxregctl persistence failed'
  [ "$(sock_stat "$dbdir/registry.db")" = 'albox-sys:albox-sys 600' ] || fail 'registry database ownership changed'
- out=$("$BIN_DIR/alboxregctl" --bus "$RUN_DIR/absent.sock" get compositor.example.abc); rc=$?
+ out=$("$BIN_DIR/alboxregctl" --bus "$RUN_DIR/absent.sock" get launcher.apps.favorites); rc=$?
  [ "$rc" = 3 ] && printf '%s\n' "$out" | grep -q '^FAILED bus_unreachable:' || fail 'alboxregctl unreachable rc mismatch'
  report 'ALBOXREGCTL PASS'
 }
-wait_registry(){ deadline=$(( $(now_ms)+FIXTURE_UP_S*1000 )); while ! ctl get compositor.example.abc >/dev/null 2>&1 && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; ctl get compositor.example.abc >/dev/null 2>&1 || { dump_startup_diagnostics; fail 'registry did not register on broker'; }; }
+wait_registry(){ deadline=$(( $(now_ms)+FIXTURE_UP_S*1000 )); while ! ctl get system.boot.launcher_app_id >/dev/null 2>&1 && [ "$(now_ms)" -lt "$deadline" ]; do sleep .1; done; ctl get system.boot.launcher_app_id >/dev/null 2>&1 || { dump_startup_diagnostics; fail 'registry did not register on broker'; }; }
 check_registry_persistence(){ check_alboxregctl; note 'REGISTRY_PERSISTENCE PASS'; }
 check_no_start_cycle(){
  kill_daemon dispatcher; kill_daemon registry
@@ -655,7 +655,7 @@ write = []'
  run_bad_case type_mismatch "$ETC_DIR/albox-preference" "$RUN_DIR/mismatch-state/db/mismatch.db" registry_type_mismatch "$off"
  # Declaration omits system.boot.launcher_app_id, making the read an unknown key.
  restore_launcher unknown; teardown_launcher; off=$(settled_offset)
- mkdir "$RUN_DIR/decl-unknown"; chmod 0755 "$RUN_DIR/decl-unknown"; cp "$ETC_DIR/albox-preference/compositor.toml" "$RUN_DIR/decl-unknown/compositor.toml"; chmod 0644 "$RUN_DIR/decl-unknown/compositor.toml"
+ mkdir "$RUN_DIR/decl-unknown"; chmod 0755 "$RUN_DIR/decl-unknown"; cp "$ETC_DIR/albox-preference/launcher.toml" "$RUN_DIR/decl-unknown/launcher.toml"; chmod 0644 "$RUN_DIR/decl-unknown/launcher.toml"
  run_bad_case unknown "$RUN_DIR/decl-unknown" "$RUN_DIR/unknown-state/db/unknown.db" unknown_key "$off"
  # Valid preference with a launcher id absent from the dispatcher catalog.
  restore_launcher not_in_catalog; teardown_launcher; off=$(settled_offset)

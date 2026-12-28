@@ -95,12 +95,21 @@ python albox_graphics_check_identities() {
     root = os.path.realpath(d.getVar("IMAGE_ROOTFS"))
     identity_dir = os.path.join(root, d.getVar("sysconfdir").lstrip("/"),
                                 "albox-ipc-broker", "identity.d")
+    # Each component ships its own identity file; the broker user is the image's.
+    with open(os.path.join(root, d.getVar("sysconfdir").lstrip("/"), "passwd"), encoding="utf-8") as stream:
+        sys_uid = next((int(line.split(":")[2]) for line in stream if line.startswith("albox-sys:")), None)
+    if sys_uid is None:
+        bb.fatal("albox-sys is not in the image passwd")
     for identity in glob.glob(os.path.join(identity_dir, "*.toml")):
         try:
             with open(identity, "rb") as stream:
-                exe = tomllib.load(stream).get("exe")
+                declared = tomllib.load(stream)
         except (OSError, ValueError, UnicodeError) as error:
             bb.fatal("invalid broker identity: " + str(error))
+        uid = declared.get("uid")
+        if type(uid) is not int or uid != sys_uid:
+            bb.fatal("broker identity uid is not albox-sys: " + str(uid))
+        exe = declared.get("exe")
         if (not isinstance(exe, str) or not exe.startswith("/")
                 or any(part in ("", ".", "..") for part in exe[1:].split("/"))):
             bb.fatal("invalid broker identity exe: " + str(exe))
