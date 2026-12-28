@@ -312,11 +312,17 @@ def test_identity_exe_validation(tmp_path):
     (tmp_path / "etc/passwd").write_text("albox-sys:!:1501:1501::/nonexistent:/bin/false\n")
     identity.write_text('exe = "/usr/bin/daemon"\nuid = 1501\n')
     run_python_hook("albox_graphics_check_identities", tmp_path)
-    for uid in ("uid = 1500\n", 'uid = "1501"\n', ""):
+    for uid in ("uid = 1500\n", 'uid = "1501"\n', "uid = 1501.0\n", ""):
         identity.write_text('exe = "/usr/bin/daemon"\n' + uid)
         with pytest.raises(HookFatal, match="broker identity uid is not albox-sys"):
             run_python_hook("albox_graphics_check_identities", tmp_path)
     identity.write_text('exe = "/usr/bin/daemon"\nuid = 1501\n')
+    passwd = tmp_path / "etc/passwd"
+    users = passwd.read_text()
+    passwd.write_text("albox:!:1500:1500::/nonexistent:/bin/false\n")
+    with pytest.raises(HookFatal, match="albox-sys is not in the image passwd"):
+        run_python_hook("albox_graphics_check_identities", tmp_path)
+    passwd.write_text(users)
     exe.unlink()
     with pytest.raises(HookFatal, match="missing"):
         run_python_hook("albox_graphics_check_identities", tmp_path)
