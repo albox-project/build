@@ -938,7 +938,7 @@ def check_overlay_mount_rewrite(source):
         (root / 'etc/init.d').mkdir(parents=True)
         original_init = '::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n::wait:/sbin/openrc default\n'
         original_fstab = FSTAB.read_text()
-        duo_fstab = original_fstab + 'LABEL=boot /boot ext4 defaults 0 2\n'
+        duo_fstab = original_fstab + 'LABEL=boot /boot ext4 ro 0 2\n'
         script = 'bbfatal() { echo "$*" >&2; exit 90; }\nALBOX_ROOTFS_FSTYPE=ext4\nalbox_overlay_rootfs() {\n' + body + '\n}\nalbox_overlay_rootfs\n'
 
         def run(layout, init_text=original_init, fstab_text=None, service=ROOT_SERVICE.read_text()):
@@ -956,7 +956,7 @@ def check_overlay_mount_rewrite(source):
         result, inittab, fstab = run('duo')
         assert result.returncode == 0, result
         assert inittab == original_init
-        assert fstab.count('LABEL=boot /boot ext4 defaults 0 2') == 1
+        assert fstab.count('LABEL=boot /boot ext4 ro 0 2') == 1
         profile_file = root / 'etc/albox-platform/boot-profile'
         assert profile_file.exists() and profile_file.read_text() == 'dev\n'
         assert sum(line.startswith('LABEL=data ') for line in fstab.splitlines()) == 1
@@ -1207,6 +1207,31 @@ def main():
     mutation_killed('Dropbear RAM key fallback', lambda: check_dropbear_overlay_guard(
         ('chmod 700 ', 'return 1; chmod 700 ')))
     mutation_killed('dropbear ro key-dir fallback', lambda: check_dropbear_key_path(mutation='ignore-ro'))
+    check_boot_verify_initd()
+
+
+def check_boot_verify_initd():
+    initd = ROOT / 'meta-albox/recipes-core/albox-upgrade/files/albox-boot-verify.initd'
+    openrc_run = ROOT / 'meta-albox/recipes-init/openrc/tests/openrc_run.sh'
+    text = initd.read_text()
+    assert 'need localmount' in text and 'use logger' in text and 'need net' not in text, text
+    assert '/usr/sbin/albox-upgrade --verify-boot' in text, text
+    with tempfile.TemporaryDirectory() as temp:
+        stub = Path(temp) / 'usr/sbin/albox-upgrade'
+        stub.parent.mkdir(parents=True)
+        for code in (0, 1):
+            stub.write_text(f'#!/bin/sh\n[ "$1" = "--verify-boot" ] || exit 99\nexit {code}\n')
+            stub.chmod(0o755)
+            script = (
+                f'ebegin() {{ :; }}\n'
+                f'eend() {{ return "$1"; }}\n'
+                f'sed "s|/usr/sbin/albox-upgrade|{stub}|g" "{initd}" > "{temp}/svc"\n'
+                f'. "{temp}/svc"\n'
+                f'start\n'
+            )
+            res = subprocess.run(['sh', '-c', script], capture_output=True, text=True)
+            assert res.returncode == code, (code, res.returncode, res.stderr)
+    print('PASS albox-boot-verify.initd: depend() contract and start() exit propagation')
 
 
 def _check_dd_conv_init(mutation=None):

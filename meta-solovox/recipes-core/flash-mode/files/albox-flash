@@ -47,19 +47,32 @@ bm=
 NEW_OWNED=0
 BMAP_OWNED=0
 RW_HELD=0
+CLEANING=0
 
 cleanup() {
+	[ "$CLEANING" = 0 ] || return 0
+	CLEANING=1
+	trap '' HUP INT PIPE TERM
 	if [ "$NEW_OWNED" = 1 ] && [ -n "$NEW" ] && [ -e "$NEW" ]; then
 		rm -f "$NEW"
 	fi
 	if [ "$BMAP_OWNED" = 1 ] && [ -n "$bm" ] && [ -e "$bm" ]; then
 		rm -f "$bm" "$bm.zero"
 	fi
+	ro_err=0
 	if [ "$RW_HELD" = 1 ]; then
-		mount -o remount,ro / || echo "albox-flash: failed to restore read-only root" >&2
+		sync >/dev/null 2>&1 || true
+		mount -o remount,ro / >/dev/null 2>&1 || ro_err=1
+	fi
+	if [ "$ro_err" = 1 ]; then
+		echo "albox-flash: failed to restore read-only root" >&2
 	fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'cleanup; exit 129' HUP
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 141' PIPE
+trap 'cleanup; exit 143' TERM
 
 root_is_ro() {
 	awk '$2 == "/" {
@@ -70,8 +83,8 @@ root_is_ro() {
 
 begin_mutation() {
 	if root_is_ro; then
-		mount -o remount,rw / || die "cannot remount root read-write"
 		RW_HELD=1
+		mount -o remount,rw / || { RW_HELD=0; die "cannot remount root read-write"; }
 	fi
 }
 
@@ -211,6 +224,7 @@ cancel() {
 		cmp -s "$BAK" "$CONF" || die "stale backup differs from extlinux.conf; manual recovery required"
 		begin_mutation
 		rm -f "$BAK" || die "cannot remove stale backup"
+		sync || die "sync after stale backup removal failed"
 		remount_ro_for_readback
 		verify_physical_p1_unarmed
 		echo "STALE-BACKUP-REMOVED"

@@ -28,7 +28,7 @@ DISK_ID=@ALBOX_DISK_ID@
 # The same ID as od prints it: two little-endian halves, the low one first.
 DISK_ID_OD=${DISK_ID#????}${DISK_ID%????}
 
-USAGE="usage: albox-upgrade <http-url> [--test] | --status"
+USAGE="usage: albox-upgrade <http-url> [--test] | --status | --verify-boot"
 
 URL=
 TEST_ONLY=0
@@ -67,6 +67,8 @@ MEASURED_BOOT_KB=
 INACTIVE_PREV_STAMP=none
 ROOT_IS_OVERLAY=0
 P1_MOUNTED=0
+P1_REMOUNTED_RW=0
+VERIFY_STATUS_WRITTEN=0
 INACTIVE_MOUNTED=0
 IS_SQUASHFS_TARGET=0
 
@@ -128,6 +130,7 @@ acquire_lock() {
 cleanup() {
 	[ "$CLEANING" = 0 ] || return 0
 	CLEANING=1
+	trap '' HUP INT PIPE TERM
 	[ -z "$NEW_SELECTOR" ] || [ ! -e "$NEW_SELECTOR" ] || rm -f "$NEW_SELECTOR"
 	[ -z "$NEW_SLOT_STAMP" ] || [ ! -e "$NEW_SLOT_STAMP" ] || rm -f "$NEW_SLOT_STAMP"
 	[ -z "$NEW_PENDING" ] || [ ! -e "$NEW_PENDING" ] || rm -f "$NEW_PENDING"
@@ -138,6 +141,13 @@ cleanup() {
 	if [ "$P1_MOUNTED" != 0 ]; then
 		if umount "$P1_MNT" >/dev/null 2>&1; then
 			P1_MOUNTED=0
+		else
+			umount_ok=0
+		fi
+	elif [ "$P1_REMOUNTED_RW" != 0 ]; then
+		sync >/dev/null 2>&1 || true
+		if mount -o remount,ro "$P1_MNT" >/dev/null 2>&1; then
+			P1_REMOUNTED_RW=0
 		else
 			umount_ok=0
 		fi
@@ -153,6 +163,10 @@ cleanup() {
 	[ -z "${MANIFEST:-}" ] || [ ! -e "$MANIFEST" ] || rm -f "$MANIFEST"
 	[ -z "${SQUASHFS_TMP:-}" ] || [ ! -e "$SQUASHFS_TMP" ] || rm -f "$SQUASHFS_TMP"
 	[ -z "$RANGES" ] || [ ! -e "$RANGES" ] || rm -f "$RANGES"
+	if [ "$MODE" = verify-boot ] && [ "$VERIFY_STATUS_WRITTEN" = 0 ]; then
+		boot_verify_write_status "cannot-verify" "${ACTIVE_SLOT:-unknown}" "${ACTIVE_TYPE:-unknown}" "${VERIFY_BOOT_MOUNT:-unknown}" "verify-boot exited before completion"
+		boot_verify_emit_banner "cannot-verify" "verify-boot exited before completion"
+	fi
 	if [ "$LOCK_OWNED" = 1 ]; then
 		if [ "$IN_WRITE" = 0 ] && [ "$umount_ok" = 1 ]; then
 			rm -f "$LOCK_FILE"
@@ -162,7 +176,9 @@ cleanup() {
 	fi
 }
 trap cleanup EXIT
+trap 'cleanup; exit 129' HUP
 trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 141' PIPE
 trap 'cleanup; exit 143' TERM
 
 safe_url_ok() {
@@ -559,6 +575,15 @@ find_p1_mount() {
 	return 1
 }
 
+p1_mount_is_ro() {
+	mp=$1
+	awk -v mp="$mp" '$2 == mp {
+		found = 1
+		if ($4 ~ /(^|,)ro(,|$)/ && $4 !~ /(^|,)rw(,|$)/) ro = 1
+	}
+	END { exit !(found && ro) }' "$MOUNTS"
+}
+
 mount_p1_ro_for_inspect() {
 	rc=0
 	existing_p1=$(find_p1_mount) || rc=$?
@@ -566,18 +591,55 @@ mount_p1_ro_for_inspect() {
 	if [ "$rc" -eq 0 ]; then
 		P1_MNT=$existing_p1
 		P1_MOUNTED=0
+		P1_REMOUNTED_RW=0
 	else
 		P1_MNT=${ALBOX_P1_MNT:-/run/albox-upgrade/boot}
 		mkdir -p "$P1_MNT" || die "cannot create p1 mount point"
-		mount -t ext4 -o ro,noload "$P1" "$P1_MNT" || die "p1 mount failed"
 		P1_MOUNTED=1
+		mount -t ext4 -o ro,noload "$P1" "$P1_MNT" || { P1_MOUNTED=0; die "p1 mount failed"; }
+		P1_REMOUNTED_RW=0
+	fi
+}
+
+mount_p1_rw_for_write() {
+	rc=0
+	existing_p1=$(find_p1_mount) || rc=$?
+	[ "$rc" -ne 2 ] || exit 1
+	if [ "$rc" -eq 0 ]; then
+		P1_MNT=$existing_p1
+		P1_MOUNTED=0
+		P1_REMOUNTED_RW=1
+		if p1_mount_is_ro "$P1_MNT"; then
+			mount -o remount,rw "$P1_MNT" || die "p1 rw remount failed"
+		fi
+	else
+		P1_MNT=${ALBOX_P1_MNT:-/run/albox-upgrade/boot}
+		mkdir -p "$P1_MNT" || die "cannot create p1 mount point"
+		P1_MOUNTED=1
+		mount -t ext4 -o rw "$P1" "$P1_MNT" || { P1_MOUNTED=0; die "p1 rw mount failed"; }
+		P1_REMOUNTED_RW=0
 	fi
 }
 
 release_p1_if_owned() {
+	warn_only=${1:-}
 	if [ "$P1_MOUNTED" = 1 ]; then
-		umount "$P1_MNT" || die "p1 umount failed"
-		P1_MOUNTED=0
+		if umount "$P1_MNT"; then
+			P1_MOUNTED=0
+		elif [ "$warn_only" = warn_only ]; then
+			echo "albox-upgrade: warning: p1 umount failed before reboot" >&2
+		else
+			die "p1 umount failed"
+		fi
+	elif [ "$P1_REMOUNTED_RW" = 1 ]; then
+		sync >/dev/null 2>&1 || true
+		if mount -o remount,ro "$P1_MNT"; then
+			P1_REMOUNTED_RW=0
+		elif [ "$warn_only" = warn_only ]; then
+			echo "albox-upgrade: warning: p1 remount,ro failed before reboot" >&2
+		else
+			die "p1 remount,ro failed"
+		fi
 	fi
 }
 
@@ -1078,6 +1140,170 @@ status() {
 	echo "state=selected-$P1_SELECTED_SLOT"
 }
 
+boot_verify_emit_banner() {
+	bv_status=$1
+	shift
+	banner="============================================================"
+	msg="albox-boot-verify: STATUS=$bv_status"
+	printf '%s\n%s\n' "$banner" "$msg" >&2 2>/dev/null || true
+	for line in "$@"; do
+		printf 'albox-boot-verify: ISSUE: %s\n' "$line" >&2 2>/dev/null || true
+	done
+	printf '%s\n' "$banner" >&2 2>/dev/null || true
+	if [ -w /dev/console ]; then
+		{
+			printf '%s\n%s\n' "$banner" "$msg"
+			for line in "$@"; do
+				printf 'albox-boot-verify: ISSUE: %s\n' "$line"
+			done
+			printf '%s\n' "$banner"
+		} >/dev/console 2>/dev/null || true
+	fi
+	if [ -S /dev/log ]; then
+		logger -t albox-boot-verify -p daemon.crit "STATUS=$bv_status $*" >/dev/null 2>&1 || true
+	fi
+}
+
+boot_verify_write_status() {
+	bv_status=$1
+	bv_slot=$2
+	bv_type=$3
+	bv_boot_mount=$4
+	shift 4
+	bv_file=${ALBOX_BOOT_VERIFY_STATUS:-/run/albox-platform/boot-verify}
+	bv_dir=${bv_file%/*}
+	mkdir -p "$bv_dir" >/dev/null 2>&1 || return 0
+	{
+		printf 'status=%s\n' "$bv_status"
+		printf 'slot=%s\n' "$bv_slot"
+		printf 'type=%s\n' "$bv_type"
+		printf 'boot_mount=%s\n' "$bv_boot_mount"
+		for line in "$@"; do
+			printf 'issue=%s\n' "$line"
+		done
+	} > "$bv_file" 2>/dev/null || return 0
+	VERIFY_STATUS_WRITTEN=1
+}
+
+verify_boot() {
+	VERIFY_BOOT_MOUNT=unmounted
+	issues_file="$WORK/.boot-verify-issues.$$"
+	mkdir -p "$WORK" >/dev/null 2>&1 || true
+	: > "$issues_file" 2>/dev/null || issues_file=
+	add_issue() {
+		if [ -n "$issues_file" ]; then
+			printf '%s\n' "$1" >> "$issues_file"
+		else
+			printf '%s\n' "$1" >&2 2>/dev/null || true
+		fi
+	}
+	preflight
+	ACTIVE_TYPE=$(blkid -p -s TYPE -o value "$ACTIVE" 2>/dev/null) || ACTIVE_TYPE=unknown
+	[ -n "$ACTIVE_TYPE" ] || ACTIVE_TYPE=unknown
+	rc=0
+	existing_p1=$(find_p1_mount) || rc=$?
+	if [ "$rc" -eq 2 ]; then
+		[ -n "$issues_file" ] && rm -f "$issues_file"
+		boot_verify_write_status "cannot-verify" "$ACTIVE_SLOT" "$ACTIVE_TYPE" "error" "find_p1_mount failed"
+		boot_verify_emit_banner "cannot-verify" "find_p1_mount failed"
+		return 1
+	fi
+	if [ "$rc" -eq 0 ]; then
+		P1_MNT=$existing_p1
+		P1_MOUNTED=0
+		P1_REMOUNTED_RW=0
+		if p1_mount_is_ro "$P1_MNT"; then
+			VERIFY_BOOT_MOUNT=ro
+		else
+			VERIFY_BOOT_MOUNT=rw
+			add_issue "BOOT-PARTITION-WRITABLE: $P1_MNT is mounted rw (expected ro)"
+		fi
+	else
+		VERIFY_BOOT_MOUNT=unmounted
+		add_issue "boot partition is not mounted at $BOOT_MOUNT_ROOT"
+		mount_p1_ro_for_inspect
+	fi
+
+	for hpath in \
+		extlinux/extlinux.conf \
+		boot.scr.uimg \
+		boot/extlinux/extlinux.conf \
+		boot/boot.scr.uimg \
+		boot/boot.scr \
+		efi/boot/bootaa64.efi \
+		EFI/BOOT/BOOTAA64.EFI; do
+		if [ -e "$P1_MNT/$hpath" ] || [ -L "$P1_MNT/$hpath" ]; then
+			add_issue "hijack file present: $hpath"
+		fi
+	done
+	for hdir in extlinux boot efi EFI; do
+		if [ -e "$P1_MNT/$hdir" ] || [ -L "$P1_MNT/$hdir" ]; then
+			add_issue "unexpected boot hijack path present: $hdir"
+		fi
+	done
+
+	if [ ! -f "$P1_MNT/boot.scr" ] || [ -L "$P1_MNT/boot.scr" ] || [ ! -r "$P1_MNT/boot.scr" ]; then
+		add_issue "boot.scr missing or not a readable regular file"
+	fi
+	if [ ! -f "$P1_MNT/albox-slot" ] || [ -L "$P1_MNT/albox-slot" ] || [ ! -r "$P1_MNT/albox-slot" ]; then
+		add_issue "albox-slot missing or not a readable regular file"
+		release_p1_if_owned warn_only
+		[ -n "$issues_file" ] && rm -f "$issues_file"
+		boot_verify_write_status "cannot-verify" "$ACTIVE_SLOT" "$ACTIVE_TYPE" "$VERIFY_BOOT_MOUNT" "albox-slot missing or unreadable"
+		boot_verify_emit_banner "cannot-verify" "albox-slot missing or unreadable"
+		return 1
+	fi
+	sel_line=$(cat "$P1_MNT/albox-slot" 2>/dev/null) || sel_line=
+	if [ "$sel_line" != "albox_slot=$ACTIVE_SLOT" ]; then
+		add_issue "albox-slot mismatch: actual=${sel_line:-empty} expected=albox_slot=$ACTIVE_SLOT"
+	fi
+
+	if [ "$ACTIVE_TYPE" = squashfs ]; then
+		active_root=${ACTIVE_ETC%/etc}
+		[ "$ROOT_IS_OVERLAY" = 1 ] && active_root=$LOWER_MNT
+		active_build=$(cat "$active_root/etc/albox-platform/build" 2>/dev/null) || active_build=
+		if ! printf '%s\n' "$active_build" | grep -Eq '^[0-9]{14}$'; then
+			add_issue "active build stamp missing or invalid: ${active_build:-none}"
+		elif ! read_p1_slot_stamp "$P1_MNT/slots/$ACTIVE_SLOT" || [ "$READ_STAMP" != "$active_build" ]; then
+			add_issue "slot stamp mismatch: p1=${READ_STAMP:-none} rootfs=$active_build"
+		elif ! boot_tree_matches_root "$ACTIVE_SLOT" "$active_build" "$active_root"; then
+			p1_tree="$P1_MNT/slots/$ACTIVE_SLOT/$active_build"
+			p1_env="$p1_tree/boot/albox-slot-boot.env"
+			root_env="$active_root/boot/albox-slot-boot.env"
+			if [ ! -f "$p1_env" ] || [ -L "$p1_env" ] || ! cmp -s "$p1_env" "$root_env"; then
+				add_issue "boot file mismatch: boot/albox-slot-boot.env"
+			fi
+			for key in albox_kernel albox_fdt albox_initrd; do
+				ref=$(sed -n "s/^${key}=//p" "$root_env" 2>/dev/null | head -n 1)
+				if [ -n "$ref" ]; then
+					if [ ! -f "$p1_tree$ref" ] || [ -L "$p1_tree$ref" ] || ! cmp -s "$p1_tree$ref" "$active_root$ref"; then
+						add_issue "boot file mismatch: $key ($ref)"
+					fi
+				fi
+			done
+			add_issue "active p1 boot tree does not match active rootfs: slot=$ACTIVE_SLOT stamp=$active_build"
+		fi
+	fi
+
+	release_p1_if_owned warn_only
+
+	if [ -n "$issues_file" ] && [ -s "$issues_file" ]; then
+		IFS_SAVED=$IFS
+		IFS='
+'
+		set -- $(cat "$issues_file")
+		IFS=$IFS_SAVED
+		rm -f "$issues_file"
+		boot_verify_write_status "mismatch" "$ACTIVE_SLOT" "$ACTIVE_TYPE" "$VERIFY_BOOT_MOUNT" "$@"
+		boot_verify_emit_banner "mismatch" "$@"
+		return 1
+	fi
+	[ -n "$issues_file" ] && rm -f "$issues_file"
+	boot_verify_write_status "ok" "$ACTIVE_SLOT" "$ACTIVE_TYPE" "$VERIFY_BOOT_MOUNT"
+	echo "BOOT-VERIFY-OK slot=$ACTIVE_SLOT type=$ACTIVE_TYPE boot_mount=$VERIFY_BOOT_MOUNT"
+	return 0
+}
+
 for arg do
 	case "$arg" in
 		--test)
@@ -1088,6 +1314,10 @@ for arg do
 			[ -z "$MODE" ] || die "$USAGE"
 			MODE=status
 			;;
+		--verify-boot)
+			[ -z "$MODE" ] || die "$USAGE"
+			MODE=verify-boot
+			;;
 		-*)
 			die "unknown option: $arg"
 			;;
@@ -1097,6 +1327,12 @@ for arg do
 			;;
 	esac
 done
+
+if [ "$MODE" = verify-boot ]; then
+	[ "$TEST_ONLY" = 0 ] && [ -z "$URL" ] || die "$USAGE"
+	verify_boot
+	exit $?
+fi
 
 if [ "$MODE" = status ]; then
 	[ "$TEST_ONLY" = 0 ] && [ -z "$URL" ] || die "$USAGE"
@@ -1131,18 +1367,7 @@ if is_squashfs_url "$URL"; then
 		echo "TEST active=$ACTIVE_SLOT inactive=$INACTIVE_SLOT url=$URL manifest=$MANIFEST_SHA256 bytes=$MANIFEST_BYTES stamp=$MANIFEST_STAMP cid=$CID"
 		exit 0
 	fi
-	rc=0
-	existing_p1=$(find_p1_mount) || rc=$?
-	[ "$rc" -ne 2 ] || exit 1
-	if [ "$rc" -eq 0 ]; then
-		P1_MNT=$existing_p1
-		P1_MOUNTED=0
-	else
-		P1_MNT=${ALBOX_P1_MNT:-/run/albox-upgrade/boot}
-		mkdir -p "$P1_MNT" || die "cannot create p1 mount point"
-		mount -t ext4 -o rw "$P1" "$P1_MNT" || die "p1 rw mount failed"
-		P1_MOUNTED=1
-	fi
+	mount_p1_rw_for_write
 	inspect_p1_selector
 	[ "$P1_SELECTED_SLOT" = "$ACTIVE_SLOT" ] || die "p1 selector ($P1_SELECTED_SLOT) does not match active slot ($ACTIVE_SLOT); pending reboot into slot $P1_SELECTED_SLOT"
 	active_root=${ACTIVE_ETC%/etc}
@@ -1269,18 +1494,7 @@ else
 	preflight postwrite || die "state changed before selection"
 	check_inactive ext4
 fi
-rc=0
-existing_p1=$(find_p1_mount) || rc=$?
-[ "$rc" -ne 2 ] || exit 1
-if [ "$rc" -eq 0 ]; then
-	P1_MNT=$existing_p1
-	P1_MOUNTED=0
-else
-	P1_MNT=${ALBOX_P1_MNT:-/run/albox-upgrade/boot}
-	mkdir -p "$P1_MNT" || die "cannot create p1 mount point"
-	mount -t ext4 -o rw "$P1" "$P1_MNT" || die "p1 rw mount failed"
-	P1_MOUNTED=1
-fi
+mount_p1_rw_for_write
 inspect_p1_selector
 [ "$P1_SELECTED_SLOT" = "$ACTIVE_SLOT" ] || die "p1 selector ($P1_SELECTED_SLOT) does not match active slot ($ACTIVE_SLOT)"
 if [ "$IS_SQUASHFS_TARGET" = 1 ]; then
@@ -1295,7 +1509,7 @@ if [ "$IS_SQUASHFS_TARGET" = 1 ] && [ "$SELECTOR_VERIFIED" = 1 ]; then
 	sync || die "sync after post-selection pending removal failed; selection may be armed"
 fi
 
-release_p1_if_owned
+release_p1_if_owned warn_only
 umount "$INACTIVE_MNT" || die "post-selection inactive umount failed; selection may be armed"
 INACTIVE_MOUNTED=0
 sync || die "post-selection sync failed; selection may be armed"
