@@ -2,8 +2,5 @@
 socket = "/run/albox-compositor/control.sock"
 uid = 1501
 
-[public_socket]
-enabled = false
-
 [recovery]
 stop_flag = "/run/albox/stop"

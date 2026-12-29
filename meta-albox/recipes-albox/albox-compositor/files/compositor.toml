@@ -1,2 +1,4 @@
-# Default albox-compositor config: starts no apps; the launcher is dispatched via albox-dispatcher.
-apps = []
+# Default albox-compositor config: managed mode only; clients come from the control socket.
+[control]
+socket = "/run/albox-compositor/control.sock"
+uid = 1501
