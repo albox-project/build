@@ -91,7 +91,7 @@ def test_commands_users_and_restart_limits(tmp_path: pathlib.Path) -> None:
     bus = "/run/albox/ipc-broker.sock"
     commands = {name: f"{s['command']} {s['command_args']}".strip() for name, s in settings.items()}
     assert commands == {
-        "albox-ipc-broker": f"/usr/bin/albox-ipc-broker --socket {bus} --identity-dir /etc/albox-ipc-broker/identity.d",
+        "albox-ipc-broker": f"/usr/bin/albox-ipc-broker --socket {bus} --identity-dir /etc/albox-ipc-broker/identity.d --interface-dir /usr/share/albox-ipc/interfaces --acl-dir /etc/albox-ipc-broker/acl.d",
         "albox-compositor": "/usr/libexec/albox/albox-compositor-run",
         "albox-registry": f"/usr/bin/albox-registry serve --db /mnt/data/albox/registry/registry.db --bus {bus}",
         "albox-spawn": "/usr/bin/albox-spawn",

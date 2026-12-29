@@ -5,7 +5,7 @@
 
 description="Albox IPC broker"
 command=/usr/bin/albox-ipc-broker
-command_args="--socket $ALBOX_BUS --identity-dir /etc/albox-ipc-broker/identity.d"
+command_args="--socket $ALBOX_BUS --identity-dir /etc/albox-ipc-broker/identity.d --interface-dir /usr/share/albox-ipc/interfaces --acl-dir /etc/albox-ipc-broker/acl.d"
 command_user=$ALBOX_USER
 
 depend() {
