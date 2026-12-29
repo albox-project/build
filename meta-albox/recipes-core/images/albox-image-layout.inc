@@ -98,9 +98,9 @@ albox_set_duo_fstab() {
 	boot_count=$(awk '$2 == "/boot" { count++ } END { print count+0 }' "$fstab")
 	[ "$boot_count" -le 1 ] || bbfatal "Duplicate /boot fstab entries for duo selector"
 	if [ "$boot_count" -eq 0 ]; then
-		printf 'LABEL=boot /boot ext4 defaults 0 2\n' >> "$fstab"
+		printf 'LABEL=boot /boot ext4 ro 0 2\n' >> "$fstab"
 	else
-		awk '$2 == "/boot" && $1 == "LABEL=boot" && $3 == "ext4" { good++ } END { exit !(good == 1) }' "$fstab" || bbfatal "Unexpected /boot fstab entry for duo selector"
+		awk '$2 == "/boot" && $1 == "LABEL=boot" && $3 == "ext4" && $4 ~ /(^|,)ro(,|$)/ && $4 !~ /(^|,)rw(,|$)/ { good++ } END { exit !(good == 1) }' "$fstab" || bbfatal "Unexpected /boot fstab entry for duo selector"
 	fi
 }
 

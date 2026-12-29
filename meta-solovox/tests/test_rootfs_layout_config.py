@@ -146,18 +146,26 @@ def check_duo_fstab_hook(append):
         assert result.returncode == 0, result.stderr
         contents = fstab.read_text()
         assert contents.startswith("/dev/root / ext4 ")
-        assert contents.count("LABEL=boot /boot ext4 defaults 0 2\n") == 1
+        assert contents.count("LABEL=boot /boot ext4 ro 0 2\n") == 1
         assert contents.count("LABEL=data /mnt/data ") == 1 and "/rootfs-B" not in contents
         fstab.write_text("LABEL=rootfs / ext4 defaults 0 1\nLABEL=data /mnt/data ext4 defaults 0 2\n")
         squash_script = script.replace('albox_set_duo_fstab\n', 'ALBOX_ROOTFS_FSTYPE=squashfs\nalbox_set_duo_fstab\n')
         squash = subprocess.run(["sh", "-c", squash_script], capture_output=True, text=True)
         assert squash.returncode == 0, squash.stderr
         assert fstab.read_text().startswith("/dev/root / squashfs ")
-        assert fstab.read_text().count("LABEL=boot /boot ext4") == 1
-        bad = contents + "LABEL=boot /boot ext4 defaults 0 2\n"
+        assert fstab.read_text().count("LABEL=boot /boot ext4 ro 0 2\n") == 1
+        for bad_opts in ("defaults", "rw", "ro,rw"):
+            fstab.write_text(f"LABEL=rootfs / ext4 defaults 0 1\nLABEL=data /mnt/data ext4 defaults 0 2\nLABEL=boot /boot ext4 {bad_opts} 0 2\n")
+            bad_res = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+            assert bad_res.returncode != 0 and "Unexpected /boot" in bad_res.stderr, (bad_opts, bad_res)
+        bad = contents + "LABEL=boot /boot ext4 ro 0 2\n"
         fstab.write_text(bad)
         result = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
         assert result.returncode != 0 and "Duplicate /boot" in result.stderr, result
+    upgrade_bb = (ROOT / "meta-albox/recipes-core/albox-upgrade/albox-upgrade_1.0.bb").read_text()
+    assert "openrc" in upgrade_bb and 'OPENRC_SERVICES:${PN} = "albox-boot-verify"' in upgrade_bb
+    assert 'OPENRC_AUTO_ENABLE:${PN} = "enable"' in upgrade_bb
+    assert 'OPENRC_RUNLEVEL:albox-boot-verify = "default"' in upgrade_bb
     assert "WIC_CREATE_EXTRA_ARGS:append = \"${@' --no-fstab-update' if d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo'" in append
     print("duo fstab hook keeps one slot-neutral root/data/boot set; WIC fstab rewrite disabled")
 
@@ -436,7 +444,7 @@ def main():
         assert mode in helper, mode
     assert "mkfs.ext4" in helper and "dumpe2fs" in helper and "bmaptool create" in helper
     upgrade = UPGRADE_RECIPE.read_text()
-    assert 'FILES:${PN} = "${sbindir}/albox-upgrade"' in upgrade
+    assert 'FILES:${PN} = "${sbindir}/albox-upgrade ${OPENRC_INITDIR}/albox-boot-verify"' in upgrade
     for dependency in ("albox-common-writer", "e2fsprogs-tune2fs", "util-linux-blkid", "util-linux-blockdev", "util-linux-findmnt"):
         assert dependency in upgrade, dependency
     common_recipe = COMMON_RECIPE.read_text()

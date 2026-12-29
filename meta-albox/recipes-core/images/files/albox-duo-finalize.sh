@@ -347,7 +347,7 @@ build_slot_payload() {
 	if [ "$root_type" = squashfs ]; then
 		printf '%s\n' "$fstab" | awk '
 			$2 == "/mnt/data" { data++; if ($3 != "ext4" || $1 != "LABEL=data") exit 1 }
-			$2 == "/boot" { boot++; if ($3 != "ext4" || $1 != "LABEL=boot") exit 1 }
+			$2 == "/boot" { boot++; if ($3 != "ext4" || $1 != "LABEL=boot" || $4 !~ /(^|,)ro(,|$)/ || $4 ~ /(^|,)rw(,|$)/) exit 1 }
 			END { if (data != 1 || boot != 1) exit 1 }
 		' || fail "duo payload data/boot fstab entries are not unique ext4 labels"
 	fi

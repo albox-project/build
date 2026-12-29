@@ -738,6 +738,43 @@ def check_squashfs_payload_and_manifest():
     print("PASS squashfs payload: compact %d bytes, manifest/hash match, manifest/URL validation verified" % actual_size)
 
 
+def check_boot_fstab_ro_rejected():
+    stamp = "20261229120000"
+    for bad_opts in ("defaults", "rw", "ro,rw"):
+        work = SCRATCH / ("squashfs-bad-boot-" + bad_opts.replace(",", "_"))
+        shutil.rmtree(work, ignore_errors=True)
+        tree = work / "rootfs"
+        (tree / "etc/albox-platform").mkdir(parents=True)
+        (tree / "etc/albox-platform/rootfs-layout").write_text("duo\n")
+        (tree / "etc/albox-platform/build").write_text(stamp + "\n")
+        (tree / "etc/fstab").write_text(
+            "/dev/root / squashfs ro 0 0\n"
+            "LABEL=data /mnt/data ext4 defaults 0 0\n"
+            f"LABEL=boot /boot ext4 {bad_opts} 0 0\n"
+        )
+        sqsh = work / "slot.squashfs"
+        subprocess.run(
+            ["mksquashfs", str(tree), str(sqsh), "-comp", "gzip", "-noappend", "-quiet"],
+            check=True,
+        )
+        with open(sqsh, "r+b") as fh:
+            fh.truncate(SLOT_BYTES)
+        deploy = work / "deploy"
+        deploy.mkdir(parents=True)
+        stub_bin = work / "bin"
+        stub_bin.mkdir(parents=True)
+        blkid_stub = stub_bin / "blkid"
+        blkid_stub.write_text("#!/bin/sh\necho squashfs\n")
+        blkid_stub.chmod(0o755)
+        res = subprocess.run(
+            ["sh", str(HELPER), "payload", str(sqsh), str(deploy), str(work), "bad", "bad", str(SLOT_BYTES), "", "squashfs"],
+            env={**__import__("os").environ, "PATH": str(stub_bin) + ":" + __import__("os").environ["PATH"]},
+            capture_output=True, text=True,
+        )
+        assert res.returncode != 0 and "not unique ext4 labels" in res.stderr, (bad_opts, res.stdout, res.stderr)
+    print("PASS squashfs payload rejects non-ro /boot fstab options (defaults, rw, ro,rw)")
+
+
 def main():
     SCRATCH.mkdir(parents=True, exist_ok=True)
     check_geometry()
@@ -749,6 +786,7 @@ def main():
     check_overlay_fstab()
     check_lower_id_hash()
     check_squashfs_payload_and_manifest()
+    check_boot_fstab_ro_rejected()
     return 0
 
 

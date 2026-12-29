@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+
+name="albox-boot-verify"
+description="Verify running slot boot files match the root image"
+
+depend() {
+	need localmount
+	use logger
+}
+
+start() {
+	ebegin "Verifying boot partition files"
+	/usr/sbin/albox-upgrade --verify-boot
+	eend $?
+}
