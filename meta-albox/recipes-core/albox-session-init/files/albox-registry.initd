@@ -6,11 +6,11 @@ description="Albox registry"
 command=/usr/bin/albox-registry
 command_args="serve --db /mnt/data/albox/registry/registry.db --bus $ALBOX_BUS"
 command_user=$ALBOX_USER
-# It waits up to 30 s for the bus before it exits.
+# It waits up to 10 s for the bus at startup before it exits (reconnects in-process after).
 respawn_period=180
 
 depend() {
-	need albox-ipc-broker
+	use albox-ipc-broker
 }
 
 start_pre() {

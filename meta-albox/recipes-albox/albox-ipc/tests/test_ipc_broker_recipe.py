@@ -11,7 +11,7 @@ CRATES = RECIPES / "albox-ipc/albox-ipc-broker-crates.inc"
 def test_broker_recipe_and_lockfile_pins() -> None:
     recipe = BROKER.read_text()
     crates = CRATES.read_text()
-    assert 'SRCREV = "8c71d76cbd9c913576a4bd774536700552d013f1"' in recipe
+    assert 'SRCREV = "ef301accd1efa775fd2473669cd63984eeefbde6"' in recipe
     assert '--bin albox-ipc-broker' in recipe
     assert 'install -D -m 0755 ${B}/target/${TARGET_SYS}/release/albox-ipc-broker' in recipe
     assert 'install -d -m 0755 ${D}${sysconfdir}/albox-ipc-broker/identity.d' in recipe

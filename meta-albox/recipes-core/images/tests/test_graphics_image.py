@@ -595,8 +595,8 @@ def test_real_launcher_archive_and_install():
         wallpaper = tar.extractfile("albox-launcher-0.1.0/assets/home-wallpaper.jpg").read()
         assert hashlib.sha256(wallpaper).hexdigest() == "d43307e2cc4dbd805232038439768ec3b074112c29577f9b3bd0a76b0fdd08bb"
         cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
-        assert tomllib.loads(cargo)["dependencies"]["albox-ipc"] == "0.2.0"
-    assert "4c76e0d66aa8ccb64c5054be0476920a7f270aff" in recipe
+        assert tomllib.loads(cargo)["dependencies"]["albox-ipc"] == "0.2.2"
+    assert "b4362030869501303c8b9e12c41a482c0f40cc2b" in recipe
     assert "file://app.toml" not in recipe
     assert not (directory / "files/app.toml").exists()
     assert "--features backend-wayland,renderer-skia-opengl,renderer-software" in recipe
@@ -626,7 +626,7 @@ def test_real_launcher_archive_and_install():
     assert re.sub(r"/\*.*?\*/", "", shim, flags=re.S).strip() == "char __libc_single_threaded = 0;"
     assert "${datadir}/albox-launcher/licenses" in recipe
     assert 'SRCREV_albox-ipc' not in recipe
-    assert 'crate://crates.io/albox-ipc/0.2.0' in crates
+    assert 'crate://crates.io/albox-ipc/0.2.2' in crates
     assert 'crate://crates.io/albox-ipc-codegen/0.1.0' in crates
     assert "mv ${D}${bindir}/albox-launcher ${D}/usr/apps/com.albox.app.launcher/albox-launcher" in recipe
     assert "rmdir ${D}${bindir} 2>/dev/null || true" in recipe

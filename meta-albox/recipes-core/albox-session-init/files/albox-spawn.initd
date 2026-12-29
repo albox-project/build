@@ -7,7 +7,7 @@ command=/usr/bin/albox-spawn
 supervise_daemon_args="--oom-score-adj -500"
 
 depend() {
-	need albox-ipc-broker
+	:;
 }
 
 start_pre() {
