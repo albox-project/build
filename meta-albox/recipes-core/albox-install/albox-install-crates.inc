@@ -3,7 +3,8 @@
 # from Cargo.lock
 SRC_URI += " \
     crate://crates.io/adler2/2.0.1 \
-    crate://crates.io/albox-ipc/0.1.0 \
+    crate://crates.io/albox-ipc/0.2.0 \
+    crate://crates.io/albox-ipc-codegen/0.1.0 \
     crate://crates.io/ar/0.9.0 \
     crate://crates.io/bitflags/2.13.2 \
     crate://crates.io/byteorder/1.5.1 \
@@ -50,7 +51,8 @@ SRC_URI += " \
 "
 
 SRC_URI[adler2-2.0.1.sha256sum] = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
-SRC_URI[albox-ipc-0.1.0.sha256sum] = "1d39740c0e0fb41b7d5424000c8d499e1d327855236bd5d06d8705c54e64a15c"
+SRC_URI[albox-ipc-0.2.0.sha256sum] = "3a5315a121ed649dec6edc63aad490b1b1150aa1763dbe32b6b0c158b8953bfc"
+SRC_URI[albox-ipc-codegen-0.1.0.sha256sum] = "c4647255ec6ffae0d0c28f8165a6934704a142903eaecfff697bc48f18186710"
 SRC_URI[ar-0.9.0.sha256sum] = "d67af77d68a931ecd5cbd8a3b5987d63a1d1d1278f7f6a60ae33db485cdebb69"
 SRC_URI[bitflags-2.13.2.sha256sum] = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 SRC_URI[byteorder-1.5.1.sha256sum] = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"

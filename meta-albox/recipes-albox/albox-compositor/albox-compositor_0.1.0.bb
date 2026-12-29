@@ -5,10 +5,10 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 SRC_URI = "git://github.com/albox-project/albox-compositor.git;protocol=https;branch=main \
            file://compositor.toml \
            file://compositor-session.toml"
-SRCREV = "629ffcfffe8022d09e27c057802d55949aebec89"
+SRCREV = "b1297680a5fbbf8abc3d194e7255fe49658a9632"
 S = "${WORKDIR}/git"
 
-export ALBOX_GIT_HASH = "629ffcfffe8022d09e27c057802d55949aebec89"
+export ALBOX_GIT_HASH = "b1297680a5fbbf8abc3d194e7255fe49658a9632"
 
 inherit cargo pkgconfig cargo-update-recipe-crates
 
