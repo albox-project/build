@@ -2,7 +2,7 @@
 # Board-only session runtime proof. Stream over SSH; never install this file.
 set -u
 COMPOSITOR_PIN=629ffcfffe8022d09e27c057802d55949aebec89
-DISPATCHER_PIN=07125002091fc8a81d32aed5904bebab9693edf2
+DISPATCHER_PIN=f451f86e029c8036bb39cd42eec0adcfe4d31a5d
 # Dispatcher backoff and crash-loop behavior remains unchanged from 4854d8a.
 FAST_FAILURE_S=${FAST_FAILURE_S:-10}
 PROBE_S=${PROBE_S:-12} ROOT_PROBE_S=${ROOT_PROBE_S:-12}
@@ -122,17 +122,22 @@ preflight(){
 }
 setup_runtime(){
  RUNTIME_CREATED=1
- mkdir -p "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher" "$RUN_ROOT/albox-spawn"
+LAUNCHER_UID=10000
+UID_MAP_DIR=$RUN_DIR/uid-map
+UID_MAP=$UID_MAP_DIR/uids
+ mkdir -p "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher" "$RUN_ROOT/albox-spawn" "$UID_MAP_DIR"
  chown albox-sys:albox-sys "$RUN_ROOT/albox" "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
  chmod 0751 "$RUN_ROOT/albox"; chmod 0750 "$RUN_ROOT/albox-compositor" "$RUN_ROOT/albox-dispatcher"
- chown root:root "$RUN_ROOT/albox-spawn"; chmod 0755 "$RUN_ROOT/albox-spawn"
+ chown root:root "$RUN_ROOT/albox-spawn" "$UID_MAP_DIR"; chmod 0755 "$RUN_ROOT/albox-spawn"; chmod 0700 "$UID_MAP_DIR"
+ printf '%s\t%s\n' "$LAUNCHER_ID" "$LAUNCHER_UID" > "$UID_MAP"
+ chown root:root "$UID_MAP"; chmod 0600 "$UID_MAP"
  XDG=$RUN_DIR/xdg; mkdir "$XDG"; chown albox-sys:albox-sys "$XDG"; chmod 0700 "$XDG"
  awk -F '\t' -v id="$LAUNCHER_ID" -v exe="$LAUNCHER_PATH" -v wrapper="$WRAPPER_PATH" -v owned_log="$LAUNCHER_LOG" '
   $1 == id && NF == 2 && $2 == exe { print id "\t" wrapper "\t" owned_log; seen++; next }
   { print }
   END { if (seen != 1) exit 1 }' "$ETC_DIR/albox-dispatch/spawn.table" > "$SCRATCH_TABLE" || fail 'scratch spawn table rewrite failed'
  chown root:root "$SCRATCH_TABLE"; chmod 0600 "$SCRATCH_TABLE"
- : > "$LAUNCHER_LOG"; chown albox:albox "$LAUNCHER_LOG"; chmod 0600 "$LAUNCHER_LOG"
+ : > "$LAUNCHER_LOG"; chown "$LAUNCHER_UID:$LAUNCHER_UID" "$LAUNCHER_LOG"; chmod 0600 "$LAUNCHER_LOG"
 }
 # start_daemon NAME RUNNER CMD...: the runner execs, so NAME_PID is the daemon's pid.
 start_daemon(){
@@ -169,7 +174,7 @@ start_stack(){
  [ -S "$RUN_ROOT/seatd.sock" ] || fail 'seatd socket missing'
  [ "$(sock_stat "$RUN_ROOT/seatd.sock")" = 'root:seatd 770' ] || fail 'seatd socket group mismatch'
  start_broker
-  start_daemon spawn as_root "$BIN_DIR/albox-spawn" --socket "$SPAWN" --table "$SCRATCH_TABLE" --client-uid 1501
+  start_daemon spawn as_root "$BIN_DIR/albox-spawn" --socket "$SPAWN" --table "$SCRATCH_TABLE" --uid-map "$UID_MAP" --client-uid 1501
  make_db_dir "$RUN_DIR/reg-state/db"
  start_registry "$ETC_DIR/albox-preference" "$RUN_DIR/reg-state/db/registry.db"; wait_registry
  if uinput_present; then start_uinput_helper; fi
@@ -271,13 +276,13 @@ dump_startup_diagnostics(){
 }
 check_fixture_up(){
  expect_one_fixture
- st=$(proc_status "$FIXTURE_PID"); printf '%s\n' "$st" | grep -q '^Uid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || fail 'launcher uid mismatch'
- printf '%s\n' "$st" | grep -q '^Gid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || fail 'launcher gid mismatch'
+ st=$(proc_status "$FIXTURE_PID"); printf '%s\n' "$st" | grep -q "^Uid:[[:space:]]*$LAUNCHER_UID[[:space:]]*$LAUNCHER_UID[[:space:]]*$LAUNCHER_UID[[:space:]]*$LAUNCHER_UID$" || fail 'launcher uid mismatch'
+ printf '%s\n' "$st" | grep -q "^Gid:[[:space:]]*$LAUNCHER_UID[[:space:]]*$LAUNCHER_UID[[:space:]]*$LAUNCHER_UID[[:space:]]*$LAUNCHER_UID$" || fail 'launcher gid mismatch'
  printf '%s\n' "$st" | grep -q '^Groups:[[:space:]]*$' || fail 'launcher supplementary groups not empty'
  printf '%s\n' "$st" | grep -q '^NoNewPrivs:[[:space:]]*1$' || fail 'launcher NoNewPrivs missing'
  [ "$(exe_of "$FIXTURE_PID")" = "$LAUNCHER_PATH" ] || fail 'launcher /proc exe mismatch'
  case "$(fd3_target "$FIXTURE_PID")" in socket:*) ;; *) fail 'launcher Wayland fd 3 missing' ;; esac
- [ "$(sock_stat "$LAUNCHER_LOG")" = 'albox:albox 600' ] || fail 'launcher log owner or mode mismatch'
+ [ "$(stat -c '%u:%g %a' "$LAUNCHER_LOG")" = "$LAUNCHER_UID:$LAUNCHER_UID 600" ] || fail 'launcher log owner or mode mismatch'
  report 'SPAWN_DROP_PRIVS PASS'
  if ! wait_content_flip "$1"; then dump_startup_diagnostics; fail 'CLIENT_CONTENT flip missing'; fi
  report 'LAUNCHER_START PASS'; report 'LAUNCHER_FIRST_BUFFER PASS'; report "FIRST_FRAME_DELTA ms=$(( frame_time - COMP_START ))"
@@ -471,7 +476,11 @@ check_dispatcher_tiles_and_launch(){
  p=$(wait_app_pid "$APP_PATH") || { dump_input_diagnostics; fail 'test app did not start'; }
  [ "$(printf '%s\n' "$p" | wc -l)" = 1 ] || { dump_input_diagnostics; fail 'test app count is not one'; }
  APP_PID=$p
- st=$(proc_status "$APP_PID"); printf '%s\n' "$st" | grep -q '^Uid:[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500[[:space:]]*1500$' || { dump_input_diagnostics; fail 'test app uid mismatch'; }
+ APP_UID=$(awk -F '\t' -v id="$APP_ID" '$1 == id { print $2; exit }' "$UID_MAP")
+ case $APP_UID in ''|*[!0-9]*) dump_input_diagnostics; fail 'test app uid missing from map' ;; esac
+ [ "$APP_UID" -ge 10000 ] && [ "$APP_UID" -le 59999 ] && [ "$APP_UID" != "$LAUNCHER_UID" ] || { dump_input_diagnostics; fail 'test app uid invalid or matches launcher'; }
+ st=$(proc_status "$APP_PID"); printf '%s\n' "$st" | grep -q "^Uid:[[:space:]]*$APP_UID[[:space:]]*$APP_UID[[:space:]]*$APP_UID[[:space:]]*$APP_UID$" || { dump_input_diagnostics; fail 'test app uid mismatch'; }
+ printf '%s\n' "$st" | grep -q "^Gid:[[:space:]]*$APP_UID[[:space:]]*$APP_UID[[:space:]]*$APP_UID[[:space:]]*$APP_UID$" || { dump_input_diagnostics; fail 'test app gid mismatch'; }
  exe=$(exe_of "$APP_PID"); [ -n "$exe" ] && [ "$(stat -Lc '%d:%i' "$exe")" = "$(stat -Lc '%d:%i' "$APP_PATH")" ] || { dump_input_diagnostics; fail 'test app /proc exe mismatch'; }
  # Before our own activate: the launch alone has to bring the app to the front.
  comp_focus=$(wait_line_after "$RUN_DIR/compositor.log" "$compositor_off" "CONTROL_APP_FOCUS.*label=$APP_ID") || { dump_input_diagnostics; fail 'compositor focus for test app missing'; }

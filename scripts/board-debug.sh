@@ -14,11 +14,13 @@
 # The board runs BusyBox only: everything on it is plain POSIX sh; filtering
 # and sorting happen on the host.
 
-DEBUG_DIR=/run/albox-debug
+DEBUG_DIR=${DEBUG_DIR:-/run/albox-debug}
 KEYS_DIR=/run/albox-debug-keys
 MARKER=/etc/albox/debug-capable
+UID_MAP=${UID_MAP:-/mnt/data/albox-spawn/uids}
+SYSTEM_PREF=${SYSTEM_PREF:-/etc/albox-preference/system.toml}
 # file:owner pairs; registry.log is intentionally absent.
-LOG_SPECS="compositor:albox-sys dispatcher:albox-sys launcher:albox spawn:root keys:root"
+LOG_SPECS="compositor:albox-sys dispatcher:albox-sys launcher:mapped spawn:root keys:root"
 
 usage() {
     cat >&2 <<EOF
@@ -43,7 +45,11 @@ precreate_cmd() {
         name=${spec%%:*}
         owner=${spec##*:}
         f="$DEBUG_DIR/$name.log"
-        out="$out touch $f && chown $owner:$owner $f && chmod 0600 $f &&"
+        if [ "$name" = launcher ]; then
+            out="$out { id=\$(awk '/^\[/{in_sec=(\$0==\"[\\\"boot.launcher_app_id\\\"]\"); next} in_sec && /^[[:space:]]*default[[:space:]]*=/{sub(/^[^\"]*\"/,\"\"); sub(/\".*\$/,\"\"); print; exit}' $SYSTEM_PREF 2>/dev/null); [ -n \"\$id\" ] || id=com.albox.app.launcher; uid=\$(awk -F'\\t' -v id=\"\$id\" '\$1==id{print \$2; exit}' $UID_MAP 2>/dev/null); case \$uid in ''|*[!0-9]*) echo \"warning: no valid launcher uid for \$id in $UID_MAP; skipping $f\" >&2 ;; *) if [ \"\$uid\" -ge 10000 ] && [ \"\$uid\" -le 59999 ]; then touch $f && chown \"\$uid:\$uid\" $f && chmod 0600 $f || exit 1; else echo \"warning: launcher uid \$uid out of range for \$id in $UID_MAP; skipping $f\" >&2; fi ;; esac; } &&"
+        else
+            out="$out touch $f && chown $owner:$owner $f && chmod 0600 $f &&"
+        fi
     done
     printf '%s true' "$out"
 }

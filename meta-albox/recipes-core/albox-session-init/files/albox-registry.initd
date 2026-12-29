@@ -16,7 +16,7 @@ depend() {
 start_pre() {
 	# Never create the database directory below an empty mount point.
 	mountinfo -q /mnt/data || return 0
-	# Apps (uid 1500) get no access; group albox-sys may only pass through.
+	# Apps (uid 10000..59999) get no access; group albox-sys may only pass through.
 	checkpath -d -m 0710 -o root:albox-sys /mnt/data/albox
 	checkpath -d -m 0700 -o "$ALBOX_USER" /mnt/data/albox/registry
 }
