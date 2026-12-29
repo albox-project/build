@@ -69,20 +69,31 @@ def _bind(path: pathlib.Path) -> socket.socket:
     return bus
 
 
-def test_every_service_needs_the_broker(tmp_path: pathlib.Path) -> None:
+def test_service_dependencies(tmp_path: pathlib.Path) -> None:
     root = _tree(tmp_path)
     needs = {}
+    uses = {}
     for name in SERVICES:
         result = _service(root, name, "depend")
         assert result.returncode == 0, result.stderr
+        assert not any(line.startswith(("after ", "want ", "before ")) for line in result.lines), result.lines
         needs[name] = {line.split()[1] for line in result.lines if line.startswith("need ")}
+        uses[name] = {line.split()[1] for line in result.lines if line.startswith("use ")}
     assert needs == {
         "albox-ipc-broker": {"localmount"},
-        "albox-compositor": {"albox-ipc-broker", "seatd"},
-        "albox-registry": {"albox-ipc-broker"},
-        "albox-spawn": {"albox-ipc-broker"},
-        "albox-dispatcher": {"albox-ipc-broker", "albox-registry", "albox-spawn"},
+        "albox-compositor": {"seatd"},
+        "albox-registry": set(),
+        "albox-spawn": set(),
+        "albox-dispatcher": {"albox-registry", "albox-spawn"},
     }
+    assert uses == {
+        "albox-ipc-broker": {"logger"},
+        "albox-compositor": {"albox-debug-keys"},
+        "albox-registry": {"albox-ipc-broker"},
+        "albox-spawn": set(),
+        "albox-dispatcher": {"albox-ipc-broker", "albox-compositor"},
+    }
+    assert all("albox-ipc-broker" not in deps for deps in needs.values())
 
 
 def test_commands_users_and_restart_limits(tmp_path: pathlib.Path) -> None:
@@ -105,8 +116,10 @@ def test_commands_users_and_restart_limits(tmp_path: pathlib.Path) -> None:
         assert (s["respawn_delay"], s["respawn_max"]) == ("1", "4")
         # Without KILL, a daemon that ignores TERM would never stop.
         assert s["retry"] == "TERM/5/KILL/3"
-        # Registry and dispatcher wait up to 30 s before they exit, so five
-        # exits need more than the 60 s that the others get.
+        # Registry and dispatcher wait up to 10 s for the bus at startup before
+        # exiting (dispatcher also has a separate 10 s registry query budget
+        # without exiting), so 5 exits x 10 s + 4 x 1 s respawn_delay = 54 s is
+        # close to the 60 s default.
         assert s["respawn_period"] == ("180" if name in ("albox-registry", "albox-dispatcher") else "60")
     assert settings["albox-spawn"]["supervise_daemon_args"] == "--oom-score-adj -500"
 
@@ -138,10 +151,12 @@ def test_runtime_directories(tmp_path: pathlib.Path) -> None:
     root = _tree(tmp_path)
     expected = {
         "albox-compositor": [("/run/albox-compositor", 0o750, "albox-sys:albox-sys"),
-                             ("/run/albox-xdg", 0o700, "albox-sys:albox-sys")],
+                             ("/run/albox-xdg", 0o700, "albox-sys:albox-sys"),
+                             ("/run/albox", 0o751, "albox-sys:albox-sys")],
         "albox-spawn": [("/run/albox-spawn", 0o755, "root:root")],
         "albox-dispatcher": [("/run/albox-dispatcher", 0o750, "albox-sys:albox-sys")],
     }
+    (root / "run/albox").rmdir()
     for name, directories in expected.items():
         result = _service(root, name, "start", umask=0o077)
         assert result.returncode == 0, result.stderr

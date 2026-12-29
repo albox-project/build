@@ -7,7 +7,7 @@ command=/usr/libexec/albox/albox-compositor-run
 command_user=$ALBOX_USER
 
 depend() {
-	need albox-ipc-broker seatd
+	need seatd
 	use albox-debug-keys
 }
 
@@ -16,5 +16,6 @@ start_pre() {
 	# XDG_RUNTIME_DIR: the compositor requires mode 0700.
 	checkpath -d -m 0700 -o "$ALBOX_USER" /run/albox-xdg
 	# Left by the recovery chord.
+	checkpath -d -m 0751 -o "$ALBOX_USER" /run/albox
 	rm -f /run/albox/stop
 }

@@ -526,24 +526,30 @@ crate checksums. Raspberry Pi graphics images do not include the controller.
 ## Albox session
 
 The Solovox `albox-image-graphics` starts the Albox compositor and launcher at
-boot. Each daemon is an OpenRC service, and all of them need `albox-ipc-broker`:
+boot. Each daemon is an OpenRC service; only `albox-registry` and
+`albox-dispatcher` use `albox-ipc-broker`:
 
 | Service | Starts after |
 |---|---|
-| `albox-ipc-broker` | the local filesystems |
-| `albox-registry`, `albox-spawn` | `albox-ipc-broker` |
-| `albox-compositor` | `albox-ipc-broker`, `seatd` |
-| `albox-dispatcher` | `albox-ipc-broker`, `albox-registry`, `albox-spawn`, `albox-compositor` |
+| `albox-ipc-broker` | the local filesystems (uses `logger`) |
+| `albox-spawn` | none |
+| `albox-compositor` | `seatd` (uses `albox-debug-keys`) |
+| `albox-registry` | uses `albox-ipc-broker` |
+| `albox-dispatcher` | `albox-registry`, `albox-spawn`; uses `albox-ipc-broker`, `albox-compositor` |
 
 The broker counts as started once its socket exists. If it has none after 10 s,
-the start fails and the other services stay down. By hand, on the board:
+only `albox-ipc-broker` fails to start; `albox-registry` and `albox-dispatcher`
+only use it (wait up to 10 s at startup before exiting, reconnect in-process
+after), and `albox-compositor` and `albox-spawn` do not depend on it. By hand,
+on the board:
 
 ```sh
 rc-status                               # state, uptime and restart count
-rc-service albox-ipc-broker stop        # stops every Albox service
+rc-service albox-ipc-broker stop        # stops only albox-ipc-broker
 openrc                                  # starts every service that is not running
-rc-service albox-ipc-broker restart     # restarts every Albox service
-rc-service albox-compositor restart     # restarts one, and what needs it
+rc-service albox-ipc-broker restart     # restarts only albox-ipc-broker; running daemons stay up and reconnect
+rc-service albox-compositor restart     # restarts one; dispatcher only uses it
+for s in albox-dispatcher albox-registry albox-spawn albox-compositor albox-ipc-broker; do rc-service "$s" stop; done
 ```
 
 | Situation | What to do or expect |

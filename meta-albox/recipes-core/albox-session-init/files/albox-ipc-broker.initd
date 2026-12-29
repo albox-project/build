@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-# Every other Albox service needs this one, so it starts first and stops last.
+# albox-registry and albox-dispatcher use this service for boot ordering and socket readiness; stopping or restarting it does not tear down the session.
 
 . /usr/libexec/albox/albox-service.sh
 
@@ -18,7 +18,7 @@ start_pre() {
 	rm -f "$ALBOX_BUS"
 }
 
-# The services that need the broker start after this returns, so return only
+# The services that use the broker start after this returns, so return only
 # once the bus exists.
 start_post() {
 	local tries=0

@@ -1,5 +1,5 @@
 SUMMARY = "Albox session services and static accounts"
-DESCRIPTION = "OpenRC services for the Albox daemons, all of which need albox-ipc-broker"
+DESCRIPTION = "OpenRC services for the Albox daemons; registry and dispatcher use albox-ipc-broker"
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COREBASE}/meta/COPYING.MIT;md5=3da9cfbcb788c80a0384361b4de20420"
 

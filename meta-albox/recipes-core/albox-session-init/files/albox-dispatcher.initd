@@ -6,12 +6,12 @@ description="Albox dispatcher"
 command=/usr/bin/albox-dispatcher
 command_args="--bus $ALBOX_BUS"
 command_user=$ALBOX_USER
-# It waits up to 30 s for the registry before it exits.
+# It waits up to 10 s for the bus at startup before it exits (reconnects in-process after); registry queries use a separate 10 s budget without exiting.
 respawn_period=180
 
 depend() {
-	need albox-ipc-broker albox-registry albox-spawn
-	use albox-compositor
+	need albox-registry albox-spawn
+	use albox-ipc-broker albox-compositor
 }
 
 start_pre() {
