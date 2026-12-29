@@ -16,7 +16,7 @@ SGC_RECIPE = ROOT / "meta-albox/recipes-graphics/simple-graphics-controller/simp
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
-COMMIT = '43bbb1aada47463162d2a21bff6199f639d82966'
+COMMIT = '89144db7a97b8cee2953615b907dd7ed0b0e9e05'
 
 def test_graphics_image_composition():
 	text = IMAGE.read_text()
@@ -180,8 +180,6 @@ def test_compositor_ships_session_config():
 
         'control': {'socket': '/run/albox-compositor/control.sock', 'uid': 1501},
 
-        'public_socket': {'enabled': False},
-
         'recovery': {'stop_flag': '/run/albox/stop'},
 
     }
@@ -207,7 +205,15 @@ def test_compositor_ships_roleless_default_config():
 
     cfg = tomllib.loads((COMPOSITOR.parent / 'files/compositor.toml').read_text())
 
-    assert cfg == {'apps': []}
+    assert cfg == {'control': {'socket': '/run/albox-compositor/control.sock', 'uid': 1501}}
+
+    passwd = ROOT / 'meta-albox/recipes-core/albox-session-init/files/passwd'
+
+    albox_sys = next(line for line in passwd.read_text().splitlines()
+
+                     if line.startswith('albox-sys:'))
+
+    assert cfg['control']['uid'] == int(albox_sys.split(':')[2])
 
 def test_essential_does_not_autostart_compositor():
 
