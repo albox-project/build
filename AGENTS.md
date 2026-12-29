@@ -357,6 +357,17 @@ Rows: T-numbers in the board.
   `PACKAGECONFIG:pn-nftables = "mini-gmp readline"`.
 
 ### Build, flash, proof
+
+- **Never change boot files on a board by hand. No exceptions without the
+  human's yes, asked for that exact change.** This covers everything under
+  `/boot` (kernel, DTB, initramfs, slot selector, boot env, extlinux), a
+  slot's root image and the raw boot device. Install only with a plain
+  `albox-upgrade <url>`: no fake `reboot` on `PATH`, no file swapped before,
+  during or after it, no kernel carried over from another image, no guard
+  appended to an initramfs. Nothing on the board prevents any of this: root
+  over SSH can write all of it. If an install is refused, or an image seems
+  unsafe to boot unattended, stop, say so and let the human decide. A hand-made
+  change leaves the slot unlike its image, and the next upgrade is refused.
 - **Build with ONE `bitbake` invocation.** Two (`-f -c rootfs`, then the
   image) leave `/etc/albox-platform/build` older than the deploy stamp and confuse the
   reviewer and the human.
