@@ -1,6 +1,6 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
-SRC_URI += "file://root.initd file://localmount.confd file://data-ro.initd"
+SRC_URI += "file://root.initd file://localmount.confd file://data-ro.initd file://90-albox-ptrace.conf"
 # Drop it when OpenRC no longer waits in a blocking open() of its control fifo.
 SRC_URI += "file://0001-supervise-daemon-do-not-miss-a-daemon-that-dies-earl.patch"
 
@@ -25,6 +25,8 @@ do_install:append() {
     install -m 0755 ${WORKDIR}/root.initd ${D}${OPENRC_INITDIR}/root
     install -m 0755 ${WORKDIR}/data-ro.initd ${D}${OPENRC_INITDIR}/data-ro
     install -m 0644 ${WORKDIR}/localmount.confd ${D}${OPENRC_CONFDIR}/localmount
+    install -d ${D}${sysconfdir}/sysctl.d
+    install -m 0644 ${WORKDIR}/90-albox-ptrace.conf ${D}${sysconfdir}/sysctl.d/90-albox-ptrace.conf
 
     # /etc/inittab starts the login prompts. With both scripts there, OpenRC
     # complains at each boot about a service that is both real and virtual.

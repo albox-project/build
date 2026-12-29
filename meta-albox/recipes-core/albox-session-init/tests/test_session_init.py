@@ -170,6 +170,18 @@ def test_registry_directory_needs_mounted_data(tmp_path: pathlib.Path, umask: in
     assert stat.S_IMODE((root / "mnt/data/albox/registry").stat().st_mode) == 0o700
 
 
+def test_spawn_directory_needs_mounted_data(tmp_path: pathlib.Path) -> None:
+    root = _tree(tmp_path)
+    result = _service(root, "albox-spawn", "start", mounted=False)
+    assert result.returncode == 0, result.stderr
+    assert not list((root / "mnt/data").iterdir())
+
+    result = _service(root, "albox-spawn", "start")
+    assert result.returncode == 0, result.stderr
+    assert "checkpath -d -m 0700 -o root:root /mnt/data/albox-spawn" in result.lines
+    assert stat.S_IMODE((root / "mnt/data/albox-spawn").stat().st_mode) == 0o700
+
+
 def test_recovery_chord_until_the_next_start(tmp_path: pathlib.Path) -> None:
     root = _tree(tmp_path)
     (root / "run/albox-xdg").mkdir()

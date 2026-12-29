@@ -28,7 +28,8 @@ auth. Typical run: `enable`, `clear`, `keys "..."`, wait for `LAUNCHER_IDLE`,
 
 `enable` creates `/run/albox-debug` (root:root 0755) and then, each with mode
 0600: `compositor.log` and `dispatcher.log` (owner albox-sys), `launcher.log`
-(owner albox, resolved by name), `spawn.log` and `keys.log`
+(owner set to the launcher's stable UID from `/mnt/data/albox-spawn/uids`),
+`spawn.log` and `keys.log`
 (owner root). It is idempotent and re-asserts owner and mode. `registry.log` is
 not created. `clear` removes the files and recreates them through the same
 step; it never truncates, because the writers detect a replaced file by inode
@@ -123,8 +124,9 @@ file the written order is kept (stable sort).
   (the `albox-debug-keys` service, in the same package as the helper binary and
   `/etc/albox/debug-capable`). Only root can write
   its FIFO; it is not present on images without the marker.
-- `launcher.log` is owned by uid 1500 (the app user) so the unprivileged
-  launcher can write it, and is therefore readable and writable by that uid.
+- `launcher.log` is owned by the launcher's stable UID from
+  `/mnt/data/albox-spawn/uids` so the unprivileged launcher can write it, and is
+  therefore readable and writable by that UID.
   This is accepted: the file lives on tmpfs, exists only while the manager has
   enabled debugging, holds only UI event tags, and the writer refuses any file
   whose owner, mode or link count is not the expected one.
