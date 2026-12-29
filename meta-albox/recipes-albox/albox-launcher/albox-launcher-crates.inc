@@ -1,4 +1,4 @@
-# From albox-launcher Cargo.lock at 97d3c759070303ae7a01e8eb498c52c550f60631
+# From albox-launcher Cargo.lock at 4c76e0d66aa8ccb64c5054be0476920a7f270aff
 
 # from Cargo.lock
 SRC_URI += " \
@@ -7,7 +7,8 @@ SRC_URI += " \
     crate://crates.io/adler2/2.0.1 \
     crate://crates.io/ahash/0.8.17 \
     crate://crates.io/aho-corasick/1.1.5 \
-    crate://crates.io/albox-ipc/0.1.0 \
+    crate://crates.io/albox-ipc/0.2.0 \
+    crate://crates.io/albox-ipc-codegen/0.1.0 \
     crate://crates.io/allocator-api2/0.2.22 \
     crate://crates.io/android-activity/0.6.1 \
     crate://crates.io/android-properties/0.2.2 \
@@ -522,7 +523,8 @@ SRC_URI[ab_glyph_rasterizer-0.1.10.sha256sum] = "366ffbaa4442f4684d91e2cd7c5ea7c
 SRC_URI[adler2-2.0.1.sha256sum] = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 SRC_URI[ahash-0.8.17.sha256sum] = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 SRC_URI[aho-corasick-1.1.5.sha256sum] = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
-SRC_URI[albox-ipc-0.1.0.sha256sum] = "1d39740c0e0fb41b7d5424000c8d499e1d327855236bd5d06d8705c54e64a15c"
+SRC_URI[albox-ipc-0.2.0.sha256sum] = "3a5315a121ed649dec6edc63aad490b1b1150aa1763dbe32b6b0c158b8953bfc"
+SRC_URI[albox-ipc-codegen-0.1.0.sha256sum] = "c4647255ec6ffae0d0c28f8165a6934704a142903eaecfff697bc48f18186710"
 SRC_URI[allocator-api2-0.2.22.sha256sum] = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 SRC_URI[android-activity-0.6.1.sha256sum] = "0f2a1bb052857d5dd49572219344a7332b31b76405648eabac5bc68978251bcd"
 SRC_URI[android-properties-0.2.2.sha256sum] = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"

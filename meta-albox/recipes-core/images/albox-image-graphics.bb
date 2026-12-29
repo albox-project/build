@@ -37,7 +37,7 @@ albox_graphics_check_preferences() {
     albox-registry check --allow-nonroot-owner --apps-root "${IMAGE_ROOTFS}/usr/apps" "${IMAGE_ROOTFS}${sysconfdir}/albox-preference" || \
         bbfatal "preference declaration check failed"
 }
-ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_generate_system_preference; albox_graphics_check_preferences; albox_graphics_check_identities; albox_graphics_check_ipc_policy; "
+ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_generate_system_preference; albox_graphics_check_preferences; albox_graphics_check_identities; albox_graphics_check_ipc_policy; albox_graphics_check_broker_uid; "
 
 # SGC belongs to albox-image-simple-graphics. It gets in here through
 # `devtool build-image`, which adds the package of every workspace recipe.
@@ -230,4 +230,100 @@ python albox_graphics_check_ipc_policy() {
             bb.fatal(f"IPC ACL for {service} missing request ops: {missing_reqs}")
         if missing_evts:
             bb.fatal(f"IPC ACL for {service} missing event ops: {missing_evts}")
+}
+
+python albox_graphics_check_broker_uid() {
+    import os
+    import re
+    import stat
+
+    root = os.path.realpath(d.getVar("IMAGE_ROOTFS"))
+    sysconfdir = d.getVar("sysconfdir").lstrip("/")
+    libexecdir = d.getVar("libexecdir").lstrip("/")
+
+    initd_path = os.path.join(root, sysconfdir, "init.d", "albox-ipc-broker")
+    try:
+        with open(initd_path, encoding="utf-8") as stream:
+            initd_lines = stream.read().splitlines()
+    except OSError as error:
+        bb.fatal(f"cannot read {initd_path}: {error}")
+
+    cmd_user = None
+    for line in initd_lines:
+        if line.startswith("command_user="):
+            val = line.split("=", 1)[1].strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                val = val[1:-1]
+            cmd_user = val
+            break
+    if not cmd_user:
+        bb.fatal("missing or empty command_user in albox-ipc-broker init script")
+
+    match = re.fullmatch(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))", cmd_user)
+    if match:
+        var_name = match.group(1) or match.group(2)
+        svc_sh_path = os.path.join(root, libexecdir, "albox", "albox-service.sh")
+        try:
+            with open(svc_sh_path, encoding="utf-8") as stream:
+                svc_lines = stream.read().splitlines()
+        except OSError as error:
+            bb.fatal(f"cannot read {svc_sh_path}: {error}")
+        resolved = None
+        for line in svc_lines:
+            if line.startswith(var_name + "="):
+                val = line.split("=", 1)[1].strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                    val = val[1:-1]
+                resolved = val
+                break
+        if not resolved:
+            bb.fatal(f"cannot resolve {var_name} in albox-service.sh")
+        cmd_user = resolved
+
+    broker_user = cmd_user.split(":", 1)[0]
+    if not broker_user:
+        bb.fatal("empty broker user after stripping group")
+
+    passwd_path = os.path.join(root, sysconfdir, "passwd")
+    try:
+        with open(passwd_path, encoding="utf-8") as stream:
+            passwd_lines = stream.read().splitlines()
+    except OSError as error:
+        bb.fatal(f"cannot read {passwd_path}: {error}")
+
+    uid_str = None
+    for line in passwd_lines:
+        parts = line.split(":")
+        if len(parts) >= 3 and parts[0] == broker_user:
+            uid_str = parts[2]
+            break
+    if uid_str is None or not re.fullmatch(r"[0-9]+", uid_str):
+        bb.fatal(f"cannot resolve numeric UID for broker user {broker_user}")
+    expected_uid = int(uid_str)
+
+    broker_dir = os.path.join(root, sysconfdir, "albox-ipc-broker")
+    if os.path.islink(broker_dir):
+        bb.fatal("albox-ipc-broker directory must not be a symlink")
+    broker_uid_path = os.path.join(broker_dir, "broker-uid")
+    try:
+        st = os.lstat(broker_uid_path)
+    except OSError as error:
+        bb.fatal(f"missing or unreadable broker-uid file: {error}")
+
+    if not stat.S_ISREG(st.st_mode):
+        bb.fatal("broker-uid must be a regular file")
+    if stat.S_IMODE(st.st_mode) != 0o644:
+        bb.fatal(f"broker-uid mode must be 0644, got {oct(stat.S_IMODE(st.st_mode))}")
+    if st.st_uid != os.geteuid():
+        bb.fatal(f"broker-uid owner must be {os.geteuid()}, got {st.st_uid}")
+
+    try:
+        with open(broker_uid_path, "rb") as stream:
+            data = stream.read()
+    except OSError as error:
+        bb.fatal(f"cannot read broker-uid content: {error}")
+    if not re.fullmatch(rb"[0-9]+\n?", data):
+        bb.fatal(f"malformed broker-uid content: {data!r}")
+    if int(data) != expected_uid:
+        bb.fatal(f"broker-uid {int(data)} does not match expected {expected_uid}")
 }

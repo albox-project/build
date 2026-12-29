@@ -328,3 +328,84 @@ def test_video_group_membership_in_group_file() -> None:
     recipe = (RECIPE / "albox-session-init_0.1.0.bb").read_text()
     assert "--groups seatd,video --shell /bin/false albox-sys" in recipe
     assert "--gid albox --shell /bin/false albox;" in recipe
+
+
+def _run_do_install(tmp_path: pathlib.Path, *, initd_text: str | None = None,
+                    service_sh_text: str | None = None, passwd_text: str | None = None) -> tuple[subprocess.CompletedProcess, pathlib.Path]:
+    workdir = tmp_path / "work"
+    destdir = tmp_path / "image"
+    workdir.mkdir(parents=True, exist_ok=True)
+    destdir.mkdir(parents=True, exist_ok=True)
+    for svc in SERVICES:
+        if svc == "albox-ipc-broker" and initd_text is not None:
+            (workdir / f"{svc}.initd").write_text(initd_text)
+        else:
+            (workdir / f"{svc}.initd").write_text((RECIPE / "files" / f"{svc}.initd").read_text())
+    (workdir / "albox-service.sh").write_text(
+        service_sh_text if service_sh_text is not None else (RECIPE / "files/albox-service.sh").read_text()
+    )
+    (workdir / "albox-compositor-run").write_text((RECIPE / "files/albox-compositor-run").read_text())
+    (workdir / "passwd").write_text(
+        passwd_text if passwd_text is not None else (RECIPE / "files/passwd").read_text()
+    )
+
+    match = re.search(r"^do_install\(\) \{\n(.*?)^\}", RECIPE_TEXT, re.M | re.S)
+    assert match, "do_install() not found"
+    body = match.group(1)
+    for var, val in (
+        ("${ALBOX_SERVICES}", " ".join(SERVICES)),
+        ("${WORKDIR}", str(workdir)),
+        ("${D}", str(destdir)),
+        ("${libexecdir}", "/usr/libexec"),
+        ("${sysconfdir}", "/etc"),
+    ):
+        body = body.replace(var, val)
+
+    script = (
+        "set -e\n"
+        "openrc_install_initd() { :; }\n"
+        'bbfatal() { echo "bbfatal: $*" >&2; exit 1; }\n'
+        + body
+    )
+    result = subprocess.run(["/bin/sh", "-e", "-c", script], capture_output=True, text=True, timeout=30)
+    return result, destdir / "etc/albox-ipc-broker/broker-uid"
+
+
+def test_do_install_broker_uid(tmp_path: pathlib.Path) -> None:
+    assert "${sysconfdir}/albox-ipc-broker/broker-uid" in RECIPE_TEXT.split('FILES:${PN} = "', 1)[1].split('"', 1)[0]
+
+    # Default real files -> 1501
+    result, uid_file = _run_do_install(tmp_path / "default")
+    assert result.returncode == 0, result.stderr
+    assert uid_file.exists() and not uid_file.is_symlink()
+    assert uid_file.read_text() == "1501\n"
+    assert stat.S_IMODE(uid_file.lstat().st_mode) == 0o644
+
+    # Literal command_user=albox-bus:albox-bus -> 1505
+    result, uid_file = _run_do_install(
+        tmp_path / "literal",
+        initd_text="command_user=albox-bus:albox-bus\n",
+        passwd_text="albox-bus:!:1505:1505::/:/bin/false\n",
+    )
+    assert result.returncode == 0, result.stderr
+    assert uid_file.read_text() == "1505\n"
+
+    # Missing command_user=
+    result, _ = _run_do_install(tmp_path / "missing_cmd", initd_text="name=broker\n")
+    assert result.returncode != 0 and "bbfatal:" in result.stderr
+
+    # Unresolved $MISSING_VAR
+    result, _ = _run_do_install(tmp_path / "unresolved", initd_text="command_user=$MISSING_VAR\n")
+    assert result.returncode != 0 and "bbfatal:" in result.stderr
+
+    # User absent from passwd
+    result, _ = _run_do_install(tmp_path / "missing_user", passwd_text="other:!:1234:1234::/:/bin/false\n")
+    assert result.returncode != 0 and "bbfatal:" in result.stderr
+
+    # Non-decimal UID
+    result, _ = _run_do_install(tmp_path / "bad_uid", passwd_text="albox-sys:!:abc:1501::/:/bin/false\n")
+    assert result.returncode != 0 and "bbfatal:" in result.stderr
+
+    # Empty user after stripping :group suffix
+    result, _ = _run_do_install(tmp_path / "empty_user", initd_text="command_user=:albox-sys\n")
+    assert result.returncode != 0 and "bbfatal: cannot resolve command_user" in result.stderr

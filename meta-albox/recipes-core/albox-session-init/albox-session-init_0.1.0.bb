@@ -35,6 +35,15 @@ do_install() {
     done
     install -D -m 0644 ${WORKDIR}/albox-service.sh ${D}${libexecdir}/albox/albox-service.sh
     install -m 0755 ${WORKDIR}/albox-compositor-run ${D}${libexecdir}/albox/albox-compositor-run
+    broker_user=$(RC_SVCNAME=albox-ipc-broker; set +u; . "${WORKDIR}/albox-service.sh"; cmd_line=$(grep '^command_user=' "${WORKDIR}/albox-ipc-broker.initd" || true); [ -n "$cmd_line" ] && eval "$cmd_line" && printf '%s\n' "${command_user%%:*}") || broker_user=
+    [ -n "$broker_user" ] || bbfatal "cannot resolve command_user from albox-ipc-broker.initd"
+    broker_uid=$(awk -F: -v u="$broker_user" '$1 == u { print $3; exit }' "${WORKDIR}/passwd")
+    case "$broker_uid" in
+        ""|*[!0-9]*) bbfatal "cannot resolve numeric UID for broker user $broker_user" ;;
+    esac
+    install -d -m 0755 ${D}${sysconfdir}/albox-ipc-broker
+    printf '%s\n' "$broker_uid" > ${D}${sysconfdir}/albox-ipc-broker/broker-uid
+    chmod 0644 ${D}${sysconfdir}/albox-ipc-broker/broker-uid
 }
 
-FILES:${PN} = "${libexecdir}/albox"
+FILES:${PN} = "${libexecdir}/albox ${sysconfdir}/albox-ipc-broker/broker-uid"

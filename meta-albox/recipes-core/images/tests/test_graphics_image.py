@@ -16,7 +16,7 @@ SGC_RECIPE = ROOT / "meta-albox/recipes-graphics/simple-graphics-controller/simp
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
-COMMIT = '629ffcfffe8022d09e27c057802d55949aebec89'
+COMMIT = 'b1297680a5fbbf8abc3d194e7255fe49658a9632'
 
 def test_graphics_image_composition():
 	text = IMAGE.read_text()
@@ -155,7 +155,8 @@ def test_compositor_build_and_crate_checksums():
 
     assert 'SRC_URI[smithay-0.7.0.sha256sum]' in crates
 
-    assert 'crate://crates.io/albox-ipc/0.1.0' in crates
+    assert 'crate://crates.io/albox-ipc/0.2.0' in crates
+    assert 'crate://crates.io/albox-ipc-codegen/0.1.0' in crates
 
     assert crates.count('crate://crates.io/') == crates.count('.sha256sum] =')
 
@@ -225,7 +226,7 @@ def test_registry_only_in_graphics_and_build_time_check():
     assert 'do_rootfs[depends] += "albox-registry-native:do_populate_sysroot"' in text
     assert 'do_rootfs[vardeps] += "ALBOX_BOOT_LAUNCHER_APP_ID"' in text
     assert 'ALBOX_BOOT_LAUNCHER_APP_ID ?= "com.albox.app.launcher"' in text
-    assert 'ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_generate_system_preference; albox_graphics_check_preferences; albox_graphics_check_identities; albox_graphics_check_ipc_policy; "' in text
+    assert 'ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_generate_system_preference; albox_graphics_check_preferences; albox_graphics_check_identities; albox_graphics_check_ipc_policy; albox_graphics_check_broker_uid; "' in text
     assert 'albox-registry check --allow-nonroot-owner --apps-root "${IMAGE_ROOTFS}/usr/apps" "${IMAGE_ROOTFS}${sysconfdir}/albox-preference"' in text
     for other in (ESSENTIAL, SIMPLE):
         assert "albox-registry" not in other.read_text()
@@ -261,7 +262,7 @@ def run_python_hook(name, root, app_id="com.albox.app.launcher"):
     task.__globals__["bb"] = SimpleNamespace(fatal=lambda msg: (_ for _ in ()).throw(HookFatal(msg)))
     class Data:
         def getVar(self, key):
-            return {"IMAGE_ROOTFS": str(root), "sysconfdir": "/etc", "datadir": "/usr/share", "ALBOX_BOOT_LAUNCHER_APP_ID": app_id}[key]
+            return {"IMAGE_ROOTFS": str(root), "sysconfdir": "/etc", "datadir": "/usr/share", "libexecdir": "/usr/libexec", "ALBOX_BOOT_LAUNCHER_APP_ID": app_id}[key]
     task(Data())
 
 
@@ -594,8 +595,8 @@ def test_real_launcher_archive_and_install():
         wallpaper = tar.extractfile("albox-launcher-0.1.0/assets/home-wallpaper.jpg").read()
         assert hashlib.sha256(wallpaper).hexdigest() == "d43307e2cc4dbd805232038439768ec3b074112c29577f9b3bd0a76b0fdd08bb"
         cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
-        assert tomllib.loads(cargo)["dependencies"]["albox-ipc"] == "0.1.0"
-    assert "97d3c759070303ae7a01e8eb498c52c550f60631" in recipe
+        assert tomllib.loads(cargo)["dependencies"]["albox-ipc"] == "0.2.0"
+    assert "4c76e0d66aa8ccb64c5054be0476920a7f270aff" in recipe
     assert "file://app.toml" not in recipe
     assert not (directory / "files/app.toml").exists()
     assert "--features backend-wayland,renderer-skia-opengl,renderer-software" in recipe
@@ -625,7 +626,8 @@ def test_real_launcher_archive_and_install():
     assert re.sub(r"/\*.*?\*/", "", shim, flags=re.S).strip() == "char __libc_single_threaded = 0;"
     assert "${datadir}/albox-launcher/licenses" in recipe
     assert 'SRCREV_albox-ipc' not in recipe
-    assert 'crate://crates.io/albox-ipc/0.1.0' in crates
+    assert 'crate://crates.io/albox-ipc/0.2.0' in crates
+    assert 'crate://crates.io/albox-ipc-codegen/0.1.0' in crates
     assert "mv ${D}${bindir}/albox-launcher ${D}/usr/apps/com.albox.app.launcher/albox-launcher" in recipe
     assert "rmdir ${D}${bindir} 2>/dev/null || true" in recipe
     assert "${S}/files/albox-ipc/app.toml ${D}/usr/apps/com.albox.app.launcher/app.toml" in recipe
@@ -787,3 +789,153 @@ def test_simple_graphics_image_keeps_sgc():
 		assert package not in installed, package
 	assert 'OPENRC_SERVICES:${PN} = "simple-graphics-controller"' in SGC_RECIPE.read_text()
 	print("SIMPLE_KEEPS_SGC PASS")
+
+
+def test_broker_uid_validation(tmp_path, monkeypatch):
+    def setup(base, *, initd='command_user="$ALBOX_USER"\n', svc='ALBOX_USER=albox-sys:albox-sys\n',
+              passwd='albox-sys:!:1501:1501::/:/bin/false\n', uid_data=b'1501\n', mode=0o644):
+        (base / "etc/init.d").mkdir(parents=True, exist_ok=True)
+        (base / "usr/libexec/albox").mkdir(parents=True, exist_ok=True)
+        (base / "etc/albox-ipc-broker").mkdir(parents=True, exist_ok=True)
+        (base / "etc/init.d/albox-ipc-broker").write_text(initd)
+        (base / "usr/libexec/albox/albox-service.sh").write_text(svc)
+        (base / "etc/passwd").write_text(passwd)
+        uid_file = base / "etc/albox-ipc-broker/broker-uid"
+        if uid_data is not None:
+            uid_file.write_bytes(uid_data)
+            uid_file.chmod(mode)
+        return uid_file
+
+    # Valid with trailing newline
+    d1 = tmp_path / "valid_nl"
+    setup(d1)
+    run_python_hook("albox_graphics_check_broker_uid", d1)
+
+    # Valid without trailing newline
+    d2 = tmp_path / "valid_nonl"
+    setup(d2, uid_data=b"1501")
+    run_python_hook("albox_graphics_check_broker_uid", d2)
+
+    # Valid literal command_user
+    d3 = tmp_path / "literal"
+    setup(d3, initd="command_user=albox-bus:albox-bus\n",
+          passwd="albox-bus:!:1505:1505::/:/bin/false\n", uid_data=b"1505\n")
+    run_python_hook("albox_graphics_check_broker_uid", d3)
+
+    # Wrong UID value
+    d4 = tmp_path / "wrong_uid"
+    setup(d4, uid_data=b"1500\n")
+    with pytest.raises(HookFatal, match="does not match"):
+        run_python_hook("albox_graphics_check_broker_uid", d4)
+
+    # Missing broker-uid
+    d5 = tmp_path / "missing"
+    setup(d5, uid_data=None)
+    with pytest.raises(HookFatal, match="missing or unreadable"):
+        run_python_hook("albox_graphics_check_broker_uid", d5)
+
+    # Symlink broker-uid
+    d6 = tmp_path / "symlink"
+    uf = setup(d6, uid_data=None)
+    target = d6 / "real"
+    target.write_bytes(b"1501\n")
+    uf.symlink_to(target)
+    with pytest.raises(HookFatal, match="regular file"):
+        run_python_hook("albox_graphics_check_broker_uid", d6)
+
+    # Wrong mode
+    d7 = tmp_path / "mode"
+    setup(d7, mode=0o664)
+    with pytest.raises(HookFatal, match="0644"):
+        run_python_hook("albox_graphics_check_broker_uid", d7)
+
+    # Malformed content
+    for idx, bad in enumerate((b"1501 \n", b"abc\n", b"", b"1501\n\n")):
+        db = tmp_path / f"bad_{idx}"
+        setup(db, uid_data=bad)
+        with pytest.raises(HookFatal, match="malformed"):
+            run_python_hook("albox_graphics_check_broker_uid", db)
+
+    # Missing / unresolved command_user and missing user in passwd
+    dm = tmp_path / "no_cmd"
+    setup(dm, initd="name=broker\n")
+    with pytest.raises(HookFatal, match="command_user"):
+        run_python_hook("albox_graphics_check_broker_uid", dm)
+
+    du = tmp_path / "unresolved"
+    setup(du, initd="command_user=$MISSING_VAR\n")
+    with pytest.raises(HookFatal, match="MISSING_VAR"):
+        run_python_hook("albox_graphics_check_broker_uid", du)
+
+    dp = tmp_path / "no_user"
+    setup(dp, passwd="other:!:1234:1234::/:/bin/false\n")
+    with pytest.raises(HookFatal, match="numeric UID"):
+        run_python_hook("albox_graphics_check_broker_uid", dp)
+
+    # Wrong owner via monkeypatched os.lstat
+    do = tmp_path / "owner"
+    uf = setup(do)
+    real_lstat = os.lstat
+    def fake_lstat(path):
+        st = real_lstat(path)
+        if str(path) == str(uf):
+            class FakeStat:
+                st_mode = st.st_mode
+                st_uid = os.geteuid() + 1
+            return FakeStat()
+        return st
+    monkeypatch.setattr(os, "lstat", fake_lstat)
+    with pytest.raises(HookFatal, match="owner"):
+        run_python_hook("albox_graphics_check_broker_uid", do)
+
+    # Symlink albox-ipc-broker directory
+    ds = tmp_path / "dir_symlink"
+    (ds / "etc/init.d").mkdir(parents=True)
+    (ds / "usr/libexec/albox").mkdir(parents=True)
+    (ds / "etc/init.d/albox-ipc-broker").write_text('command_user="$ALBOX_USER"\n')
+    (ds / "usr/libexec/albox/albox-service.sh").write_text("ALBOX_USER=albox-sys:albox-sys\n")
+    (ds / "etc/passwd").write_text("albox-sys:!:1501:1501::/:/bin/false\n")
+    real_dir = ds / "real_broker_dir"
+    real_dir.mkdir()
+    (real_dir / "broker-uid").write_bytes(b"1501\n")
+    (real_dir / "broker-uid").chmod(0o644)
+    (ds / "etc/albox-ipc-broker").symlink_to(real_dir)
+    with pytest.raises(HookFatal, match="must not be a symlink"):
+        run_python_hook("albox_graphics_check_broker_uid", ds)
+
+    # Unreadable initd, albox-service.sh, passwd
+    di = tmp_path / "initd_unreadable"
+    setup(di)
+    (di / "etc/init.d/albox-ipc-broker").unlink()
+    with pytest.raises(HookFatal, match="cannot read .*albox-ipc-broker"):
+        run_python_hook("albox_graphics_check_broker_uid", di)
+
+    dv = tmp_path / "svc_unreadable"
+    setup(dv)
+    (dv / "usr/libexec/albox/albox-service.sh").unlink()
+    with pytest.raises(HookFatal, match="cannot read .*albox-service\\.sh"):
+        run_python_hook("albox_graphics_check_broker_uid", dv)
+
+    dpw = tmp_path / "passwd_unreadable"
+    setup(dpw)
+    (dpw / "etc/passwd").unlink()
+    with pytest.raises(HookFatal, match="cannot read .*passwd"):
+        run_python_hook("albox_graphics_check_broker_uid", dpw)
+
+    # Empty user after stripping :group
+    de = tmp_path / "empty_user"
+    setup(de, initd="command_user=:albox-sys\n")
+    with pytest.raises(HookFatal, match="empty broker user"):
+        run_python_hook("albox_graphics_check_broker_uid", de)
+
+    # Unreadable broker-uid content (open fails with OSError after lstat succeeds)
+    dc = tmp_path / "content_unreadable"
+    uf_c = setup(dc)
+    real_open = open
+    def fake_open(path, *args, **kwargs):
+        if str(path) == str(uf_c):
+            raise OSError("permission denied")
+        return real_open(path, *args, **kwargs)
+    monkeypatch.setattr("builtins.open", fake_open)
+    with pytest.raises(HookFatal, match="cannot read broker-uid content"):
+        run_python_hook("albox_graphics_check_broker_uid", dc)
