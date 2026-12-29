@@ -8,9 +8,12 @@ RECIPE = RECIPES / "albox-registry/albox-registry_0.1.0.bb"
 
 def test_registry_pin_and_client_install() -> None:
     text = RECIPE.read_text()
-    assert 'SRCREV = "29995fe8a1bbfbafd04b46b5e2261e16c622f817"' in text
+    assert 'SRCREV = "ef1beb45c0135cf961be41bb5161c3741b76d5e9"' in text
     assert 'SRCREV_albox-ipc' not in text
-    assert 'crate://crates.io/albox-ipc/0.1.0' in (RECIPE.parent / 'albox-registry-crates.inc').read_text()
+    crates = (RECIPE.parent / 'albox-registry-crates.inc').read_text()
+    assert 'crate://crates.io/albox-ipc/0.1.0' in crates
+    assert 'crate://crates.io/albox-ipc-codegen/0.1.0' in crates
+    assert 'SRC_URI[albox-ipc-codegen-0.1.0.sha256sum] = "c4647255ec6ffae0d0c28f8165a6934704a142903eaecfff697bc48f18186710"' in crates
     build_flags = re.search(
         r'^CARGO_BUILD_FLAGS:append:class-target = "([^"]+)"$', text, re.MULTILINE
     )

@@ -3,7 +3,7 @@ LICENSE = "Unlicense"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 
 SRC_URI = "git://github.com/albox-project/albox-registry.git;protocol=https;branch=main"
-SRCREV = "29995fe8a1bbfbafd04b46b5e2261e16c622f817"
+SRCREV = "ef1beb45c0135cf961be41bb5161c3741b76d5e9"
 S = "${WORKDIR}/git"
 
 inherit cargo pkgconfig cargo-update-recipe-crates useradd
@@ -23,7 +23,11 @@ do_install:append:class-target() {
     install -d -m 0755 ${D}${sysconfdir}/albox-ipc-broker/identity.d
     install -m 0644 ${S}/files/albox-ipc/com.albox.system.registry.toml ${D}${sysconfdir}/albox-ipc-broker/identity.d/
     install -m 0644 ${S}/files/albox-ipc/com.albox.system.alboxregctl.toml ${D}${sysconfdir}/albox-ipc-broker/identity.d/
+    install -d -m 0755 ${D}${datadir}/albox-ipc/interfaces
+    install -m 0644 ${S}/crates/albox-registry-api/files/albox-ipc/com.albox.system.registry.interface.toml ${D}${datadir}/albox-ipc/interfaces/com.albox.system.registry.toml
+    install -d -m 0755 ${D}${sysconfdir}/albox-ipc-broker/acl.d
+    install -m 0644 ${S}/files/albox-ipc/com.albox.system.registry.acl.toml ${D}${sysconfdir}/albox-ipc-broker/acl.d/com.albox.system.registry.toml
 }
 
-FILES:${PN} += "${bindir}/alboxregctl ${sysconfdir}/albox-ipc-broker/identity.d"
+FILES:${PN} += "${bindir}/alboxregctl ${sysconfdir}/albox-ipc-broker/identity.d ${sysconfdir}/albox-ipc-broker/acl.d/com.albox.system.registry.toml ${datadir}/albox-ipc/interfaces/com.albox.system.registry.toml"
 BBCLASSEXTEND = "native"

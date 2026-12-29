@@ -37,7 +37,7 @@ albox_graphics_check_preferences() {
     albox-registry check --allow-nonroot-owner --apps-root "${IMAGE_ROOTFS}/usr/apps" "${IMAGE_ROOTFS}${sysconfdir}/albox-preference" || \
         bbfatal "preference declaration check failed"
 }
-ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_generate_system_preference; albox_graphics_check_preferences; albox_graphics_check_identities; "
+ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_generate_system_preference; albox_graphics_check_preferences; albox_graphics_check_identities; albox_graphics_check_ipc_policy; "
 
 # SGC belongs to albox-image-simple-graphics. It gets in here through
 # `devtool build-image`, which adds the package of every workspace recipe.
@@ -116,4 +116,118 @@ python albox_graphics_check_identities() {
         target = os.path.realpath(os.path.join(root, exe.lstrip("/")))
         if os.path.commonpath((root, target)) != root or not os.path.isfile(target) or not os.access(target, os.X_OK):
             bb.fatal("broker identity exe missing or non-executable: " + exe)
+}
+
+python albox_graphics_check_ipc_policy() {
+    import glob
+    import os
+    import re
+    import tomllib
+
+    broker_id = "com.albox.system.ipc-broker"
+    root = os.path.realpath(d.getVar("IMAGE_ROOTFS"))
+    interface_dir = os.path.join(root, d.getVar("datadir").lstrip("/"), "albox-ipc", "interfaces")
+    acl_dir = os.path.join(root, d.getVar("sysconfdir").lstrip("/"), "albox-ipc-broker", "acl.d")
+    identity_dir = os.path.join(root, d.getVar("sysconfdir").lstrip("/"), "albox-ipc-broker", "identity.d")
+    apps_dir = os.path.join(root, "usr", "apps")
+
+    def load_toml(path, label):
+        try:
+            with open(path, "rb") as stream:
+                return tomllib.load(stream)
+        except (OSError, ValueError, UnicodeError) as error:
+            bb.fatal(f"invalid {label} {path}: {error}")
+
+    interface_files = sorted(glob.glob(os.path.join(interface_dir, "*.toml")))
+    if not interface_files:
+        bb.fatal("no IPC interface files found in " + interface_dir)
+    interfaces = {}
+    for path in interface_files:
+        declared = load_toml(path, "IPC interface")
+        service = declared.get("service")
+        if not isinstance(service, str) or not service:
+            bb.fatal("missing service in IPC interface: " + path)
+        if service in interfaces:
+            bb.fatal("duplicate IPC interface service: " + service)
+        requests = declared.get("requests", {})
+        events = declared.get("events", {})
+        if not isinstance(requests, dict) or not isinstance(events, dict):
+            bb.fatal("invalid requests/events in IPC interface: " + path)
+        interfaces[service] = (set(requests.keys()), set(events.keys()))
+
+    identity_ids = set()
+    for path in sorted(glob.glob(os.path.join(identity_dir, "*.toml"))):
+        declared = load_toml(path, "broker identity")
+        ident_id = declared.get("id")
+        if not isinstance(ident_id, str) or not ident_id:
+            bb.fatal("missing id in broker identity: " + path)
+        identity_ids.add(ident_id)
+
+    acls = {}
+    for path in sorted(glob.glob(os.path.join(acl_dir, "*.toml"))):
+        declared = load_toml(path, "IPC ACL")
+        service = declared.get("service")
+        if not isinstance(service, str) or not service:
+            bb.fatal("missing service in IPC ACL: " + path)
+        if service == broker_id:
+            bb.fatal("broker must not have an ACL file: " + path)
+        if service in acls:
+            bb.fatal("duplicate IPC ACL service: " + service)
+        acls[service] = declared
+
+    def check_pattern(pattern, ctx):
+        if not isinstance(pattern, str):
+            bb.fatal(f"invalid ACL pattern {pattern!r} in {ctx}")
+        if pattern in ("any", "root", "com.albox.system.*", "com.albox.app.*"):
+            return
+        if len(pattern.encode("utf-8")) <= 64 and re.fullmatch(r"com\.albox\.system\.[a-z0-9-]+", pattern):
+            if pattern == broker_id or pattern in identity_ids:
+                return
+            bb.fatal(f"ACL pattern references unknown system identity {pattern} in {ctx}")
+        if len(pattern.encode("utf-8")) <= 64 and re.fullmatch(r"com\.albox\.app\.[a-z0-9-]+", pattern):
+            manifest = os.path.join(apps_dir, pattern, "app.toml")
+            if os.path.isfile(manifest):
+                app = load_toml(manifest, "app manifest")
+                if app.get("id") == pattern:
+                    return
+            bb.fatal(f"ACL pattern references unknown app {pattern} in {ctx}")
+        bb.fatal(f"invalid ACL pattern {pattern!r} in {ctx}")
+
+    for service, acl in acls.items():
+        if service not in interfaces:
+            bb.fatal(f"IPC ACL references unknown interface service: {service}")
+        iface_reqs, iface_evts = interfaces[service]
+        acl_reqs = acl.get("requests", {})
+        acl_evts = acl.get("events", {})
+        if not isinstance(acl_reqs, dict) or not isinstance(acl_evts, dict):
+            bb.fatal(f"invalid requests/events in IPC ACL for {service}")
+        for op, callers in acl_reqs.items():
+            if op not in iface_reqs:
+                bb.fatal(f"IPC ACL references unknown request op {op} for {service}")
+            if not isinstance(callers, list):
+                bb.fatal(f"IPC ACL request callers must be a list for {service}.{op}")
+            for pattern in callers:
+                check_pattern(pattern, f"{service}.requests.{op}")
+        for op, rule in acl_evts.items():
+            if op not in iface_evts:
+                bb.fatal(f"IPC ACL references unknown event op {op} for {service}")
+            if not isinstance(rule, dict) or not isinstance(rule.get("to"), list):
+                bb.fatal(f"IPC ACL event rule must have list 'to' for {service}.{op}")
+            for pattern in rule["to"]:
+                check_pattern(pattern, f"{service}.events.{op}")
+
+    for service, (iface_reqs, iface_evts) in interfaces.items():
+        if service == broker_id:
+            continue
+        if service not in acls:
+            bb.fatal(f"missing IPC ACL file for service: {service}")
+        acl = acls[service]
+        acl_reqs = set(acl.get("requests", {}).keys())
+        acl_evts = set(acl.get("events", {}).keys())
+        missing_reqs = sorted(iface_reqs - acl_reqs)
+        missing_evts = sorted(iface_evts - acl_evts)
+        if missing_reqs:
+            bb.fatal(f"IPC ACL for {service} missing request ops: {missing_reqs}")
+        if missing_evts:
+            bb.fatal(f"IPC ACL for {service} missing event ops: {missing_evts}")
 }

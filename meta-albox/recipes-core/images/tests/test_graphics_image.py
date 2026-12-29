@@ -225,7 +225,7 @@ def test_registry_only_in_graphics_and_build_time_check():
     assert 'do_rootfs[depends] += "albox-registry-native:do_populate_sysroot"' in text
     assert 'do_rootfs[vardeps] += "ALBOX_BOOT_LAUNCHER_APP_ID"' in text
     assert 'ALBOX_BOOT_LAUNCHER_APP_ID ?= "com.albox.app.launcher"' in text
-    assert 'ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_generate_system_preference; albox_graphics_check_preferences; albox_graphics_check_identities; "' in text
+    assert 'ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_generate_system_preference; albox_graphics_check_preferences; albox_graphics_check_identities; albox_graphics_check_ipc_policy; "' in text
     assert 'albox-registry check --allow-nonroot-owner --apps-root "${IMAGE_ROOTFS}/usr/apps" "${IMAGE_ROOTFS}${sysconfdir}/albox-preference"' in text
     for other in (ESSENTIAL, SIMPLE):
         assert "albox-registry" not in other.read_text()
@@ -261,7 +261,7 @@ def run_python_hook(name, root, app_id="com.albox.app.launcher"):
     task.__globals__["bb"] = SimpleNamespace(fatal=lambda msg: (_ for _ in ()).throw(HookFatal(msg)))
     class Data:
         def getVar(self, key):
-            return {"IMAGE_ROOTFS": str(root), "sysconfdir": "/etc", "ALBOX_BOOT_LAUNCHER_APP_ID": app_id}[key]
+            return {"IMAGE_ROOTFS": str(root), "sysconfdir": "/etc", "datadir": "/usr/share", "ALBOX_BOOT_LAUNCHER_APP_ID": app_id}[key]
     task(Data())
 
 
@@ -300,6 +300,216 @@ def test_system_preference_generation_and_invalid_launchers(tmp_path):
     (tmp_path / "usr/apps" / alternate / "app.toml").symlink_to(tmp_path / "usr/apps" / default / "app.toml")
     with pytest.raises(HookFatal, match="symlink"):
         run_python_hook("albox_graphics_generate_system_preference", tmp_path, alternate)
+
+
+def _write_ipc_policy_tree(root):
+    iface_dir = root / "usr/share/albox-ipc/interfaces"
+    acl_dir = root / "etc/albox-ipc-broker/acl.d"
+    ident_dir = root / "etc/albox-ipc-broker/identity.d"
+    iface_dir.mkdir(parents=True, exist_ok=True)
+    acl_dir.mkdir(parents=True, exist_ok=True)
+    ident_dir.mkdir(parents=True, exist_ok=True)
+    (ident_dir / "com.albox.system.registry.toml").write_text('id = "com.albox.system.registry"\nuid = 1501\nexe = "/usr/bin/albox-registry"\n')
+    (ident_dir / "com.albox.system.dispatcher.toml").write_text('id = "com.albox.system.dispatcher"\nuid = 1501\nexe = "/usr/bin/albox-dispatcher"\n')
+    (iface_dir / "com.albox.system.ipc-broker.toml").write_text('service = "com.albox.system.ipc-broker"\n[requests.hello]\n[events]\n')
+    (iface_dir / "com.albox.system.registry.toml").write_text('service = "com.albox.system.registry"\n[requests.get]\n[events.changed]\n')
+    (iface_dir / "com.albox.system.dispatcher.toml").write_text('service = "com.albox.system.dispatcher"\n[requests.identify_pid]\n[events.state]\n')
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n'
+        '[requests]\nget = ["com.albox.system.dispatcher", "com.albox.app.launcher"]\n'
+        '[events.changed]\nto = ["com.albox.app.*", "com.albox.system.ipc-broker"]\n'
+    )
+    (acl_dir / "com.albox.system.dispatcher.toml").write_text(
+        'service = "com.albox.system.dispatcher"\n'
+        '[requests]\nidentify_pid = ["com.albox.system.registry", "com.albox.app.*"]\n'
+        '[events.state]\nto = ["any", "root", "com.albox.system.*"]\n'
+    )
+    install_manifest(root, "com.albox.app.launcher")
+    return iface_dir, acl_dir, ident_dir
+
+
+def test_ipc_policy_cross_check(tmp_path):
+    # Valid tree passes
+    good = tmp_path / "good"
+    _write_ipc_policy_tree(good)
+    run_python_hook("albox_graphics_check_ipc_policy", good)
+
+    # Empty interfaces/
+    case = tmp_path / "empty_iface"
+    iface_dir, _, _ = _write_ipc_policy_tree(case)
+    for f in iface_dir.glob("*.toml"):
+        f.unlink()
+    with pytest.raises(HookFatal, match="no IPC interface files"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # ACL for broker
+    case = tmp_path / "broker_acl"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.ipc-broker.toml").write_text('service = "com.albox.system.ipc-broker"\n[requests]\n[events]\n')
+    with pytest.raises(HookFatal, match="broker must not have an ACL file"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # ACL referencing unknown service
+    case = tmp_path / "unknown_service"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.ghost.toml").write_text('service = "com.albox.system.ghost"\n[requests]\n[events]\n')
+    with pytest.raises(HookFatal, match="unknown interface service"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # Missing ACL file for non-broker service
+    case = tmp_path / "missing_acl"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.dispatcher.toml").unlink()
+    with pytest.raises(HookFatal, match="missing IPC ACL file"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # Interface request op missing from ACL
+    case = tmp_path / "missing_req_op"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests]\n[events.changed]\nto = ["any"]\n'
+    )
+    with pytest.raises(HookFatal, match="missing request ops"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # Interface event op missing from ACL
+    case = tmp_path / "missing_evt_op"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests]\nget = ["any"]\n[events]\n'
+    )
+    with pytest.raises(HookFatal, match="missing event ops"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # ACL referencing unknown request op
+    case = tmp_path / "unknown_req_op"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests]\nget = ["any"]\nbogus = ["any"]\n[events.changed]\nto = ["any"]\n'
+    )
+    with pytest.raises(HookFatal, match="unknown request op"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # ACL referencing unknown event op
+    case = tmp_path / "unknown_evt_op"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests]\nget = ["any"]\n[events.changed]\nto = ["any"]\n[events.bogus]\nto = ["any"]\n'
+    )
+    with pytest.raises(HookFatal, match="unknown event op"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # ACL referencing unknown system identity
+    case = tmp_path / "unknown_sys_id"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests]\nget = ["com.albox.system.missing"]\n[events.changed]\nto = ["any"]\n'
+    )
+    with pytest.raises(HookFatal, match="unknown system identity"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # ACL referencing unknown app
+    case = tmp_path / "unknown_app_id"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests]\nget = ["com.albox.app.missing"]\n[events.changed]\nto = ["any"]\n'
+    )
+    with pytest.raises(HookFatal, match="unknown app"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # Invalid pattern ("unbound")
+    case = tmp_path / "invalid_pattern"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests]\nget = ["unbound"]\n[events.changed]\nto = ["any"]\n'
+    )
+    with pytest.raises(HookFatal, match="invalid ACL pattern"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # Invalid TOML (load_toml)
+    case = tmp_path / "invalid_toml"
+    iface_dir, _, _ = _write_ipc_policy_tree(case)
+    (iface_dir / "com.albox.system.registry.toml").write_text("service = [\n")
+    with pytest.raises(HookFatal, match="invalid IPC interface"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # Interface without service
+    case = tmp_path / "iface_no_service"
+    iface_dir, _, _ = _write_ipc_policy_tree(case)
+    (iface_dir / "com.albox.system.registry.toml").write_text("[requests.get]\n[events.changed]\n")
+    with pytest.raises(HookFatal, match="missing service in IPC interface"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # Duplicate interface service
+    case = tmp_path / "dup_iface"
+    iface_dir, _, _ = _write_ipc_policy_tree(case)
+    (iface_dir / "dup.toml").write_text('service = "com.albox.system.registry"\n[requests.get]\n[events.changed]\n')
+    with pytest.raises(HookFatal, match="duplicate IPC interface service"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # Interface requests/events not tables
+    case = tmp_path / "iface_bad_tables"
+    iface_dir, _, _ = _write_ipc_policy_tree(case)
+    (iface_dir / "com.albox.system.registry.toml").write_text('service = "com.albox.system.registry"\nrequests = []\n[events.changed]\n')
+    with pytest.raises(HookFatal, match="invalid requests/events in IPC interface"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # Identity without id
+    case = tmp_path / "ident_no_id"
+    _, _, ident_dir = _write_ipc_policy_tree(case)
+    (ident_dir / "com.albox.system.registry.toml").write_text('uid = 1501\nexe = "/usr/bin/albox-registry"\n')
+    with pytest.raises(HookFatal, match="missing id in broker identity"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # ACL without service
+    case = tmp_path / "acl_no_service"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.registry.toml").write_text('[requests]\nget = ["any"]\n')
+    with pytest.raises(HookFatal, match="missing service in IPC ACL"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # Duplicate ACL service
+    case = tmp_path / "dup_acl"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "dup.toml").write_text('service = "com.albox.system.registry"\n[requests]\nget = ["any"]\n[events.changed]\nto = ["any"]\n')
+    with pytest.raises(HookFatal, match="duplicate IPC ACL service"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # ACL pattern not a string
+    case = tmp_path / "non_str_pattern"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests]\nget = [123]\n[events.changed]\nto = ["any"]\n'
+    )
+    with pytest.raises(HookFatal, match="invalid ACL pattern"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # ACL requests/events not tables
+    case = tmp_path / "acl_bad_tables"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\nrequests = []\n[events.changed]\nto = ["any"]\n'
+    )
+    with pytest.raises(HookFatal, match="invalid requests/events in IPC ACL"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # Request callers not a list
+    case = tmp_path / "callers_not_list"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests]\nget = "any"\n[events.changed]\nto = ["any"]\n'
+    )
+    with pytest.raises(HookFatal, match="request callers must be a list"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+    # Event rule without list `to`
+    case = tmp_path / "evt_no_to_list"
+    _, acl_dir, _ = _write_ipc_policy_tree(case)
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests]\nget = ["any"]\n[events.changed]\nto = "any"\n'
+    )
+    with pytest.raises(HookFatal, match="event rule must have list 'to'"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
 
 
 def test_identity_exe_validation(tmp_path):
