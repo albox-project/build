@@ -1,10 +1,10 @@
 SUMMARY = "Albox TV-box launcher, Wayland client build"
 
 # Full git-archive of albox-launcher commit
-# b4362030869501303c8b9e12c41a482c0f40cc2b. The build container sees
+# 609566e90c8096184a34b786d6a33b67437ebfaf. The build container sees
 # only this repository.
 SRC_URI = "file://albox-launcher-${PV}.tar.gz"
-SRC_URI[sha256sum] = "d520f78a2e9bbc711806aff7d92ee55aea1656f10d5b86c605a228a3320a4fb7"
+SRC_URI[sha256sum] = "2e240346ff06f288931aeb51048af436b4ecc025a981b0fa6a2df8af57798140"
 S = "${WORKDIR}/albox-launcher-${PV}"
 
 # Skia OpenGL is the renderer (Slint's chain falls back to software); the
