@@ -7,9 +7,11 @@ no image contains, so install it first: `albox-install install <kmscube ipk>`
 (build it with `bitbake org.freedesktop.kmscube`). The script never installs itself, changes `/etc`, or starts a privileged container. The
 manager performs the board run; a host pytest pass is not board proof.
 
-The image starts the session at boot. On the board, run
-`rc-service albox-ipc-broker stop`, which stops every session service, and
-`rm -rf /run/albox /run/albox-compositor /run/albox-dispatcher /run/albox-spawn`
+The image starts the session at boot. On the board, stop the five services by
+name (`rc-service albox-dispatcher stop`, `rc-service albox-compositor stop`,
+`rc-service albox-registry stop`, `rc-service albox-spawn stop`,
+`rc-service albox-ipc-broker stop`), and
+`rm -rf /run/albox /run/albox-dispatcher /run/albox-spawn /run/albox-recovery`
 before the command below. Run `openrc` afterwards to start the session again.
 
 ```sh

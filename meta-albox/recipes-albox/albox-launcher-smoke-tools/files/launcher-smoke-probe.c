@@ -93,38 +93,48 @@ static int valid_id(const char *id)
 
 int main(int argc, char **argv)
 {
-    static const char hello[] =
-        "{\"version\":{\"major\":1,\"minor\":1},\"id\":1,\"kind\":\"request\","
-        "\"op\":\"hello\",\"payload\":{\"id\":\"root\"},\"fd\":false,"
-        "\"to\":\"com.albox.system.ipc-broker\"}";
-    char request[FRAME_CAP], body[FRAME_CAP];
+    char hello[FRAME_CAP], request[FRAME_CAP], body[FRAME_CAP];
     struct sockaddr_un address;
+    const char *as_id = "root";
     const char *op;
+    int argi = 1;
     int fd;
 
-    if (argc < 2) {
-        return reject("usage: launcher-smoke-probe list|snapshot|stop ID|activate ID");
+    if (argc >= 3 && !strcmp(argv[1], "--as")) {
+        if (!valid_id(argv[2])) {
+            return reject("invalid --as id");
+        }
+        as_id = argv[2];
+        argi = 3;
     }
-    op = argv[1];
+    if (argc <= argi) {
+        return reject("usage: launcher-smoke-probe [--as ID] list|snapshot|stop ID|activate ID|launch ID");
+    }
+    op = argv[argi];
     if (!strcmp(op, "list") || !strcmp(op, "snapshot")) {
-        if (argc != 2) {
+        if (argc != argi + 1) {
             return reject("list and snapshot take no argument");
         }
         snprintf(request, sizeof(request),
                  "{\"version\":{\"major\":1,\"minor\":1},\"id\":2,\"kind\":\"request\","
                  "\"op\":\"%s\",\"payload\":{},\"fd\":false,"
                  "\"to\":\"com.albox.system.dispatcher\"}", op);
-    } else if (!strcmp(op, "stop") || !strcmp(op, "activate")) {
-        if (argc != 3 || !valid_id(argv[2])) {
-            return reject("stop and activate need one valid app id");
+    } else if (!strcmp(op, "stop") || !strcmp(op, "activate") || !strcmp(op, "launch")) {
+        if (argc != argi + 2 || !valid_id(argv[argi + 1])) {
+            return reject("stop, activate and launch need one valid app id");
         }
         snprintf(request, sizeof(request),
                  "{\"version\":{\"major\":1,\"minor\":1},\"id\":2,\"kind\":\"request\","
                  "\"op\":\"%s\",\"payload\":{\"id\":\"%s\"},\"fd\":false,"
-                 "\"to\":\"com.albox.system.dispatcher\"}", op, argv[2]);
+                 "\"to\":\"com.albox.system.dispatcher\"}", op, argv[argi + 1]);
     } else {
         return reject("unknown operation");
     }
+
+    snprintf(hello, sizeof(hello),
+             "{\"version\":{\"major\":1,\"minor\":1},\"id\":1,\"kind\":\"request\","
+             "\"op\":\"hello\",\"payload\":{\"id\":\"%s\"},\"fd\":false,"
+             "\"to\":\"com.albox.system.ipc-broker\"}", as_id);
 
     memset(&address, 0, sizeof(address));
     address.sun_family = AF_UNIX;
@@ -136,14 +146,28 @@ int main(int argc, char **argv)
     if (fd < 0 || connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
         return reject("cannot connect to broker");
     }
-    if (send_frame(fd, hello) != 0 || read_frame(fd, body, sizeof(body)) != 0
-            || !strstr(body, "\"kind\":\"reply\"")) {
+    if (send_frame(fd, hello) != 0 || read_frame(fd, body, sizeof(body)) != 0) {
         close(fd);
-        return reject("root hello refused");
+        return reject("hello refused");
     }
-    if (send_frame(fd, request) != 0 || read_frame(fd, body, sizeof(body)) != 0) {
+    if (!strstr(body, "\"kind\":\"reply\"")) {
+        fprintf(stderr, "%s\n", body);
+        close(fd);
+        return reject("hello refused");
+    }
+    if (send_frame(fd, request) != 0) {
         close(fd);
         return reject("dispatcher request failed");
+    }
+    for (;;) {
+        if (read_frame(fd, body, sizeof(body)) != 0) {
+            close(fd);
+            return reject("dispatcher request failed");
+        }
+        if ((strstr(body, "\"kind\":\"reply\"") || strstr(body, "\"kind\":\"error\""))
+                && strstr(body, "\"id\":2")) {
+            break;
+        }
     }
     close(fd);
     if (!strstr(body, "\"kind\":\"reply\"")) {

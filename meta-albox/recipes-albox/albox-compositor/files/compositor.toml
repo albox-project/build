@@ -1,4 +1,3 @@
-# Default albox-compositor config: managed mode only; clients come from the control socket.
+# Default albox-compositor config: managed mode only; clients come from the IPC broker bus.
 [control]
-socket = "/run/albox-compositor/control.sock"
-uid = 1501
+bus = "/run/albox/ipc-broker.sock"

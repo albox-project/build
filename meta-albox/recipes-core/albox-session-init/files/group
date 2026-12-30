@@ -1,4 +1,8 @@
 albox:!:1500:
 albox-sys:!:1501:
 seatd:!:1502:
+albox-compositor:!:1503:
+albox-bus:!:1505:
+albox-registry:!:1506:
+albox-syslog:!:1507:
 video:!:44:

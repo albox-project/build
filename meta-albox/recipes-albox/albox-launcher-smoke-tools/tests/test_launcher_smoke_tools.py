@@ -314,3 +314,106 @@ def test_debug_keys_service_is_ready_before_the_compositor(tmp_path: Path) -> No
     result = start(":")
     assert result.returncode == 0, result.stderr
     assert len(waits.read_text().splitlines()) == 50
+
+
+def test_smoke_probe_as_launch_and_frame_filtering(tmp_path: Path) -> None:
+    import socket
+    import struct
+    import threading
+
+    sock_path = tmp_path / "broker.sock"
+    probe_bin = tmp_path / "launcher-smoke-probe"
+    subprocess.run(
+        ["cc", "-O2", "-Wall", "-Wextra", f'-DALBOX_SMOKE_BUS="{sock_path}"',
+         "-o", str(probe_bin), str(RECIPE_DIR / "files/launcher-smoke-probe.c")],
+        check=True,
+    )
+
+    def serve(hello_ok: bool, stray_req: bool, disp_ok: bool) -> tuple[threading.Thread, list[dict]]:
+        received: list[dict] = []
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(sock_path))
+        srv.listen(1)
+
+        def send_frame(conn: socket.socket, obj: dict) -> None:
+            data = json.dumps(obj, separators=(",", ":")).encode()
+            conn.sendall(struct.pack("<I", len(data)) + data)
+
+        def recv_frame(conn: socket.socket) -> dict:
+            hdr = conn.recv(4)
+            length = struct.unpack("<I", hdr)[0]
+            buf = b""
+            while len(buf) < length:
+                buf += conn.recv(length - len(buf))
+            return json.loads(buf)
+
+        def worker() -> None:
+            try:
+                conn, _ = srv.accept()
+                with conn:
+                    hello = recv_frame(conn)
+                    received.append(hello)
+                    if not hello_ok:
+                        send_frame(conn, {"version": {"major": 1, "minor": 1}, "id": 1, "kind": "error", "error": {"code": "permission_denied", "message": "bad uid"}})
+                        return
+                    send_frame(conn, {"version": {"major": 1, "minor": 1}, "id": 1, "kind": "reply", "payload": {"id": hello["payload"]["id"]}})
+                    req = recv_frame(conn)
+                    received.append(req)
+                    if stray_req:
+                        send_frame(conn, {"version": {"major": 1, "minor": 1}, "id": 2, "kind": "request", "op": "list_clients", "payload": {}})
+                    if disp_ok:
+                        send_frame(conn, {"version": {"major": 1, "minor": 1}, "id": 2, "kind": "reply", "payload": {"ok": True}})
+                    else:
+                        send_frame(conn, {"version": {"major": 1, "minor": 1}, "id": 2, "kind": "error", "error": {"code": "permission_denied", "message": "caller not allowed"}})
+            finally:
+                srv.close()
+                sock_path.unlink(missing_ok=True)
+
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+        return t, received
+
+    # Default invocation uses root
+    t, rec = serve(hello_ok=True, stray_req=False, disp_ok=True)
+    res = subprocess.run([str(probe_bin), "list"], capture_output=True, text=True, timeout=5)
+    t.join(timeout=5)
+    assert res.returncode == 0, res.stderr
+    assert rec[0]["payload"]["id"] == "root"
+    assert rec[1]["op"] == "list"
+
+    # --as + launch + stray incoming request with id=2
+    t, rec = serve(hello_ok=True, stray_req=True, disp_ok=True)
+    res = subprocess.run(
+        [str(probe_bin), "--as", "com.albox.system.compositor", "launch", "org.freedesktop.kmscube"],
+        capture_output=True, text=True, timeout=5,
+    )
+    t.join(timeout=5)
+    assert res.returncode == 0, res.stderr
+    assert rec[0]["payload"]["id"] == "com.albox.system.compositor"
+    assert rec[1]["op"] == "launch"
+    assert rec[1]["payload"] == {"id": "org.freedesktop.kmscube"}
+    assert '"kind":"reply"' in res.stdout
+
+    # hello refused
+    t, _ = serve(hello_ok=False, stray_req=False, disp_ok=False)
+    res = subprocess.run([str(probe_bin), "list"], capture_output=True, text=True, timeout=5)
+    t.join(timeout=5)
+    assert res.returncode == 2
+    assert "hello refused" in res.stderr
+    assert "permission_denied" in res.stderr
+
+    # dispatcher refused
+    t, _ = serve(hello_ok=True, stray_req=False, disp_ok=False)
+    res = subprocess.run(
+        [str(probe_bin), "--as", "com.albox.system.compositor", "stop", "org.freedesktop.kmscube"],
+        capture_output=True, text=True, timeout=5,
+    )
+    t.join(timeout=5)
+    assert res.returncode == 2
+    assert "dispatcher refused request" in res.stderr
+    assert "hello refused" not in res.stderr
+    assert "caller not allowed" in res.stderr
+
+    # Invalid --as and missing launch arg
+    assert subprocess.run([str(probe_bin), "--as", "BAD ID", "list"], capture_output=True).returncode == 2
+    assert subprocess.run([str(probe_bin), "launch"], capture_output=True).returncode == 2

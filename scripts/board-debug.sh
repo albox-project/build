@@ -20,7 +20,7 @@ MARKER=/etc/albox/debug-capable
 UID_MAP=${UID_MAP:-/mnt/data/albox-spawn/uids}
 SYSTEM_PREF=${SYSTEM_PREF:-/etc/albox-preference/system.toml}
 # file:owner pairs; registry.log is intentionally absent.
-LOG_SPECS="compositor:albox-sys dispatcher:albox-sys launcher:mapped spawn:root keys:root"
+LOG_SPECS="compositor:albox-compositor dispatcher:albox-sys launcher:mapped spawn:root keys:root"
 
 usage() {
     cat >&2 <<EOF

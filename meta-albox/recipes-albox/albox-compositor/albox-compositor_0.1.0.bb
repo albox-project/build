@@ -5,10 +5,10 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 SRC_URI = "git://github.com/albox-project/albox-compositor.git;protocol=https;branch=main \
            file://compositor.toml \
            file://compositor-session.toml"
-SRCREV = "89144db7a97b8cee2953615b907dd7ed0b0e9e05"
+SRCREV = "5b67628f837be3a3598c0c7063f133f9871bbfb6"
 S = "${WORKDIR}/git"
 
-export ALBOX_GIT_HASH = "89144db7a97b8cee2953615b907dd7ed0b0e9e05"
+export ALBOX_GIT_HASH = "5b67628f837be3a3598c0c7063f133f9871bbfb6"
 
 inherit cargo pkgconfig cargo-update-recipe-crates
 
@@ -30,8 +30,14 @@ do_install:append() {
     install -d ${D}${sysconfdir}/albox-compositor
     install -m 0644 ${WORKDIR}/compositor.toml ${D}${sysconfdir}/albox-compositor/compositor.toml
     install -m 0644 ${WORKDIR}/compositor-session.toml ${D}${sysconfdir}/albox-compositor/compositor-session.toml
+    install -d -m 0755 ${D}${sysconfdir}/albox-ipc-broker/identity.d
+    install -m 0644 ${S}/files/albox-ipc/com.albox.system.compositor.toml ${D}${sysconfdir}/albox-ipc-broker/identity.d/
+    install -d -m 0755 ${D}${datadir}/albox-ipc/interfaces
+    install -m 0644 ${S}/files/albox-ipc/com.albox.system.compositor.interface.toml ${D}${datadir}/albox-ipc/interfaces/com.albox.system.compositor.toml
+    install -d -m 0755 ${D}${sysconfdir}/albox-ipc-broker/acl.d
+    install -m 0644 ${S}/files/albox-ipc/com.albox.system.compositor.acl.toml ${D}${sysconfdir}/albox-ipc-broker/acl.d/com.albox.system.compositor.toml
 }
 
-FILES:${PN} += "${sysconfdir}/albox-compositor/compositor.toml ${sysconfdir}/albox-compositor/compositor-session.toml"
+FILES:${PN} += "${sysconfdir}/albox-compositor/compositor.toml ${sysconfdir}/albox-compositor/compositor-session.toml ${sysconfdir}/albox-ipc-broker/identity.d/com.albox.system.compositor.toml ${sysconfdir}/albox-ipc-broker/acl.d/com.albox.system.compositor.toml ${datadir}/albox-ipc/interfaces/com.albox.system.compositor.toml"
 
 BBCLASSEXTEND = "native"

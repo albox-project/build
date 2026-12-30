@@ -27,7 +27,7 @@ auth. Typical run: `enable`, `clear`, `keys "..."`, wait for `LAUNCHER_IDLE`,
 `logs`, `disable`.
 
 `enable` creates `/run/albox-debug` (root:root 0755) and then, each with mode
-0600: `compositor.log` and `dispatcher.log` (owner albox-sys), `launcher.log`
+0600: `compositor.log` (owner albox-compositor), `dispatcher.log` (owner albox-sys), `launcher.log`
 (owner set to the launcher's stable UID from `/mnt/data/albox-spawn/uids`),
 `spawn.log` and `keys.log`
 (owner root). It is idempotent and re-asserts owner and mode. `registry.log` is
@@ -135,8 +135,9 @@ file the written order is kept (stable sort).
 
 The Albox session starts at boot, before debug is enabled. To catch start-up
 lines, and for window W1, run `enable` and then
-`rc-service albox-ipc-broker restart` on the board, which restarts every
-service that needs the broker. `rc-status` shows which daemons run, for how
+`rc-service albox-ipc-broker restart` on the board (which no longer restarts
+the other session services, since they `use` the broker rather than `need` it;
+restart the daemons you want to capture). `rc-status` shows which daemons run, for how
 long, and how often each was restarted.
 
 Off-proof (two images): on an image with the debug dir absent, run a normal

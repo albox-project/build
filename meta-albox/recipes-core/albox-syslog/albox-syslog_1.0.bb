@@ -10,7 +10,7 @@ OPENRC_SERVICES:${PN} = "syslogd"
 OPENRC_AUTO_ENABLE:${PN} = "enable"
 OPENRC_RUNLEVEL:syslogd = "boot"
 
-# albox-session-init creates the group albox-sys.
+# albox-session-init creates the group albox-syslog.
 RDEPENDS:${PN} = "busybox albox-session-init"
 
 do_install() {

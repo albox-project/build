@@ -3,8 +3,8 @@
 # from Cargo.lock
 SRC_URI += " \
     crate://crates.io/ahash/0.8.17 \
-    crate://crates.io/albox-ipc/0.2.0 \
-    crate://crates.io/albox-ipc-codegen/0.1.0 \
+    crate://crates.io/albox-ipc/0.3.0 \
+    crate://crates.io/albox-ipc-codegen/0.2.0 \
     crate://crates.io/android-activity/0.6.1 \
     crate://crates.io/android-properties/0.2.2 \
     crate://crates.io/appendlist/1.4.0 \
@@ -247,8 +247,8 @@ SRC_URI += " \
 "
 
 SRC_URI[ahash-0.8.17.sha256sum] = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
-SRC_URI[albox-ipc-0.2.0.sha256sum] = "3a5315a121ed649dec6edc63aad490b1b1150aa1763dbe32b6b0c158b8953bfc"
-SRC_URI[albox-ipc-codegen-0.1.0.sha256sum] = "c4647255ec6ffae0d0c28f8165a6934704a142903eaecfff697bc48f18186710"
+SRC_URI[albox-ipc-0.3.0.sha256sum] = "1cdaaa4449e4540a11c8ecea4e8ed972176cb1969b184eeeb127b9d6a9b3e101"
+SRC_URI[albox-ipc-codegen-0.2.0.sha256sum] = "42f4f0b1dc98d3332a07b1ec0bc95454298420ae1f0b9984a91aed704dd9ae0e"
 SRC_URI[android-activity-0.6.1.sha256sum] = "0f2a1bb052857d5dd49572219344a7332b31b76405648eabac5bc68978251bcd"
 SRC_URI[android-properties-0.2.2.sha256sum] = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 SRC_URI[appendlist-1.4.0.sha256sum] = "e149dc73cd30538307e7ffa2acd3d2221148eaeed4871f246657b1c3eaa1cbd2"
