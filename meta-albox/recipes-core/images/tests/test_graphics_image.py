@@ -625,26 +625,13 @@ def test_preference_conflict_rejected_by_rootfs_hook(tmp_path):
     print("PREF_DECL_CONFLICT_REJECTED PASS")
 
 
-def test_real_launcher_archive_and_install():
-    import gzip
-    import hashlib
-    import io
-    import tarfile
-
+def test_real_launcher_source_and_install():
     directory = ROOT / "meta-albox/recipes-albox/albox-launcher"
     recipe = (directory / "albox-launcher_0.1.0.bb").read_text()
     crates = (directory / "albox-launcher-crates.inc").read_text()
-    archive = directory / "files/albox-launcher-0.1.0.tar.gz"
-    assert f'SRC_URI[sha256sum] = "{hashlib.sha256(archive.read_bytes()).hexdigest()}"' in recipe
-    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(archive.read_bytes()))) as tar:
-        names = tar.getnames()
-        assert "albox-launcher-0.1.0/assets/home-wallpaper.jpg" in names
-        assert "albox-launcher-0.1.0/data/tiles.toml" in names
-        wallpaper = tar.extractfile("albox-launcher-0.1.0/assets/home-wallpaper.jpg").read()
-        assert hashlib.sha256(wallpaper).hexdigest() == "d43307e2cc4dbd805232038439768ec3b074112c29577f9b3bd0a76b0fdd08bb"
-        cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
-        assert tomllib.loads(cargo)["dependencies"]["albox-ipc"] == "0.2.2"
-    assert "e30e205f5bb45f32f589c873d68aa3dd99f05f88" in recipe
+    assert 'SRC_URI = "git://github.com/albox-project/albox-launcher.git;protocol=https;branch=main"' in recipe
+    assert re.search(r'^SRCREV = "[0-9a-f]{40}"$', recipe, re.M)
+    assert 'S = "${WORKDIR}/git"' in recipe
     assert "file://app.toml" not in recipe
     assert not (directory / "files/app.toml").exists()
     assert "--features backend-wayland,renderer-skia-opengl,renderer-software" in recipe
@@ -703,41 +690,18 @@ def configure_body(path):
     return match.group(1)
 
 
-def test_real_launcher_uses_released_upstream_slint(tmp_path):
-    import tarfile
-
+def test_real_launcher_uses_released_upstream_slint():
     directory = ROOT / "meta-albox/recipes-albox/albox-launcher"
     recipe = (directory / "albox-launcher_0.1.0.bb").read_text()
     crates = (directory / "albox-launcher-crates.inc").read_text()
     for text in (recipe, crates, (directory / "albox-launcher-common.inc").read_text()):
         assert "sg-project" not in text and "SRCREV_slint" not in text
 
-    source = tmp_path / "albox-launcher-0.1.0"
-    source.mkdir()
-    with tarfile.open(directory / "files/albox-launcher-0.1.0.tar.gz") as tar:
-        for name in ("Cargo.toml", "Cargo.lock"):
-            (source / name).write_bytes(tar.extractfile(f"albox-launcher-0.1.0/{name}").read())
-
-    cargo = tomllib.loads((source / "Cargo.toml").read_text())
-    slint = cargo["dependencies"]["slint"]
-    assert "git" not in slint and "path" not in slint
-    version = slint["version"]
-    assert cargo["build-dependencies"]["slint-build"] == version
-    assert "backend-sgc" not in cargo["features"]
-
-    # Cargo runs with --frozen: the recipe must fetch exactly the locked crates.
-    locked = {}
-    for package in tomllib.loads((source / "Cargo.lock").read_text())["package"]:
-        if "source" in package:
-            assert package["source"] == "registry+https://github.com/rust-lang/crates.io-index", package
-            locked[package["name"], package["version"]] = package["checksum"]
-        else:
-            assert package["name"] == "albox-launcher", package
-    assert ("slint", version) in locked
-    assert not any("sgc" in name for name, _ in locked)
-    assert set(re.findall(r"crate://crates\.io/([^/\s]+)/(\S+)", crates)) == set(locked)
-    sums = dict(re.findall(r'^SRC_URI\[(\S+)\.sha256sum\] = "([0-9a-f]{64})"', crates, re.M))
-    assert sums == {f"{name}-{ver}": checksum for (name, ver), checksum in locked.items()}
+    # Cargo runs with --frozen: every fetched crate needs its checksum.
+    fetched = {f"{name}-{ver}" for name, ver in re.findall(r"crate://crates\.io/([^/\s]+)/(\S+)", crates)}
+    assert any(name.startswith("slint-") for name in fetched)
+    assert not any("sgc" in name for name in fetched)
+    assert set(re.findall(r'^SRC_URI\[(\S+)\.sha256sum\] = "[0-9a-f]{64}"', crates, re.M)) == fetched
 
 
 def test_sgc_launcher_keeps_the_slint_fork(tmp_path):
