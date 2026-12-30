@@ -381,6 +381,7 @@ def _run_do_install(tmp_path: pathlib.Path, *, initd_text: str | None = None,
         service_sh_text if service_sh_text is not None else (RECIPE / "files/albox-service.sh").read_text()
     )
     (workdir / "albox-compositor-run").write_text((RECIPE / "files/albox-compositor-run").read_text())
+    (workdir / "albox-tty1-getty").write_text((RECIPE / "files/albox-tty1-getty").read_text())
     (workdir / "passwd").write_text(
         passwd_text if passwd_text is not None else (RECIPE / "files/passwd").read_text()
     )
@@ -416,6 +417,8 @@ def test_do_install_broker_uid(tmp_path: pathlib.Path) -> None:
     assert uid_file.exists() and not uid_file.is_symlink()
     assert uid_file.read_text() == "1505\n"
     assert stat.S_IMODE(uid_file.lstat().st_mode) == 0o644
+    gate = tmp_path / "default/image/usr/libexec/albox/albox-tty1-getty"
+    assert gate.is_file() and stat.S_IMODE(gate.stat().st_mode) == 0o755
 
     # Literal command_user=albox-bus:albox-bus -> 1505
     result, uid_file = _run_do_install(
@@ -445,3 +448,75 @@ def test_do_install_broker_uid(tmp_path: pathlib.Path) -> None:
     # Empty user after stripping :group suffix
     result, _ = _run_do_install(tmp_path / "empty_user", initd_text="command_user=:albox-sys\n")
     assert result.returncode != 0 and "bbfatal: cannot resolve command_user" in result.stderr
+
+
+def _run_tty1_getty_gate(tmp_path: pathlib.Path, *, stop_flag: bool = False,
+                         starting: int = 1, started: int = 1, crashed: int = 1,
+                         create_stop_on_sleep: bool = False,
+                         timeout: float = 2.0) -> tuple[bool, str, str]:
+    root = tmp_path / "gate"
+    for d in ("run/albox-recovery", "lib/rc/bin", "dev", "sbin"):
+        (root / d).mkdir(parents=True, exist_ok=True)
+    if stop_flag:
+        (root / "run/albox-recovery/stop").touch()
+    for name, code in (("service_starting", starting), ("service_started", started), ("service_crashed", crashed)):
+        stub = root / "lib/rc/bin" / name
+        stub.write_text(f"#!/bin/sh\nexit {code}\n")
+        stub.chmod(0o755)
+    tty1 = root / "dev/tty1"
+    log = root / "getty.log"
+    getty = root / "sbin/getty"
+    getty.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" > "{log}"\n')
+    getty.chmod(0o755)
+    sleep_stub = ""
+    if create_stop_on_sleep:
+        sleep_stub = f'sleep() {{ : > "{root}/run/albox-recovery/stop"; }}\n'
+    text = (RECIPE / "files/albox-tty1-getty").read_text()
+    text = text.replace("/run/albox-recovery/stop", str(root / "run/albox-recovery/stop"))
+    text = text.replace("/lib/rc/bin", str(root / "lib/rc/bin"))
+    text = text.replace("/dev/tty1", str(tty1))
+    text = text.replace("/sbin/getty", str(getty))
+    script = root / "albox-tty1-getty"
+    script.write_text(text.replace("#!/bin/sh\n", "#!/bin/sh\n" + sleep_stub, 1))
+    script.chmod(0o755)
+    try:
+        subprocess.run([BUSYBOX, "sh", str(script)], timeout=timeout, check=False,
+                       capture_output=True, text=True)
+        timed_out = False
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    tty1_data = tty1.read_text() if tty1.exists() else ""
+    getty_args = log.read_text().strip() if log.exists() else ""
+    return timed_out, tty1_data, getty_args
+
+
+def test_tty1_getty_gate_cases(tmp_path: pathlib.Path) -> None:
+    # 1. Compositor started & not crashed, no stop flag -> waits
+    timed_out, tty1_data, getty_args = _run_tty1_getty_gate(
+        tmp_path / "c1", stop_flag=False, starting=1, started=0, crashed=1, timeout=0.6
+    )
+    assert timed_out and tty1_data == "" and getty_args == ""
+
+    # 2. Stop flag created while waiting -> clears/restores cursor, execs getty
+    timed_out, tty1_data, getty_args = _run_tty1_getty_gate(
+        tmp_path / "c2", stop_flag=False, starting=1, started=0, crashed=1, create_stop_on_sleep=True
+    )
+    assert not timed_out and tty1_data == "\033[H\033[2J\033[?25h" and getty_args == "38400 tty1"
+
+    # 3. Supervisor itself died (started=0, crashed=0) -> opens
+    timed_out, tty1_data, getty_args = _run_tty1_getty_gate(
+        tmp_path / "c3", stop_flag=False, starting=1, started=0, crashed=0
+    )
+    assert not timed_out and tty1_data == "\033[H\033[2J\033[?25h" and getty_args == "38400 tty1"
+
+    # 4. Compositor gave up / stopped / disabled (starting=1, started=1) -> opens
+    timed_out, tty1_data, getty_args = _run_tty1_getty_gate(
+        tmp_path / "c4", stop_flag=False, starting=1, started=1, crashed=1
+    )
+    assert not timed_out and tty1_data == "\033[H\033[2J\033[?25h" and getty_args == "38400 tty1"
+
+    # 5. Compositor starting (starting=0, started=1) -> waits
+    timed_out, tty1_data, getty_args = _run_tty1_getty_gate(
+        tmp_path / "c5", stop_flag=False, starting=0, started=1, crashed=1, timeout=0.6
+    )
+    assert timed_out and tty1_data == "" and getty_args == ""

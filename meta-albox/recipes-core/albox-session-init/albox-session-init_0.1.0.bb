@@ -9,6 +9,7 @@ SRC_URI = " \
     ${@' '.join('file://%s.initd' % s for s in d.getVar('ALBOX_SERVICES').split())} \
     file://albox-service.sh \
     file://albox-compositor-run \
+    file://albox-tty1-getty \
     file://passwd \
     file://group \
 "
@@ -35,6 +36,7 @@ do_install() {
     done
     install -D -m 0644 ${WORKDIR}/albox-service.sh ${D}${libexecdir}/albox/albox-service.sh
     install -m 0755 ${WORKDIR}/albox-compositor-run ${D}${libexecdir}/albox/albox-compositor-run
+    install -m 0755 ${WORKDIR}/albox-tty1-getty ${D}${libexecdir}/albox/albox-tty1-getty
     broker_user=$(RC_SVCNAME=albox-ipc-broker; set +u; . "${WORKDIR}/albox-service.sh"; cmd_line=$(grep '^command_user=' "${WORKDIR}/albox-ipc-broker.initd" || true); [ -n "$cmd_line" ] && eval "$cmd_line" && printf '%s\n' "${command_user%%:*}") || broker_user=
     [ -n "$broker_user" ] || bbfatal "cannot resolve command_user from albox-ipc-broker.initd"
     broker_uid=$(awk -F: -v u="$broker_user" '$1 == u { print $3; exit }' "${WORKDIR}/passwd")
