@@ -3,7 +3,7 @@ LICENSE = "Unlicense"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=d88e9e08385d2a17052dac348bde4bc1"
 
 SRC_URI = "git://github.com/albox-project/albox-dispatcher.git;protocol=https;branch=main"
-SRCREV = "0427b05907de680ee5f172be9d930f7fe93fcbd8"
+SRCREV = "117828bed3c695211a10b36e6c7014ba0ee29b49"
 S = "${WORKDIR}/git"
 
 inherit cargo cargo-update-recipe-crates
