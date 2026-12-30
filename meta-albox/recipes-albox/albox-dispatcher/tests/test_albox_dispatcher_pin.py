@@ -6,7 +6,7 @@ RECIPE = ROOT / "meta-albox/recipes-albox/albox-dispatcher/albox-dispatcher_0.1.
 
 def test_dispatcher_recipe_pin_and_scope():
     text = RECIPE.read_text()
-    assert 'SRCREV = "0427b05907de680ee5f172be9d930f7fe93fcbd8"' in text
+    assert 'SRCREV = "117828bed3c695211a10b36e6c7014ba0ee29b49"' in text
     assert 'SRCREV_albox-ipc' not in text
     crates = (RECIPE.parent / 'albox-dispatcher-crates.inc').read_text()
     assert 'crate://crates.io/albox-ipc/0.3.0' in crates
