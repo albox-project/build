@@ -1,0 +1,17 @@
+#!/bin/sh
+# Wait until the recovery chord fires or the compositor service is no longer
+# starting/running, so getty does not clear or write over the boot logo.
+stop_flag=/run/albox-recovery/stop
+svc=albox-compositor
+rc_bin=/lib/rc/bin
+
+compositor_alive() {
+	"$rc_bin/service_starting" "$svc" && return 0
+	"$rc_bin/service_started" "$svc" && ! "$rc_bin/service_crashed" "$svc"
+}
+
+while [ ! -e "$stop_flag" ] && compositor_alive; do
+	sleep 1
+done
+printf '\033[H\033[2J\033[?25h' >/dev/tty1 2>/dev/null || true
+exec /sbin/getty 38400 tty1

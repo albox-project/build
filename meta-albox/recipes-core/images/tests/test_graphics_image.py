@@ -987,3 +987,89 @@ def test_broker_uid_validation(tmp_path, monkeypatch):
     monkeypatch.setattr("builtins.open", fake_open)
     with pytest.raises(HookFatal, match="cannot read broker-uid content"):
         run_python_hook("albox_graphics_check_broker_uid", dc)
+
+
+def test_boot_splash_capability_and_tty1_getty_gate(tmp_path):
+    common = (ROOT / "meta-albox/recipes-core/images/albox-image-common.inc").read_text()
+    assert 'ALBOX_BOOT_SPLASH_SUPPORTED ??= ""' in common
+    image_text = IMAGE.read_text()
+    assert 'do_rootfs[vardeps] += "ALBOX_BOOT_SPLASH_SUPPORTED"' in image_text
+    wire = re.search(
+        r'^ROOTFS_POSTPROCESS_COMMAND:append = " \$\{@(.+?)\}"$',
+        image_text,
+        re.M,
+    )
+    assert wire and "albox_graphics_gate_tty1_getty;" in wire.group(1), "missing gate ROOTFS_POSTPROCESS_COMMAND wiring"
+    for splash, layout, expected in (
+        ("1", "duo", "albox_graphics_gate_tty1_getty;"),
+        ("1", "single", ""),
+        ("", "duo", ""),
+        ("", "single", ""),
+    ):
+        class _D:
+            def getVar(self, key):
+                return {"ALBOX_BOOT_SPLASH_SUPPORTED": splash, "ALBOX_ROOTFS_LAYOUT": layout}[key]
+        assert eval(wire.group(1), {"__builtins__": {}}, {"d": _D()}) == expected, (splash, layout)
+    match = re.search(r"^albox_graphics_gate_tty1_getty\(\) \{\n(.*?)^\}", image_text, re.M | re.S)
+    assert match, "missing albox_graphics_gate_tty1_getty"
+    script = (
+        'bbfatal() { echo "$*" >&2; exit 1; }\n'
+        "albox_graphics_gate_tty1_getty() {\n" + match.group(1) + "\n}\n"
+        "albox_graphics_gate_tty1_getty\n"
+    )
+
+    def run(root):
+        env = dict(os.environ, IMAGE_ROOTFS=str(root), sysconfdir="/etc", libexecdir="/usr/libexec")
+        return subprocess.run(["/bin/sh", "-c", script], env=env, capture_output=True, text=True)
+
+    # Valid tree
+    good = tmp_path / "good"
+    (good / "etc").mkdir(parents=True)
+    (good / "usr/libexec/albox").mkdir(parents=True)
+    inittab = good / "etc/inittab"
+    inittab.write_text("ttyS0::respawn:/sbin/getty 115200 - vt102\ntty1::respawn:/sbin/getty 38400 -\n")
+    helper = good / "usr/libexec/albox/albox-tty1-getty"
+    helper.write_text("#!/bin/sh\n")
+    helper.chmod(0o755)
+    res = run(good)
+    assert res.returncode == 0, res.stderr
+    assert inittab.read_text() == (
+        "ttyS0::respawn:/sbin/getty 115200 - vt102\n"
+        "::respawn:/usr/libexec/albox/albox-tty1-getty\n"
+    )
+
+    # Missing inittab
+    no_inittab = tmp_path / "no_inittab"
+    (no_inittab / "etc").mkdir(parents=True)
+    (no_inittab / "usr/libexec/albox").mkdir(parents=True)
+    h = no_inittab / "usr/libexec/albox/albox-tty1-getty"
+    h.write_text("#!/bin/sh\n")
+    h.chmod(0o755)
+    res = run(no_inittab)
+    assert res.returncode != 0 and "missing inittab" in res.stderr
+
+    # Missing anchor
+    missing_anchor = tmp_path / "missing_anchor"
+    (missing_anchor / "etc").mkdir(parents=True)
+    (missing_anchor / "usr/libexec/albox").mkdir(parents=True)
+    (missing_anchor / "etc/inittab").write_text("ttyS0::respawn:/sbin/getty 115200 - vt102\n")
+    h = missing_anchor / "usr/libexec/albox/albox-tty1-getty"
+    h.write_text("#!/bin/sh\n")
+    h.chmod(0o755)
+    assert run(missing_anchor).returncode != 0
+
+    # Duplicate anchor
+    dup = tmp_path / "dup"
+    (dup / "etc").mkdir(parents=True)
+    (dup / "usr/libexec/albox").mkdir(parents=True)
+    (dup / "etc/inittab").write_text("tty1::respawn:/sbin/getty 38400 -\ntty1::respawn:/sbin/getty 38400 -\n")
+    h = dup / "usr/libexec/albox/albox-tty1-getty"
+    h.write_text("#!/bin/sh\n")
+    h.chmod(0o755)
+    assert run(dup).returncode != 0
+
+    # Missing helper
+    no_helper = tmp_path / "no_helper"
+    (no_helper / "etc").mkdir(parents=True)
+    (no_helper / "etc/inittab").write_text("tty1::respawn:/sbin/getty 38400 -\n")
+    assert run(no_helper).returncode != 0

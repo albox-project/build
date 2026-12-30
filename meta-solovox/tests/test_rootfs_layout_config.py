@@ -270,6 +270,8 @@ def check_extlinux_source():
     assert "root=" not in flash, flash
     assert "clk_ignore_unused" in flash, flash
     assert "console=ttyS0,115200" in flash, flash
+    assert "logo.nologo" in bsp, bsp
+    assert "logo.nologo" in flash, flash
     assert "  LINUX /boot/Image\n" in bsp, bsp
     assert "  LINUX /boot/Image\n" in flash, flash
     assert "  FDT /boot/sun50i-h618-solovox-z8pro.dtb\n" in bsp, bsp
@@ -472,8 +474,40 @@ def main():
     print("PASS duo graphics squashfs default and squashfs A/B WKS; both stamped slot trees, ext4 boot/data and standard WKS")
     print("duo selector, shared-writer updater, grow-data preflight and MP field-1 rule present")
     check_extlinux_source()
+    check_boot_splash_config()
     check_built_initramfs()
     return 0
+
+
+def check_boot_splash_config():
+    board = MACHINE.read_text()
+    assert "ALBOX_BOOT_ARGS:append" not in board
+    default_args = re.search(r'^ALBOX_BOOT_ARGS = "([^"]*)"', board, re.M)
+    assert default_args and "console=tty0" in default_args.group(1) and "logo.nologo" in default_args.group(1)
+    gfx_args = re.search(r'^ALBOX_BOOT_ARGS:pn-albox-image-graphics = "([^"]*)"', board, re.M)
+    assert gfx_args, "missing ALBOX_BOOT_ARGS:pn-albox-image-graphics"
+    for token in ("console=ttyS0,115200", "panic=30", "clk_ignore_unused",
+                  "vt.global_cursor_default=0", "fbcon=logo-pos:center,logo-count:1"):
+        assert token in gfx_args.group(1), token
+    assert "console=tty0" not in gfx_args.group(1)
+    assert "logo.nologo" not in gfx_args.group(1)
+    assert 'ALBOX_BOOT_SPLASH_SUPPORTED ?= "1"' in board
+
+    cfg = (ROOT / "meta-solovox/recipes-kernel/linux/linux-solovox/z8pro.cfg").read_text()
+    for line in ("CONFIG_LOGO=y", "# CONFIG_LOGO_LINUX_MONO is not set",
+                 "# CONFIG_LOGO_LINUX_VGA16 is not set", "CONFIG_LOGO_LINUX_CLUT224=y"):
+        assert line in cfg, line
+
+    kernel_bb = (ROOT / "meta-solovox/recipes-kernel/linux/linux-solovox_6.18.bb").read_text()
+    assert "file://logo_linux_clut224.ppm;subdir=git/drivers/video/logo" in kernel_bb
+
+    ppm = (ROOT / "meta-solovox/recipes-kernel/linux/linux-solovox/logo_linux_clut224.ppm").read_text().split()
+    assert ppm[:4] == ["P3", "400", "400", "255"], ppm[:4]
+    vals = [int(v) for v in ppm[4:]]
+    assert len(vals) == 400 * 400 * 3
+    colors = set(zip(vals[0::3], vals[1::3], vals[2::3]))
+    assert len(colors) <= 224 and (0, 0, 0) in colors
+    print("PASS boot splash config: kernel logo PPM (%d colors), cmdline overrides, capability" % len(colors))
 
 
 if __name__ == "__main__":

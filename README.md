@@ -557,6 +557,7 @@ for s in albox-dispatcher albox-registry albox-spawn albox-compositor albox-ipc-
 | Graphics smoke script | see `scripts/on-board/README-graphics-smoke.md` |
 | A daemon crashes or is killed | OpenRC restarts it after 1 s |
 | Recovery chord Ctrl+Alt+Shift+Backspace | the compositor ends and tty1 shows the login; about 5 s later the service is stopped; `rc-service albox-compositor restart` brings the launcher back |
+| `tty1` login prompt (boot splash) | held back while `albox-compositor` is starting or running; appears once it stops (recovery chord, manual stop, crash give-up, or during a restart) |
 | A daemon fails 5 times within 1 minute (registry and dispatcher: 3 minutes) | OpenRC gives up on it, and `rc-status` shows it as failed; `rc-service <name> restart` |
 | No display connected at boot | the same case for the compositor: plugging one in later does not bring the launcher |
 | Black or hung screen | use ssh or the serial getty; neither depends on the session |

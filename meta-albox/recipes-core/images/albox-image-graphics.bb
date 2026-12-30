@@ -51,6 +51,19 @@ ROOTFS_POSTPROCESS_COMMAND:append = " albox_graphics_check_no_sgc; "
 ALBOX_BOOT_LAUNCHER_APP_ID ?= "com.albox.app.launcher"
 do_rootfs[vardeps] += "ALBOX_BOOT_LAUNCHER_APP_ID"
 
+albox_graphics_gate_tty1_getty() {
+    inittab="${IMAGE_ROOTFS}${sysconfdir}/inittab"
+    helper="${IMAGE_ROOTFS}${libexecdir}/albox/albox-tty1-getty"
+    [ -f "$inittab" ] || bbfatal "missing inittab: $inittab"
+    [ -x "$helper" ] || bbfatal "missing or non-executable tty1 getty gate: $helper"
+    count=$(grep -Fxc 'tty1::respawn:/sbin/getty 38400 -' "$inittab" || true)
+    [ "$count" -eq 1 ] || bbfatal "expected exactly one tty1 getty line in $inittab, found $count"
+    sed -i "s|^tty1::respawn:/sbin/getty 38400 -$|::respawn:${libexecdir}/albox/albox-tty1-getty|" "$inittab" || \
+        bbfatal "failed to rewrite tty1 getty line in $inittab"
+}
+ROOTFS_POSTPROCESS_COMMAND:append = " ${@'albox_graphics_gate_tty1_getty;' if d.getVar('ALBOX_BOOT_SPLASH_SUPPORTED') == '1' and d.getVar('ALBOX_ROOTFS_LAYOUT') == 'duo' else ''}"
+do_rootfs[vardeps] += "ALBOX_BOOT_SPLASH_SUPPORTED"
+
 python albox_graphics_generate_system_preference() {
     import os
     import re

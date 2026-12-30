@@ -20,6 +20,7 @@ SRC_URI += " \
     file://h618-base.cfg \
     file://z8pro.cfg \
     file://sun50i-h618-solovox-z8pro.dts;subdir=git/arch/arm64/boot/dts/allwinner \
+    file://logo_linux_clut224.ppm;subdir=git/drivers/video/logo \
     file://0001-drm-sun4i-give-the-H616-display-engine-priority-for-.patch \
     file://0002-iommu-sun50i-turn-off-prefetch-for-the-display.patch \
     file://0003-Bluetooth-hci_aic8800-wait-after-the-first-reset.patch \
