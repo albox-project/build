@@ -465,8 +465,9 @@ def _run_tty1_getty_gate(tmp_path: pathlib.Path, *, stop_flag: bool = False,
         stub.chmod(0o755)
     tty1 = root / "dev/tty1"
     log = root / "getty.log"
+    term_log = root / "term.log"
     getty = root / "sbin/getty"
-    getty.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" > "{log}"\n')
+    getty.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" > "{log}"\nprintf "%s\\n" "$TERM" > "{term_log}"\n')
     getty.chmod(0o755)
     sleep_stub = ""
     if create_stop_on_sleep:
@@ -479,44 +480,46 @@ def _run_tty1_getty_gate(tmp_path: pathlib.Path, *, stop_flag: bool = False,
     script = root / "albox-tty1-getty"
     script.write_text(text.replace("#!/bin/sh\n", "#!/bin/sh\n" + sleep_stub, 1))
     script.chmod(0o755)
+    env = dict(os.environ, TERM="vt102")
     try:
-        subprocess.run([BUSYBOX, "sh", str(script)], timeout=timeout, check=False,
+        subprocess.run([BUSYBOX, "sh", str(script)], env=env, timeout=timeout, check=False,
                        capture_output=True, text=True)
         timed_out = False
     except subprocess.TimeoutExpired:
         timed_out = True
     tty1_data = tty1.read_text() if tty1.exists() else ""
     getty_args = log.read_text().strip() if log.exists() else ""
-    return timed_out, tty1_data, getty_args
+    getty_term = term_log.read_text().strip() if term_log.exists() else ""
+    return timed_out, tty1_data, getty_args, getty_term
 
 
 def test_tty1_getty_gate_cases(tmp_path: pathlib.Path) -> None:
     # 1. Compositor started & not crashed, no stop flag -> waits
-    timed_out, tty1_data, getty_args = _run_tty1_getty_gate(
+    timed_out, tty1_data, getty_args, getty_term = _run_tty1_getty_gate(
         tmp_path / "c1", stop_flag=False, starting=1, started=0, crashed=1, timeout=0.6
     )
-    assert timed_out and tty1_data == "" and getty_args == ""
+    assert timed_out and tty1_data == "" and getty_args == "" and getty_term == ""
 
     # 2. Stop flag created while waiting -> clears/restores cursor, execs getty
-    timed_out, tty1_data, getty_args = _run_tty1_getty_gate(
+    timed_out, tty1_data, getty_args, getty_term = _run_tty1_getty_gate(
         tmp_path / "c2", stop_flag=False, starting=1, started=0, crashed=1, create_stop_on_sleep=True
     )
-    assert not timed_out and tty1_data == "\033[H\033[2J\033[?25h" and getty_args == "38400 tty1"
+    assert not timed_out and tty1_data == "\033[H\033[2J\033[?25h" and getty_args == "38400 tty1" and getty_term == "linux"
 
     # 3. Supervisor itself died (started=0, crashed=0) -> opens
-    timed_out, tty1_data, getty_args = _run_tty1_getty_gate(
+    timed_out, tty1_data, getty_args, getty_term = _run_tty1_getty_gate(
         tmp_path / "c3", stop_flag=False, starting=1, started=0, crashed=0
     )
-    assert not timed_out and tty1_data == "\033[H\033[2J\033[?25h" and getty_args == "38400 tty1"
+    assert not timed_out and tty1_data == "\033[H\033[2J\033[?25h" and getty_args == "38400 tty1" and getty_term == "linux"
 
     # 4. Compositor gave up / stopped / disabled (starting=1, started=1) -> opens
-    timed_out, tty1_data, getty_args = _run_tty1_getty_gate(
+    timed_out, tty1_data, getty_args, getty_term = _run_tty1_getty_gate(
         tmp_path / "c4", stop_flag=False, starting=1, started=1, crashed=1
     )
-    assert not timed_out and tty1_data == "\033[H\033[2J\033[?25h" and getty_args == "38400 tty1"
+    assert not timed_out and tty1_data == "\033[H\033[2J\033[?25h" and getty_args == "38400 tty1" and getty_term == "linux"
 
     # 5. Compositor starting (starting=0, started=1) -> waits
-    timed_out, tty1_data, getty_args = _run_tty1_getty_gate(
+    timed_out, tty1_data, getty_args, getty_term = _run_tty1_getty_gate(
         tmp_path / "c5", stop_flag=False, starting=0, started=1, crashed=1, timeout=0.6
     )
-    assert timed_out and tty1_data == "" and getty_args == ""
+    assert timed_out and tty1_data == "" and getty_args == "" and getty_term == ""

@@ -14,4 +14,5 @@ while [ ! -e "$stop_flag" ] && compositor_alive; do
 	sleep 1
 done
 printf '\033[H\033[2J\033[?25h' >/dev/tty1 2>/dev/null || true
+export TERM=linux
 exec /sbin/getty 38400 tty1
