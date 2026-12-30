@@ -1,6 +1,5 @@
 [control]
-socket = "/run/albox-compositor/control.sock"
-uid = 1501
+bus = "/run/albox/ipc-broker.sock"
 
 [recovery]
-stop_flag = "/run/albox/stop"
+stop_flag = "/run/albox-recovery/stop"

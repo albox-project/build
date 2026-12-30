@@ -24,8 +24,8 @@ USERADD_UID_TABLES = "${THISDIR}/files/passwd"
 USERADD_GID_TABLES = "${THISDIR}/files/group"
 USERADD_ERROR_DYNAMIC = "error"
 USERADD_PACKAGES = "${PN}"
-GROUPADD_PARAM:${PN} = "--system seatd; --system video"
-USERADD_PARAM:${PN} = "--no-create-home --gid albox --shell /bin/false albox; --no-create-home --gid albox-sys --groups seatd,video --shell /bin/false albox-sys"
+GROUPADD_PARAM:${PN} = "--system albox; --system albox-sys; --system seatd; --system video; --system albox-syslog"
+USERADD_PARAM:${PN} = "--no-create-home --gid albox --shell /bin/false albox; --no-create-home --gid albox-sys --groups albox-syslog --shell /bin/false albox-sys; --no-create-home --gid albox-compositor --groups seatd,video,albox-syslog --shell /bin/false albox-compositor; --no-create-home --gid albox-bus --groups albox-syslog --shell /bin/false albox-bus; --no-create-home --gid albox-registry --groups albox-syslog --shell /bin/false albox-registry"
 
 RDEPENDS:${PN} = "busybox seatd base-passwd albox-ipc-broker"
 

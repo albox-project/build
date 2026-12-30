@@ -20,7 +20,7 @@ depend() {
 start_pre() {
 	# syslogd makes its socket writable for everyone. The directory keeps apps
 	# out, so that they cannot push the messages of the services out of the log.
-	checkpath -d -m 0750 -o root:albox-sys /run/syslog
+	checkpath -d -m 0750 -o root:albox-syslog /run/syslog
 	ln -sfn "$SOCKET" /dev/log
 
 	# KiB per file, and how many old files to keep.

@@ -11,7 +11,7 @@ CRATES = RECIPES / "albox-ipc/albox-ipc-broker-crates.inc"
 def test_broker_recipe_and_lockfile_pins() -> None:
     recipe = BROKER.read_text()
     crates = CRATES.read_text()
-    assert 'SRCREV = "ef301accd1efa775fd2473669cd63984eeefbde6"' in recipe
+    assert 'SRCREV = "3f0b0e962bb30530f0f43df877aa7817c4df5742"' in recipe
     assert '--bin albox-ipc-broker' in recipe
     assert 'install -D -m 0755 ${B}/target/${TARGET_SYS}/release/albox-ipc-broker' in recipe
     assert 'install -d -m 0755 ${D}${sysconfdir}/albox-ipc-broker/identity.d' in recipe
@@ -32,10 +32,15 @@ def test_identity_files_come_from_the_component_sources() -> None:
     assert not list(RECIPES.glob('*/files/*.interface.toml'))
     assert not list(RECIPES.glob('*/files/*.acl.toml'))
     owners = {
+        'albox-compositor': ('com.albox.system.compositor',),
         'albox-dispatcher': ('com.albox.system.dispatcher',),
-        'albox-registry': ('com.albox.system.registry', 'com.albox.system.alboxregctl'),
+        'albox-registry': ('com.albox.system.registry',),
     }
     policy_owners = {
+        'albox-compositor': (
+            'com.albox.system.compositor',
+            '${S}/files/albox-ipc/com.albox.system.compositor.interface.toml',
+        ),
         'albox-dispatcher': (
             'com.albox.system.dispatcher',
             '${S}/albox-dispatcher-api/files/albox-ipc/com.albox.system.dispatcher.interface.toml',

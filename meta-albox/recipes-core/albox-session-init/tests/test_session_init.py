@@ -88,7 +88,7 @@ def test_service_dependencies(tmp_path: pathlib.Path) -> None:
     }
     assert uses == {
         "albox-ipc-broker": {"logger"},
-        "albox-compositor": {"albox-debug-keys"},
+        "albox-compositor": {"albox-debug-keys", "albox-ipc-broker"},
         "albox-registry": {"albox-ipc-broker"},
         "albox-spawn": set(),
         "albox-dispatcher": {"albox-ipc-broker", "albox-compositor"},
@@ -104,13 +104,20 @@ def test_commands_users_and_restart_limits(tmp_path: pathlib.Path) -> None:
     assert commands == {
         "albox-ipc-broker": f"/usr/bin/albox-ipc-broker --socket {bus} --identity-dir /etc/albox-ipc-broker/identity.d --interface-dir /usr/share/albox-ipc/interfaces --acl-dir /etc/albox-ipc-broker/acl.d",
         "albox-compositor": "/usr/libexec/albox/albox-compositor-run",
-        "albox-registry": f"/usr/bin/albox-registry serve --db /mnt/data/albox/registry/registry.db --bus {bus}",
+        "albox-registry": f"/usr/bin/albox-registry serve --db /mnt/data/albox/registry-1506/registry.db --bus {bus}",
         "albox-spawn": "/usr/bin/albox-spawn",
         "albox-dispatcher": f"/usr/bin/albox-dispatcher --bus {bus}",
     }
+    expected_users = {
+        "albox-ipc-broker": "albox-bus:albox-bus",
+        "albox-compositor": "albox-compositor:albox-compositor",
+        "albox-registry": "albox-registry:albox-registry",
+        "albox-spawn": "",
+        "albox-dispatcher": "albox-sys:albox-sys",
+    }
     for name, s in settings.items():
         # albox-spawn changes to the user of each app, so it stays root.
-        assert s["command_user"] == ("" if name == "albox-spawn" else "albox-sys:albox-sys")
+        assert s["command_user"] == expected_users[name]
         assert s["supervisor"] == "supervise-daemon"
         assert s["output_logger"] == s["error_logger"] == f"logger -t {name} -p daemon.info"
         assert (s["respawn_delay"], s["respawn_max"]) == ("1", "4")
@@ -150,9 +157,8 @@ def test_broker_is_started_only_once_its_socket_exists(tmp_path: pathlib.Path) -
 def test_runtime_directories(tmp_path: pathlib.Path) -> None:
     root = _tree(tmp_path)
     expected = {
-        "albox-compositor": [("/run/albox-compositor", 0o750, "albox-sys:albox-sys"),
-                             ("/run/albox-xdg", 0o700, "albox-sys:albox-sys"),
-                             ("/run/albox", 0o751, "albox-sys:albox-sys")],
+        "albox-compositor": [("/run/albox-xdg", 0o700, "albox-compositor:albox-compositor"),
+                             ("/run/albox-recovery", 0o700, "albox-compositor:albox-compositor")],
         "albox-spawn": [("/run/albox-spawn", 0o755, "root:root")],
         "albox-dispatcher": [("/run/albox-dispatcher", 0o750, "albox-sys:albox-sys")],
     }
@@ -165,7 +171,7 @@ def test_runtime_directories(tmp_path: pathlib.Path) -> None:
             assert f"checkpath -d -m {mode:04o} -o {owner} {path}" in result.lines[:run]
             assert stat.S_IMODE((root / path[1:]).stat().st_mode) == mode
     broker = (RECIPE / "files/albox-ipc-broker.initd").read_text()
-    assert 'checkpath -d -m 0751 -o "$ALBOX_USER" /run/albox\n' in broker
+    assert "checkpath -d -m 0751 -o albox-bus:albox-bus /run/albox\n" in broker
 
 
 @pytest.mark.parametrize("umask", [0o077, 0o022])
@@ -178,11 +184,11 @@ def test_registry_directory_needs_mounted_data(tmp_path: pathlib.Path, umask: in
     result = _service(root, "albox-registry", "start", umask=umask)
     assert result.returncode == 0, result.stderr
     assert result.lines[:2] == [
-        "checkpath -d -m 0710 -o root:albox-sys /mnt/data/albox",
-        "checkpath -d -m 0700 -o albox-sys:albox-sys /mnt/data/albox/registry",
+        "checkpath -d -m 0710 -o root:albox-registry /mnt/data/albox",
+        "checkpath -d -m 0700 -o albox-registry:albox-registry /mnt/data/albox/registry-1506",
     ]
     assert stat.S_IMODE((root / "mnt/data/albox").stat().st_mode) == 0o710
-    assert stat.S_IMODE((root / "mnt/data/albox/registry").stat().st_mode) == 0o700
+    assert stat.S_IMODE((root / "mnt/data/albox/registry-1506").stat().st_mode) == 0o700
 
 
 def test_spawn_directory_needs_mounted_data(tmp_path: pathlib.Path) -> None:
@@ -211,12 +217,13 @@ def test_recovery_chord_until_the_next_start(tmp_path: pathlib.Path) -> None:
         subprocess.run([BUSYBOX, "sh", str(wrapper)], check=True, timeout=10)
 
     # The compositor leaves this file when it sees the chord.
-    (root / "run/albox/stop").touch()
+    (root / "run/albox-recovery").mkdir()
+    (root / "run/albox-recovery/stop").touch()
     run()
     assert not log.exists()
     result = _service(root, "albox-compositor", "start")
     assert result.returncode == 0, result.stderr
-    assert not (root / "run/albox/stop").exists()
+    assert not (root / "run/albox-recovery/stop").exists()
 
     # A crash leaves the Wayland socket and its lock behind; nothing else goes.
     for name in ("albox-compositor-0", "albox-compositor-0.lock", "other"):
@@ -314,21 +321,34 @@ def _check_static_ids(tmp_path: pathlib.Path, seed_group: str) -> None:
     assert passwd["albox"][6] == "/bin/false"
     assert passwd["albox-sys"][2:4] == ["1501", "1501"]
     assert passwd["albox-sys"][6] == "/bin/false"
+    assert passwd["albox-compositor"][2:4] == ["1503", "1503"]
+    assert passwd["albox-compositor"][6] == "/bin/false"
+    assert passwd["albox-bus"][2:4] == ["1505", "1505"]
+    assert passwd["albox-bus"][6] == "/bin/false"
+    assert passwd["albox-registry"][2:4] == ["1506", "1506"]
+    assert passwd["albox-registry"][6] == "/bin/false"
     assert groups["albox"][2] == "1500"
     assert groups["albox-sys"][2] == "1501"
     assert groups["seatd"][2] == "1502"
-    assert groups["seatd"][3] == "albox-sys"
+    assert groups["seatd"][3] == "albox-compositor"
+    assert groups["albox-compositor"][2] == "1503"
+    assert groups["albox-bus"][2] == "1505"
+    assert groups["albox-registry"][2] == "1506"
+    assert groups["albox-syslog"][2] == "1507"
+    assert set(groups["albox-syslog"][3].split(",")) == {
+        "albox-sys", "albox-compositor", "albox-bus", "albox-registry"
+    }
     assert groups["video"][2] == "44"
-    assert groups["video"][3] == "albox-sys"
+    assert groups["video"][3] == "albox-compositor"
     assert "albox" not in groups["video"][3].split(",")
     assert "albox" not in groups["seatd"][3].split(",")
     installed_passwd = [
         line for line in passwd_lines
-        if line.split(":", 1)[0] in {"albox", "albox-sys"}
+        if line.split(":", 1)[0] in {"albox", "albox-sys", "albox-compositor", "albox-bus", "albox-registry"}
     ]
     installed_groups = [
         line for line in group_lines
-        if line.split(":", 1)[0] in {"albox", "albox-sys", "seatd"}
+        if line.split(":", 1)[0] in {"albox", "albox-sys", "seatd", "albox-compositor", "albox-bus", "albox-registry", "albox-syslog"}
     ]
     print("\n".join(f"PASSWD {line}" for line in installed_passwd))
     print("\n".join(f"GROUP {line}" for line in installed_groups))
@@ -341,7 +361,8 @@ def test_video_group_membership_in_group_file() -> None:
     }
     assert groups["video"][2] == "44"
     recipe = (RECIPE / "albox-session-init_0.1.0.bb").read_text()
-    assert "--groups seatd,video --shell /bin/false albox-sys" in recipe
+    assert "--groups albox-syslog --shell /bin/false albox-sys" in recipe
+    assert "--groups seatd,video,albox-syslog --shell /bin/false albox-compositor" in recipe
     assert "--gid albox --shell /bin/false albox;" in recipe
 
 
@@ -389,11 +410,11 @@ def _run_do_install(tmp_path: pathlib.Path, *, initd_text: str | None = None,
 def test_do_install_broker_uid(tmp_path: pathlib.Path) -> None:
     assert "${sysconfdir}/albox-ipc-broker/broker-uid" in RECIPE_TEXT.split('FILES:${PN} = "', 1)[1].split('"', 1)[0]
 
-    # Default real files -> 1501
+    # Default real files -> 1505
     result, uid_file = _run_do_install(tmp_path / "default")
     assert result.returncode == 0, result.stderr
     assert uid_file.exists() and not uid_file.is_symlink()
-    assert uid_file.read_text() == "1501\n"
+    assert uid_file.read_text() == "1505\n"
     assert stat.S_IMODE(uid_file.lstat().st_mode) == 0o644
 
     # Literal command_user=albox-bus:albox-bus -> 1505

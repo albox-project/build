@@ -16,7 +16,7 @@ SGC_RECIPE = ROOT / "meta-albox/recipes-graphics/simple-graphics-controller/simp
 DISTRO = ROOT / "meta-albox/conf/distro/albox.conf"
 COMPOSITOR = ROOT / "meta-albox/recipes-albox/albox-compositor/albox-compositor_0.1.0.bb"
 CRATES = COMPOSITOR.with_name('albox-compositor-crates.inc')
-COMMIT = '89144db7a97b8cee2953615b907dd7ed0b0e9e05'
+COMMIT = '5b67628f837be3a3598c0c7063f133f9871bbfb6'
 
 def test_graphics_image_composition():
 	text = IMAGE.read_text()
@@ -155,8 +155,8 @@ def test_compositor_build_and_crate_checksums():
 
     assert 'SRC_URI[smithay-0.7.0.sha256sum]' in crates
 
-    assert 'crate://crates.io/albox-ipc/0.2.0' in crates
-    assert 'crate://crates.io/albox-ipc-codegen/0.1.0' in crates
+    assert 'crate://crates.io/albox-ipc/0.3.0' in crates
+    assert 'crate://crates.io/albox-ipc-codegen/0.2.0' in crates
 
     assert crates.count('crate://crates.io/') == crates.count('.sha256sum] =')
 
@@ -178,19 +178,11 @@ def test_compositor_ships_session_config():
 
     assert config == {
 
-        'control': {'socket': '/run/albox-compositor/control.sock', 'uid': 1501},
+        'control': {'bus': '/run/albox/ipc-broker.sock'},
 
-        'recovery': {'stop_flag': '/run/albox/stop'},
+        'recovery': {'stop_flag': '/run/albox-recovery/stop'},
 
     }
-
-    passwd = ROOT / 'meta-albox/recipes-core/albox-session-init/files/passwd'
-
-    albox_sys = next(line for line in passwd.read_text().splitlines()
-
-                     if line.startswith('albox-sys:'))
-
-    assert config['control']['uid'] == int(albox_sys.split(':')[2])
 
 def test_compositor_ships_roleless_default_config():
 
@@ -205,15 +197,7 @@ def test_compositor_ships_roleless_default_config():
 
     cfg = tomllib.loads((COMPOSITOR.parent / 'files/compositor.toml').read_text())
 
-    assert cfg == {'control': {'socket': '/run/albox-compositor/control.sock', 'uid': 1501}}
-
-    passwd = ROOT / 'meta-albox/recipes-core/albox-session-init/files/passwd'
-
-    albox_sys = next(line for line in passwd.read_text().splitlines()
-
-                     if line.startswith('albox-sys:'))
-
-    assert cfg['control']['uid'] == int(albox_sys.split(':')[2])
+    assert cfg == {'control': {'bus': '/run/albox/ipc-broker.sock'}}
 
 def test_essential_does_not_autostart_compositor():
 
@@ -519,35 +503,93 @@ def test_ipc_policy_cross_check(tmp_path):
         run_python_hook("albox_graphics_check_ipc_policy", case)
 
 
+    # reply_fd must be a bool when present on a request spec.
+    case = tmp_path / "reply_fd"
+    iface_dir, acl_dir, _ = _write_ipc_policy_tree(case)
+    (iface_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests.get]\nreply_fd = true\n[events.changed]\n'
+    )
+    (acl_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests]\nget = ["any"]\n[events.changed]\nto = ["any"]\n'
+    )
+    run_python_hook("albox_graphics_check_ipc_policy", case)
+    (iface_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests.get]\nreply_fd = false\n[events.changed]\n'
+    )
+    run_python_hook("albox_graphics_check_ipc_policy", case)
+    for bad_reply_fd in ('"true"', '1'):
+        (iface_dir / "com.albox.system.registry.toml").write_text(
+            f'service = "com.albox.system.registry"\n[requests.get]\nreply_fd = {bad_reply_fd}\n[events.changed]\n'
+        )
+        with pytest.raises(HookFatal, match="reply_fd must be a bool"):
+            run_python_hook("albox_graphics_check_ipc_policy", case)
+    (iface_dir / "com.albox.system.registry.toml").write_text(
+        'service = "com.albox.system.registry"\n[requests]\nget = "not-a-table"\n[events.changed]\n'
+    )
+    with pytest.raises(HookFatal, match="invalid request spec"):
+        run_python_hook("albox_graphics_check_ipc_policy", case)
+
+
 def test_identity_exe_validation(tmp_path):
-    identity = tmp_path / "etc/albox-ipc-broker/identity.d/test.toml"
-    identity.parent.mkdir(parents=True)
+    identity_dir = tmp_path / "etc/albox-ipc-broker/identity.d"
+    identity_dir.mkdir(parents=True)
+    identity = identity_dir / "test.toml"
     exe = tmp_path / "usr/bin/daemon"
     exe.parent.mkdir(parents=True)
     exe.write_text("#!/bin/sh\n")
     exe.chmod(0o755)
-    (tmp_path / "etc/passwd").write_text("albox-sys:!:1501:1501::/nonexistent:/bin/false\n")
-    identity.write_text('exe = "/usr/bin/daemon"\nuid = 1501\n')
-    run_python_hook("albox_graphics_check_identities", tmp_path)
-    for uid in ("uid = 1500\n", 'uid = "1501"\n', "uid = 1501.0\n", ""):
-        identity.write_text('exe = "/usr/bin/daemon"\n' + uid)
-        with pytest.raises(HookFatal, match="broker identity uid is not albox-sys"):
-            run_python_hook("albox_graphics_check_identities", tmp_path)
-    identity.write_text('exe = "/usr/bin/daemon"\nuid = 1501\n')
     passwd = tmp_path / "etc/passwd"
-    users = passwd.read_text()
-    passwd.write_text("albox:!:1500:1500::/nonexistent:/bin/false\n")
-    with pytest.raises(HookFatal, match="albox-sys is not in the image passwd"):
+    passwd.write_text(
+        "albox:!:1500:1500::/nonexistent:/bin/false\n"
+        "albox-sys:!:1501:1501::/nonexistent:/bin/false\n"
+        "albox-compositor:!:1503:1503::/nonexistent:/bin/false\n"
+        "albox-bus:!:1505:1505::/nonexistent:/bin/false\n"
+    )
+    broker_uid = tmp_path / "etc/albox-ipc-broker/broker-uid"
+    broker_uid.write_text("1505\n")
+    # Valid non-albox-sys unique UID
+    identity.write_text('id = "com.albox.system.compositor"\nexe = "/usr/bin/daemon"\nuid = 1503\n')
+    run_python_hook("albox_graphics_check_identities", tmp_path)
+    # Non-int / bool UID
+    for uid in ('uid = "1503"\n', "uid = 1503.0\n", "uid = true\n", ""):
+        identity.write_text('id = "com.albox.system.compositor"\nexe = "/usr/bin/daemon"\n' + uid)
+        with pytest.raises(HookFatal, match="broker identity uid must be an integer"):
+            run_python_hook("albox_graphics_check_identities", tmp_path)
+    # UID missing from passwd
+    identity.write_text('id = "com.albox.system.compositor"\nexe = "/usr/bin/daemon"\nuid = 1999\n')
+    with pytest.raises(HookFatal, match="not in image passwd"):
         run_python_hook("albox_graphics_check_identities", tmp_path)
-    passwd.write_text(users)
+    # Collision with broker-uid
+    identity.write_text('id = "com.albox.system.compositor"\nexe = "/usr/bin/daemon"\nuid = 1505\n')
+    with pytest.raises(HookFatal, match="duplicate broker uid 1505"):
+        run_python_hook("albox_graphics_check_identities", tmp_path)
+    # Duplicate UID across identities
+    identity.write_text('id = "com.albox.system.compositor"\nexe = "/usr/bin/daemon"\nuid = 1503\n')
+    other = identity_dir / "other.toml"
+    other.write_text('id = "com.albox.system.other"\nexe = "/usr/bin/daemon"\nuid = 1503\n')
+    with pytest.raises(HookFatal, match="duplicate broker uid 1503"):
+        run_python_hook("albox_graphics_check_identities", tmp_path)
+    other.unlink()
+    # Missing / invalid broker-uid
+    broker_uid.write_text("bad\n")
+    with pytest.raises(HookFatal, match="invalid broker-uid"):
+        run_python_hook("albox_graphics_check_identities", tmp_path)
+    broker_uid.write_text("1999\n")
+    with pytest.raises(HookFatal, match="broker-uid not in image passwd"):
+        run_python_hook("albox_graphics_check_identities", tmp_path)
+    broker_uid.unlink()
+    with pytest.raises(HookFatal, match="missing or non-regular broker-uid"):
+        run_python_hook("albox_graphics_check_identities", tmp_path)
+    broker_uid.write_text("1505\n")
+    # Existing exe checks
     exe.unlink()
     with pytest.raises(HookFatal, match="missing"):
         run_python_hook("albox_graphics_check_identities", tmp_path)
     for path in ("/usr/bin/../bin/daemon", "/../../etc/passwd"):
-        identity.write_text(f'exe = "{path}"\nuid = 1501\n')
+        identity.write_text(f'id = "com.albox.system.compositor"\nexe = "{path}"\nuid = 1503\n')
         with pytest.raises(HookFatal, match="invalid"):
             run_python_hook("albox_graphics_check_identities", tmp_path)
-    identity.write_text('exe = "/usr/bin/daemon"\nuid = 1501\n')
+    identity.write_text('id = "com.albox.system.compositor"\nexe = "/usr/bin/daemon"\nuid = 1503\n')
     exe.symlink_to("/bin/sh")
     with pytest.raises(HookFatal, match="missing"):
         run_python_hook("albox_graphics_check_identities", tmp_path)
@@ -602,7 +644,7 @@ def test_real_launcher_archive_and_install():
         assert hashlib.sha256(wallpaper).hexdigest() == "d43307e2cc4dbd805232038439768ec3b074112c29577f9b3bd0a76b0fdd08bb"
         cargo = tar.extractfile("albox-launcher-0.1.0/Cargo.toml").read().decode()
         assert tomllib.loads(cargo)["dependencies"]["albox-ipc"] == "0.2.2"
-    assert "609566e90c8096184a34b786d6a33b67437ebfaf" in recipe
+    assert "473369560b1c1bcf531ffcae24d805b4c34432ae" in recipe
     assert "file://app.toml" not in recipe
     assert not (directory / "files/app.toml").exists()
     assert "--features backend-wayland,renderer-skia-opengl,renderer-software" in recipe

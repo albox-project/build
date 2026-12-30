@@ -4,8 +4,8 @@
 
 description="Albox registry"
 command=/usr/bin/albox-registry
-command_args="serve --db /mnt/data/albox/registry/registry.db --bus $ALBOX_BUS"
-command_user=$ALBOX_USER
+command_args="serve --db /mnt/data/albox/registry-1506/registry.db --bus $ALBOX_BUS"
+command_user=albox-registry:albox-registry
 # It waits up to 10 s for the bus at startup before it exits (reconnects in-process after).
 respawn_period=180
 
@@ -16,7 +16,7 @@ depend() {
 start_pre() {
 	# Never create the database directory below an empty mount point.
 	mountinfo -q /mnt/data || return 0
-	# Apps (uid 10000..59999) get no access; group albox-sys may only pass through.
-	checkpath -d -m 0710 -o root:albox-sys /mnt/data/albox
-	checkpath -d -m 0700 -o "$ALBOX_USER" /mnt/data/albox/registry
+	# Apps (uid 10000..59999) get no access; group albox-registry may only pass through.
+	checkpath -d -m 0710 -o root:albox-registry /mnt/data/albox
+	checkpath -d -m 0700 -o albox-registry:albox-registry /mnt/data/albox/registry-1506
 }

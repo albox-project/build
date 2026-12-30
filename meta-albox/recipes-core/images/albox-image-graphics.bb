@@ -93,22 +93,43 @@ python albox_graphics_check_identities() {
     import tomllib
 
     root = os.path.realpath(d.getVar("IMAGE_ROOTFS"))
-    identity_dir = os.path.join(root, d.getVar("sysconfdir").lstrip("/"),
-                                "albox-ipc-broker", "identity.d")
-    # Each component ships its own identity file; the broker user is the image's.
-    with open(os.path.join(root, d.getVar("sysconfdir").lstrip("/"), "passwd"), encoding="utf-8") as stream:
-        sys_uid = next((int(line.split(":")[2]) for line in stream if line.startswith("albox-sys:")), None)
-    if sys_uid is None:
-        bb.fatal("albox-sys is not in the image passwd")
-    for identity in glob.glob(os.path.join(identity_dir, "*.toml")):
+    sysconfdir = d.getVar("sysconfdir").lstrip("/")
+    identity_dir = os.path.join(root, sysconfdir, "albox-ipc-broker", "identity.d")
+    passwd_uids = set()
+    with open(os.path.join(root, sysconfdir, "passwd"), encoding="utf-8") as stream:
+        for line in stream:
+            parts = line.split(":")
+            if len(parts) >= 3 and parts[2].isdigit():
+                passwd_uids.add(int(parts[2]))
+    broker_uid_path = os.path.join(root, sysconfdir, "albox-ipc-broker", "broker-uid")
+    if not os.path.isfile(broker_uid_path) or os.path.islink(broker_uid_path):
+        bb.fatal("missing or non-regular broker-uid file: " + broker_uid_path)
+    try:
+        with open(broker_uid_path, encoding="utf-8") as stream:
+            raw_broker_uid = stream.read().strip()
+    except OSError as error:
+        bb.fatal("cannot read broker-uid: " + str(error))
+    if not raw_broker_uid.isdigit():
+        bb.fatal("invalid broker-uid value: " + repr(raw_broker_uid))
+    broker_uid = int(raw_broker_uid)
+    if broker_uid not in passwd_uids:
+        bb.fatal("broker-uid not in image passwd: " + str(broker_uid))
+    seen_uids = {broker_uid: "com.albox.system.ipc-broker"}
+    for identity in sorted(glob.glob(os.path.join(identity_dir, "*.toml"))):
         try:
             with open(identity, "rb") as stream:
                 declared = tomllib.load(stream)
         except (OSError, ValueError, UnicodeError) as error:
             bb.fatal("invalid broker identity: " + str(error))
         uid = declared.get("uid")
-        if type(uid) is not int or uid != sys_uid:
-            bb.fatal("broker identity uid is not albox-sys: " + str(uid))
+        if type(uid) is not int:
+            bb.fatal("broker identity uid must be an integer: " + str(uid))
+        if uid not in passwd_uids:
+            bb.fatal("broker identity uid not in image passwd: " + str(uid))
+        ident_label = declared.get("id") or identity
+        if uid in seen_uids:
+            bb.fatal(f"duplicate broker uid {uid} for {ident_label} and {seen_uids[uid]}")
+        seen_uids[uid] = ident_label
         exe = declared.get("exe")
         if (not isinstance(exe, str) or not exe.startswith("/")
                 or any(part in ("", ".", "..") for part in exe[1:].split("/"))):
@@ -153,6 +174,11 @@ python albox_graphics_check_ipc_policy() {
         events = declared.get("events", {})
         if not isinstance(requests, dict) or not isinstance(events, dict):
             bb.fatal("invalid requests/events in IPC interface: " + path)
+        for op, req_spec in requests.items():
+            if not isinstance(req_spec, dict):
+                bb.fatal(f"invalid request spec for {service}.{op} in {path}")
+            if "reply_fd" in req_spec and type(req_spec["reply_fd"]) is not bool:
+                bb.fatal(f"reply_fd must be a bool for {service}.{op} in {path}")
         interfaces[service] = (set(requests.keys()), set(events.keys()))
 
     identity_ids = set()

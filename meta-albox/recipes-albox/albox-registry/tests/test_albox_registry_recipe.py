@@ -8,7 +8,7 @@ RECIPE = RECIPES / "albox-registry/albox-registry_0.1.0.bb"
 
 def test_registry_pin_and_client_install() -> None:
     text = RECIPE.read_text()
-    assert 'SRCREV = "7890841964f7b6ce0e5802e9506367de7cb8667e"' in text
+    assert 'SRCREV = "d1d152f03a5d66d615d8cca50dc11d8be75e3f54"' in text
     assert 'SRCREV_albox-ipc' not in text
     crates = (RECIPE.parent / 'albox-registry-crates.inc').read_text()
     assert 'crate://crates.io/albox-ipc/0.2.2' in crates
@@ -23,20 +23,15 @@ def test_registry_pin_and_client_install() -> None:
     print("REGISTRY_RECIPE PASS")
 
 
-def test_registry_albox_sys_group_is_available_during_packaging() -> None:
+def test_registry_does_not_inherit_useradd() -> None:
     text = RECIPE.read_text()
-    assert "inherit cargo pkgconfig cargo-update-recipe-crates useradd" in text
-    assert 'USERADDEXTENSION = "useradd-staticids"' in text
-    assert 'USERADD_GID_TABLES = "${THISDIR}/../../recipes-core/albox-session-init/files/group"' in text
-    assert 'USERADD_PACKAGES = "${PN}"' in text
-    assert 'GROUPADD_PARAM:${PN} = "--system albox-sys"' in text
-    group_file = (RECIPE.parent / "../../recipes-core/albox-session-init/files/group").resolve()
-    albox_sys = next(line for line in group_file.read_text().splitlines() if line.startswith("albox-sys:"))
-    assert int(albox_sys.split(":")[2]) == 1501
+    assert "useradd" not in text
+    assert "GROUPADD_PARAM" not in text
+    assert "com.albox.system.alboxregctl.toml" not in text
 
 
 def test_registry_alboxregctl_install_keeps_packaged_owner_and_mode() -> None:
     text = RECIPE.read_text()
-    assert 'install -m 0750 -o root -g 1501 ${B}/target/${TARGET_SYS}/release/alboxregctl ${D}${bindir}/alboxregctl' in text
+    assert 'install -m 0750 -o root -g root ${B}/target/${TARGET_SYS}/release/alboxregctl ${D}${bindir}/alboxregctl' in text
     assert "${bindir}/alboxregctl" in text
     print("REGISTRY_ALBOXREGCTL_INSTALL PASS")

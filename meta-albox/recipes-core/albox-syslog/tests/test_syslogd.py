@@ -33,7 +33,7 @@ def _check(root: pathlib.Path, lines: list[str], logs: str, limits: str) -> None
     assert (root / "run/log").readlink() == root / logs
     # Apps may not read the log, and may not reach the socket to write to it.
     assert stat.S_IMODE((root / logs).stat().st_mode) == 0o700
-    assert "checkpath -d -m 0750 -o root:albox-sys /run/syslog" in lines
+    assert "checkpath -d -m 0750 -o root:albox-syslog /run/syslog" in lines
     assert stat.S_IMODE((root / "run/syslog").stat().st_mode) == 0o750
     assert (root / "dev/log").readlink() == root / "run/syslog/socket"
 
