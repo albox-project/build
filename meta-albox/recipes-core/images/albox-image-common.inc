@@ -6,11 +6,13 @@
 #   ALBOX_SGC_SUPPORTED           "1": simple-graphics-controller runs on the board
 #   ALBOX_BLUETOOTH_SUPPORTED     "1": the kernel and firmware bring Bluetooth up
 #   ALBOX_BOOT_SPLASH_SUPPORTED   "1": gate tty1 getty until the compositor stops
+#   ALBOX_BOX_NAME                short board name appended to the shell prompt
 ALBOX_OVERLAY_SUPPORTED ??= ""
 ALBOX_GRAPHICS_ROOTFS_FSTYPE ??= "ext4"
 ALBOX_SGC_SUPPORTED ??= ""
 ALBOX_BLUETOOTH_SUPPORTED ??= ""
 ALBOX_BOOT_SPLASH_SUPPORTED ??= ""
+ALBOX_BOX_NAME ??= ""
 
 ALBOX_ROOTFS_FSTYPE ??= "ext4"
 # An image asks for the overlay with "dev"; it gets it if the board supports it.
@@ -62,6 +64,30 @@ python albox_overlay_install_opkg_guard() {
     os.chmod(wrapper, 0o755)
 }
 ROOTFS_POSTPROCESS_COMMAND:append = " ${@'albox_overlay_install_opkg_guard;' if d.getVar('ALBOX_OVERLAY_ENABLED') else ''}"
+
+albox_install_profile_prompt() {
+	image_name="${IMAGE_BASENAME}"
+	image_short="${image_name#albox-image-}"
+	box_short="${ALBOX_BOX_NAME}"
+	tag=""
+	[ -n "$image_short" ] && tag="${tag}-${image_short}"
+	[ -n "$box_short" ] && tag="${tag}-${box_short}"
+	install -d -m 0755 "${IMAGE_ROOTFS}${sysconfdir}/profile.d"
+	cat <<'EOF' | sed "s|@ALBOX_PROMPT_TAG@|${tag}|g" > "${IMAGE_ROOTFS}${sysconfdir}/profile.d/albox-prompt.sh"
+if [ -n "$PS1" ]; then
+	_albox_tag="@ALBOX_PROMPT_TAG@"
+	if [ -r /etc/albox-platform/build ]; then
+		IFS= read -r _albox_build < /etc/albox-platform/build 2>/dev/null || true
+		[ -n "$_albox_build" ] && _albox_tag="${_albox_tag}-${_albox_build}"
+	fi
+	PS1='\u@\h'"${_albox_tag}"':\w\$ '
+	unset _albox_tag _albox_build
+fi
+EOF
+	chmod 0644 "${IMAGE_ROOTFS}${sysconfdir}/profile.d/albox-prompt.sh"
+}
+ROOTFS_POSTPROCESS_COMMAND += " albox_install_profile_prompt;"
+do_rootfs[vardeps] += "ALBOX_BOX_NAME IMAGE_BASENAME albox_install_profile_prompt"
 
 albox_overlay_write_lower_id() {
 	install -d -m 0755 "${IMAGE_ROOTFS}/etc/albox-platform"

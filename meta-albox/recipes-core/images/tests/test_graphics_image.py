@@ -1073,3 +1073,83 @@ def test_boot_splash_capability_and_tty1_getty_gate(tmp_path):
     (no_helper / "etc").mkdir(parents=True)
     (no_helper / "etc/inittab").write_text("tty1::respawn:/sbin/getty 38400 -\n")
     assert run(no_helper).returncode != 0
+
+
+def test_hostname_and_shell_prompt(tmp_path):
+    base_files = (ROOT / "meta-solovox/recipes-core/base-files/base-files_%.bbappend").read_text()
+    assert 'hostname:solovox-z8pro = "albox"' in base_files
+    assert 'hostname:solovox-z8pro = "solovox"' not in base_files
+
+    machine = (ROOT / "meta-solovox/conf/machine/solovox-z8pro.conf").read_text()
+    assert 'ALBOX_BOX_NAME = "z8pro"' in machine
+
+    common = (ROOT / "meta-albox/recipes-core/images/albox-image-common.inc").read_text()
+    assert 'ALBOX_BOX_NAME ??= ""' in common
+    assert 'ROOTFS_POSTPROCESS_COMMAND += " albox_install_profile_prompt;"' in common
+    assert 'do_rootfs[vardeps] += "ALBOX_BOX_NAME IMAGE_BASENAME albox_install_profile_prompt"' in common
+    assert 'ROOTFS_POSTPROCESS_COMMAND:append = " ${@\'albox_overlay_write_lower_id;\'' in common
+
+    match = re.search(r"^albox_install_profile_prompt\(\) \{\n(.*?)^\}", common, re.M | re.S)
+    assert match, "missing albox_install_profile_prompt"
+    script = "albox_install_profile_prompt() {\n" + match.group(1) + "\n}\nalbox_install_profile_prompt\n"
+
+    def install(root, image_basename, box_name):
+        env = dict(
+            os.environ,
+            IMAGE_ROOTFS=str(root),
+            sysconfdir="/etc",
+            IMAGE_BASENAME=image_basename,
+            ALBOX_BOX_NAME=box_name,
+        )
+        res = subprocess.run(["/bin/sh", "-e", "-c", script], env=env, capture_output=True, text=True)
+        assert res.returncode == 0, res.stderr
+        return root / "etc/profile.d/albox-prompt.sh"
+
+    # With box name (solovox-z8pro)
+    r1 = tmp_path / "z8pro"
+    r1.mkdir()
+    p1 = install(r1, "albox-image-graphics", "z8pro")
+    assert stat.S_IMODE(p1.stat().st_mode) == 0o644
+    text1 = p1.read_text()
+    assert '_albox_tag="-graphics-z8pro"' in text1
+
+    # Without box name (e.g. raspberrypi5)
+    r2 = tmp_path / "pi"
+    r2.mkdir()
+    p2 = install(r2, "albox-image-graphics", "")
+    assert stat.S_IMODE(p2.stat().st_mode) == 0o644
+    assert '_albox_tag="-graphics"' in p2.read_text()
+
+    # Empty image_short (empty IMAGE_BASENAME)
+    r3 = tmp_path / "empty_img"
+    r3.mkdir()
+    p3 = install(r3, "", "z8pro")
+    assert '_albox_tag="-z8pro"' in p3.read_text()
+
+    # Execute generated snippet in busybox ash with a build stamp file (no trailing newline)
+    build_file = tmp_path / "build"
+    build_file.write_text("20261230224500")
+    snippet = p1.read_text().replace("/etc/albox-platform/build", str(build_file))
+    probe = tmp_path / "probe.sh"
+    probe.write_text(f"PS1='initial '\n. {tmp_path}/snip.sh\nprintf '%s\\n' \"$PS1\"\n")
+    (tmp_path / "snip.sh").write_text(snippet)
+    ash = subprocess.run(["/usr/bin/busybox", "ash", str(probe)], capture_output=True, text=True, check=True)
+    assert ash.stdout == "\\u@\\h-graphics-z8pro-20261230224500:\\w\\$ \n"
+
+    # Empty stamp file omits the trailing dash
+    build_file.write_text("")
+    ash_empty_stamp = subprocess.run(["/usr/bin/busybox", "ash", str(probe)], capture_output=True, text=True, check=True)
+    assert ash_empty_stamp.stdout == "\\u@\\h-graphics-z8pro:\\w\\$ \n"
+    assert ash_empty_stamp.stderr == ""
+
+    # Missing stamp file omits the trailing dash with empty stderr
+    build_file.unlink()
+    ash_missing_stamp = subprocess.run(["/usr/bin/busybox", "ash", str(probe)], capture_output=True, text=True, check=True)
+    assert ash_missing_stamp.stdout == "\\u@\\h-graphics-z8pro:\\w\\$ \n"
+    assert ash_missing_stamp.stderr == ""
+
+    # Non-interactive (empty PS1) leaves PS1 empty
+    probe_empty = tmp_path / "probe_empty.sh"
+    probe_empty.write_text(f"PS1=''\n. {tmp_path}/snip.sh\nprintf '<%s>\\n' \"$PS1\"\n")
+    ash_empty = subprocess.run(["/usr/bin/busybox", "ash", str(probe_empty)], capture_output=True, text=True, check=True)
+    assert ash_empty.stdout == "<>\n"
