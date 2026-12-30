@@ -1,0 +1,97 @@
+name: ci
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4.2.2
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            busybox bmap-tools python3-pytest gcc libc6-dev binutils
+
+      - name: Checkout poky submodule
+        run: git submodule update --init --depth 1 poky
+
+      - name: Run pytest suites
+        run: |
+          python3 -m pytest -v meta-albox meta-solovox scripts \
+            --ignore=meta-solovox/tests/test_duo_layout.py \
+            --ignore=meta-solovox/tests/test_opkg_feed.py \
+            --ignore=meta-solovox/tests/test_release_proof.py \
+            --deselect=meta-albox/recipes-core/albox-session-init/tests/test_session_init.py::test_static_ids_in_built_ipk \
+            --deselect=meta-albox/recipes-albox/moonfin/tests/test_moonfin_layout.py::test_dart_only_linux_plugins_with_runtime_needs_are_overridden
+
+      - name: Run discovered Python test scripts
+        run: |
+          set -eu
+          count=0
+          rc=0
+          while IFS= read -r f; do
+            case "$f" in
+              meta-solovox/tests/test_duo_layout.py|\
+              meta-solovox/tests/test_opkg_feed.py|\
+              meta-solovox/tests/test_release_proof.py) continue ;;
+            esac
+            count=$((count + 1))
+            echo "=== python3 $f ==="
+            python3 "$f" || rc=1
+          done <<EOF
+          $(git ls-files -- ':(glob)**/test_*.py')
+          EOF
+          test "$count" -gt 0 || { echo "no test_*.py files discovered" >&2; exit 1; }
+          exit "$rc"
+
+      - name: Run discovered shell test scripts
+        run: |
+          set -eu
+          count=0
+          rc=0
+          while IFS= read -r f; do
+            count=$((count + 1))
+            echo "=== busybox sh $f ==="
+            busybox sh "$f" || rc=1
+          done <<EOF
+          $(git ls-files -- ':(glob)**/test_*.sh')
+          EOF
+          test "$count" -gt 0 || { echo "no test_*.sh files discovered" >&2; exit 1; }
+          exit "$rc"
+
+      - name: Check shell syntax
+        run: |
+          set -euo pipefail
+          list=$(mktemp)
+          trap 'rm -f "$list"' EXIT
+          {
+            git ls-files -- ':(glob)**/*.sh' ':(glob)**/*.initd'
+            git ls-files -- meta-albox meta-solovox scripts | xargs -r awk 'FNR==1 && /^#!.*sh/ {print FILENAME}'
+          } | sort -u > "$list"
+          count=0
+          rc=0
+          while IFS= read -r f; do
+            case "$f" in
+              *.in|scripts/bitbake-mcp-init.sh) continue ;;
+            esac
+            count=$((count + 1))
+            busybox sh -n "$f" || { echo "FAIL busybox sh -n: $f" >&2; rc=1; }
+          done < "$list"
+          test "$count" -gt 0 || { echo "no shell files discovered" >&2; exit 1; }
+          bash -n scripts/bitbake-mcp-init.sh || { echo "FAIL bash -n: scripts/bitbake-mcp-init.sh" >&2; rc=1; }
+          echo "Checked $count shell/initd files with busybox sh -n and scripts/bitbake-mcp-init.sh with bash -n"
+          exit "$rc"
+
+      - name: Check Python syntax
+        run: |
+          set -eu
+          count=$(git ls-files -- ':(glob)**/*.py' | wc -l)
+          test "$count" -gt 0 || { echo "no *.py files discovered" >&2; exit 1; }
+          git ls-files -z -- ':(glob)**/*.py' | xargs -0 python3 -m py_compile
+          echo "Compiled $count Python files"
