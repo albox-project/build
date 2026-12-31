@@ -55,10 +55,10 @@ def check_static_files():
     require('PACKAGE_FEED_URIS ?= "${ALBOX_OPKG_FEED_URI}"' in distro, "distro does not derive feed URIs")
     require('PACKAGE_FEED_BASE_PATHS ?= ""' in distro, "distro base feed paths missing")
     require(f'PACKAGE_FEED_ARCHS ?= "{" ".join(ARCHS)}"' in machine, "machine feed archs missing")
-    require("--directory %h/Projects/yocto/tmp/deploy/images" in image_unit, "image server root changed")
+    require("--directory %Y/../tmp/deploy/images" in image_unit, "image server root changed")
     require("8080" in image_unit and "8081" not in image_unit, "image server port changed")
     require(
-        "ExecStart=/usr/bin/python3 -m http.server 8081 --bind 0.0.0.0 --directory %h/Projects/yocto/tmp/deploy/ipk"
+        "ExecStart=/usr/bin/python3 -m http.server 8081 --bind 0.0.0.0 --directory %Y/../tmp/deploy/ipk"
         in ipk_unit,
         "feed unit does not serve tmp/deploy/ipk on :8081",
     )

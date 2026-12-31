@@ -20,7 +20,7 @@ from layout_files import rendered_copy
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRATCH = ROOT / "tmp/duo-layout-proof"
 DOCKER = ROOT / "scripts/yocto-docker.sh"
-IMAGE = "solovox-yocto-host:scarthgap"
+IMAGE = "albox-yocto-host:scarthgap"
 BMAP_SCRIPT = pathlib.Path("/usr/bin/bmaptool")
 BMAP_MODULE = pathlib.Path("/usr/lib/python3/dist-packages/bmaptool")
 HELPER = rendered_copy(ROOT / "meta-albox/recipes-core/images/files/albox-duo-finalize.sh", SCRATCH / "layout-files")

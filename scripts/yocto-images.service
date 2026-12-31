@@ -3,7 +3,7 @@ Description=Serve Yocto deploy images over HTTP
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 -m http.server 8080 --bind 0.0.0.0 --directory %h/Projects/yocto/tmp/deploy/images
+ExecStart=/usr/bin/python3 -m http.server 8080 --bind 0.0.0.0 --directory %Y/../tmp/deploy/images
 Restart=on-failure
 
 [Install]

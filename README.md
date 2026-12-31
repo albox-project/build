@@ -32,12 +32,11 @@ run `git submodule update --init --depth 1` (or `setup-layers.sh`) again. The
 Docker wrapper builds the host image on first use, mounts this workspace at the
 same path inside the container, and runs as your host UID/GID.
 
-Inside the container, use the repository root as the build directory:
+The container starts at the repository root, which is also the build directory:
 
 ```sh
-cd /home/kiewn/Projects/yocto
 set +u
-TEMPLATECONF=/home/kiewn/Projects/yocto/meta-albox/conf/templates/default \
+TEMPLATECONF="$PWD/meta-albox/conf/templates/default" \
   source poky/oe-init-build-env .
 set -u
 bitbake-layers show-layers
@@ -84,10 +83,10 @@ systemctl --user enable --now yocto-images.service
 systemctl --user is-active yocto-images.service
 ```
 
-Browse `http://10.21.50.2:8080/solovox-z8pro/` or download a file directly with
-`curl -sI http://10.21.50.2:8080/solovox-z8pro/<timestamped-name>`. The server
-binds `0.0.0.0:8080`, so it answers on the LAN via `enp6s0` and also on
-`tailscale0` and Docker bridge addresses when those networks are reachable.
+Browse `http://<host-ip>:8080/solovox-z8pro/` or download a file directly with
+`curl -sI http://<host-ip>:8080/solovox-z8pro/<timestamped-name>`. The server
+binds `0.0.0.0:8080`, so it answers on all reachable host network interfaces
+(LAN, VPN, or container bridges).
 Port 8080 must be free before starting the unit.
 
 ## Serve opkg package feeds
@@ -96,8 +95,9 @@ IPK feeds are built into `tmp/deploy/ipk/{all,cortexa53,solovox_z8pro}/`.
 Yocto writes `/etc/opkg/base-feeds.conf` into images with `package-management`
 during `do_rootfs`, using `ALBOX_OPKG_FEED_URI` from
 `meta-albox/conf/distro/albox.conf` and `PACKAGE_FEED_ARCHS` from the Solovox
-machine config. The default feed is baked into the image; no target-side edit
-is needed.
+machine config. The feed URI is baked into the image, so no target-side edit
+is needed; because the distro default currently points at a developer host IP,
+set `ALBOX_OPKG_FEED_URI` in `conf/local.conf` to your own host before building.
 
 Serve the feed with a separate systemd user unit. This does not repoint the
 `:8080` image server or change its flash URLs:
@@ -114,7 +114,7 @@ systemctl --user is-active yocto-ipk.service
 board sees the new versions:
 
 ```sh
-./scripts/yocto-docker.sh bash -c 'set +u; . /home/kiewn/Projects/yocto/poky/oe-init-build-env /home/kiewn/Projects/yocto >/dev/null; set -u; bitbake package-index'
+./scripts/yocto-docker.sh bash -c 'set +u; . "$PWD/poky/oe-init-build-env" "$PWD" >/dev/null; set -u; bitbake package-index'
 ```
 
 On the board, `opkg update` followed by `opkg install <package>` or `opkg list`
@@ -159,8 +159,8 @@ On the board, arm a timestamped artifact from the image server, then reboot into
 the `flash` extlinux label:
 
 ```sh
-albox-flash http://10.21.50.2:8080/solovox-z8pro/<timestamped>.rootfs.gz
-albox-flash --now http://10.21.50.2:8080/solovox-z8pro/<timestamped>.rootfs.gz
+albox-flash http://<host-ip>:8080/solovox-z8pro/<timestamped>.rootfs.gz
+albox-flash --now http://<host-ip>:8080/solovox-z8pro/<timestamped>.rootfs.gz
 albox-flash --status
 albox-flash --cancel
 ```
@@ -250,11 +250,11 @@ full-card reflash:
 
 ```sh
 # Default duo albox-image-graphics (squashfs)
-albox-upgrade http://10.21.50.2:8080/solovox-z8pro/albox-image-graphics-solovox-z8pro-duo-rootfs-<14-digit-stamp>.rootfs.squashfs
+albox-upgrade http://<host-ip>:8080/solovox-z8pro/albox-image-graphics-solovox-z8pro-duo-rootfs-<14-digit-stamp>.rootfs.squashfs
 albox-upgrade --test <same-url>
 
 # Ext4 duo images (albox-image-essential, albox-image-simple-graphics)
-albox-upgrade http://10.21.50.2:8080/solovox-z8pro/<stamped>-duo-rootfs-<14-digit-stamp>.rootfs.gz
+albox-upgrade http://<host-ip>:8080/solovox-z8pro/<stamped>-duo-rootfs-<14-digit-stamp>.rootfs.gz
 albox-upgrade --test <same-url>
 ```
 
@@ -394,12 +394,12 @@ duo and single stamps and their SHA-256 hashes).
 
    ```sh
    # Default duo albox-image-graphics (squashfs)
-   albox-upgrade --test http://10.21.50.2:8080/solovox-z8pro/albox-image-graphics-solovox-z8pro-duo-rootfs-<14-digit-stamp>.rootfs.squashfs
-   albox-upgrade http://10.21.50.2:8080/solovox-z8pro/albox-image-graphics-solovox-z8pro-duo-rootfs-<14-digit-stamp>.rootfs.squashfs
+   albox-upgrade --test http://<host-ip>:8080/solovox-z8pro/albox-image-graphics-solovox-z8pro-duo-rootfs-<14-digit-stamp>.rootfs.squashfs
+   albox-upgrade http://<host-ip>:8080/solovox-z8pro/albox-image-graphics-solovox-z8pro-duo-rootfs-<14-digit-stamp>.rootfs.squashfs
 
    # Ext4 duo images (albox-image-essential, albox-image-simple-graphics)
-   albox-upgrade --test http://10.21.50.2:8080/solovox-z8pro/<duo-rootfs-stamped>.rootfs.gz
-   albox-upgrade http://10.21.50.2:8080/solovox-z8pro/<duo-rootfs-stamped>.rootfs.gz
+   albox-upgrade --test http://<host-ip>:8080/solovox-z8pro/<duo-rootfs-stamped>.rootfs.gz
+   albox-upgrade http://<host-ip>:8080/solovox-z8pro/<duo-rootfs-stamped>.rootfs.gz
    ```
 
    Confirm `UPGRADE-OK active=A selected=B`, reboot, then record the console
@@ -420,7 +420,7 @@ duo and single stamps and their SHA-256 hashes).
 
    ```sh
    albox-flash --status
-   albox-flash http://10.21.50.2:8080/solovox-z8pro/<single-rootfs-stamped>.rootfs.gz
+   albox-flash http://<host-ip>:8080/solovox-z8pro/<single-rootfs-stamped>.rootfs.gz
    reboot
    ```
 
@@ -583,7 +583,7 @@ images. A full image build is a separate, potentially lengthy operation.
 
 The installed host `bitbake-mcp` server uses
 `~/.config/bitbake-mcp.toml`, with `init_script` set to
-`/home/kiewn/Projects/yocto/scripts/bitbake-mcp-init.sh` and `build_dir` set to
-`/home/kiewn/Projects/yocto`. The init script bridges BitBake and
-devtool into the `solovox-yocto-host:scarthgap` container; a detached watchdog
-removes the per-call container if the MCP client cancels a command.
+`<repo-root>/scripts/bitbake-mcp-init.sh` and `build_dir` set to
+`<repo-root>` (the absolute path of your checkout). The init script bridges
+BitBake and devtool into the `albox-yocto-host:scarthgap` container; a detached
+watchdog removes the per-call container if the MCP client cancels a command.

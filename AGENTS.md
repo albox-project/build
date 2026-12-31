@@ -24,7 +24,7 @@ and image overview is in [`README.md`](README.md).
   particular to that board.
 - `scripts/` contains `setup-layers.sh`, `yocto-docker.sh`, and
   `bitbake-mcp-init.sh`. `docker/Dockerfile` defines the Debian Bookworm host
-  image `solovox-yocto-host:scarthgap`.
+  image `albox-yocto-host:scarthgap`.
 - `poky/`, `meta-openembedded/`, `meta-raspberrypi/`, `meta-lts-mixins/`,
   `meta-clang/`, `meta-flutter/`, and `meta-openrc/` are git submodules: `.gitmodules` holds
   their URLs and the gitlinks hold the exact commits used by the build.
@@ -32,8 +32,8 @@ and image overview is in [`README.md`](README.md).
   The repository root is also the BitBake build directory: `conf/`,
   `downloads/`, `sstate-cache/`, `tmp/`, `cache/`, and `workspace/` live here
   and are ignored by git.
-- `/home/kiewn/Projects/alpine-build` is a separate repository; do not modify it
-  from this workspace.
+- Any sibling `alpine-build` repository is a separate workspace; do not modify
+  it from this repository.
 
 ## Distro and build defaults
 
@@ -60,9 +60,9 @@ The default template sets the weak defaults `MACHINE ??= "solovox-z8pro"` and
 Prefer the configured `bitbake-mcp` tools for recipe builds and devtool work.
 The host configuration at `~/.config/bitbake-mcp.toml` points to this
 repository's `scripts/bitbake-mcp-init.sh` and the repository root. Pass
-`build_dir="/home/kiewn/Projects/yocto"` explicitly to MCP tools, since an
+`build_dir="<repo-root>"` (the absolute path of this checkout) explicitly to MCP tools, since an
 already-running MCP server may have cached the old path. That script runs each
-command in `solovox-yocto-host:scarthgap`; its detached watchdog removes a
+command in `albox-yocto-host:scarthgap`; its detached watchdog removes a
 per-call container if the MCP client cancels the command. Use `job_wait` for a
 detached job (typically commands taking over 50 seconds); do not retry a
 `BUSY` response. Judge completion by `ok` and `exit_code`, and use the returned
@@ -75,7 +75,7 @@ For BitBake commands not exposed through MCP, start the manual container:
 ./scripts/setup-layers.sh
 ./scripts/yocto-docker.sh bash
 set +u
-TEMPLATECONF=/home/kiewn/Projects/yocto/meta-albox/conf/templates/default \
+TEMPLATECONF="$PWD/meta-albox/conf/templates/default" \
   source poky/oe-init-build-env .
 set -u
 ```
@@ -373,7 +373,7 @@ Rows: T-numbers in the board.
   reviewer and the human.
 - **Flash straight from `tmp/deploy/images/solovox-z8pro/`.** The `.wic` and
   `.wic.bmap` symlinks point at the latest build. Do not stage copies of the
-  image anywhere. Never write to `nvme0n1`.
+  image anywhere. Never write to the host system disk (for example `nvme0n1`).
 - **A board proof is the manager's job.** Reviewer sandboxes cannot run the
   board ssh expect script. The coder must not claim "ran-goal" without staging
   and the checks it lists. The manager posts the on-board result as a row
@@ -392,7 +392,7 @@ Rows: T-numbers in the board.
 - **Guard every bmap flash with the actual block device.** Check `lsblk` with the
   card inserted to identify its device, then run
   `test -b /dev/<disk> && sudo bmaptool copy --bmap <image>.wic.bmap <image>.wic /dev/<disk>`;
-  never write to `nvme0n1`. A typo or non-block target can make `bmaptool`
+  never write to the host system disk (for example `nvme0n1`). A typo or non-block target can make `bmaptool`
   silently create a regular file in `/dev`, finish in a fraction of a second,
   and leave the board on its old image. After flashing, verify `/etc/albox-platform/build`
   on the board. If `ls -l /dev/sd*` shows a disk-named entry beginning with `-`,
@@ -410,7 +410,7 @@ Rows: T-numbers in the board.
   containers are privileged and can touch host `/dev`; use the safe replacement
   tracked by T646.
 - **Keep the shared checkout single-writer.** Only one coder or reviewer may
-  work in `/home/kiewn/Projects/yocto` at a time. The manager keeps the checkout
+  work in the shared repository checkout at a time. The manager keeps the checkout
   on `main` whenever no row holds a task branch.
 
 ### Process (agentboard)
@@ -428,7 +428,7 @@ Rows: T-numbers in the board.
   holds. Arm `wait` only for the states that mean something new.
 - Pushes need per-case permission. Seats may fetch over ssh with the human's
   key but never push.
-- Put all scratch work under `/scratch/<task-or-seat>/` (spare ext4 disk):
+- Put all scratch work under `/scratch/<task-or-seat>/` (if configured on the host):
   worktrees, cloned or extracted trees, cargo target dirs (`CARGO_TARGET_DIR`),
   image or tarball scratch, logs and notes. This includes the board's scratch
   files: use `/scratch/agentboard/scratch/` where a seat skill says

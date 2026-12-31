@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-IMAGE=solovox-yocto-host:scarthgap
+IMAGE=albox-yocto-host:scarthgap
 
 command -v docker >/dev/null 2>&1 || { echo "docker is required for the documented host container" >&2; exit 127; }
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
