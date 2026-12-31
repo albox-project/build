@@ -6,5 +6,8 @@ CONF_VERSION = "2"
 
 # Switch boards per command, for example: MACHINE=raspberrypi5 bitbake albox-image-essential
 
+# albox-image-graphics ships ffmpeg, which is license gated.
+LICENSE_FLAGS_ACCEPTED:append = " commercial_ffmpeg"
+
 # Raspberry Pi firmware is license gated; accept explicitly if needed.
 # LICENSE_FLAGS_ACCEPTED:append = " synaptics-killswitch"

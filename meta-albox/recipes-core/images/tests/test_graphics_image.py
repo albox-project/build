@@ -1117,3 +1117,27 @@ def test_hostname_and_shell_prompt(tmp_path):
     probe_empty.write_text(f"PS1=''\n. {tmp_path}/snip.sh\nprintf '<%s>\\n' \"$PS1\"\n")
     ash_empty = subprocess.run(["/usr/bin/busybox", "ash", str(probe_empty)], capture_output=True, text=True, check=True)
     assert ash_empty.stdout == "<>\n"
+
+
+def test_graphics_image_enables_ffmpeg_v4l2_request():
+    append = 'IMAGE_INSTALL:append = " ffmpeg"'
+    assert append in IMAGE.read_text().splitlines()
+    for other in (ESSENTIAL, SIMPLE, SIMPLE_COMMON):
+        assert "ffmpeg" not in other.read_text()
+    sample = (ROOT / "meta-albox/conf/templates/default/local.conf.sample").read_text()
+    assert 'LICENSE_FLAGS_ACCEPTED:append = " commercial_ffmpeg"' in sample.splitlines()
+
+    directory = ROOT / "meta-albox/recipes-multimedia/ffmpeg"
+    recipe = (directory / "ffmpeg_6.1.4.bbappend").read_text()
+    assert 'FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"' in recipe
+    for name in ("libdrm", "libudev", "v4l2-request"):
+        assert f"PACKAGECONFIG[{name}] = " in recipe
+    assert 'PACKAGECONFIG:append = " libdrm libudev v4l2-request"' in recipe
+    assert "gpl" not in recipe
+    assert not re.search(r"MACHINE|solovox|raspberrypi|z8", recipe)
+    patches = sorted(path.name for path in (directory / "ffmpeg").glob("*.patch"))
+    assert len(patches) == 11
+    assert re.findall(r"file://(\S+\.patch)", recipe) == patches
+    for name in patches:
+        assert "\nUpstream-Status: " in (directory / "ffmpeg" / name).read_text()
+    assert "if (device == NULL)" in (directory / "ffmpeg" / patches[8]).read_text()

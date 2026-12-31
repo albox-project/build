@@ -485,6 +485,10 @@ included by default, so onboard Wi-Fi and Bluetooth firmware is absent. If you
 accept the firmware license, enable it with
 `LICENSE_FLAGS_ACCEPTED:append = " synaptics-killswitch"` in local.conf.
 
+`albox-image-graphics` includes ffmpeg, so `local.conf.sample` sets
+`LICENSE_FLAGS_ACCEPTED:append = " commercial_ffmpeg"`. A build directory created
+before this needs that line added to its `conf/local.conf`.
+
 ### Add a board
 
 1. **Pick the layer.** An H618 board goes in `meta-solovox`. For another SoC, add
