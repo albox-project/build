@@ -45,6 +45,36 @@ def test_nothing_needs_the_mdev_service():
             assert not re.search(r"\bmdev\b", script.read_text()), script
 
 
+def test_cedrus_decoder_rules():
+    lines = [
+        line.strip()
+        for line in (FILES / "90-albox.rules").read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    base = 'SUBSYSTEM=="video4linux|media|cec|dvb", GROUP="root", MODE="0660"'
+    v4l = 'SUBSYSTEM=="video4linux", DRIVERS=="cedrus", MODE="0666"'
+    media = 'SUBSYSTEM=="media", DRIVERS=="cedrus", MODE="0666"'
+    assert base in lines
+    assert v4l in lines
+    assert media in lines
+    i_base = lines.index(base)
+    i_v4l = lines.index(v4l)
+    i_media = lines.index(media)
+    assert i_v4l > i_base
+    assert i_media > i_base
+    for later in lines[max(i_v4l, i_media) + 1 :]:
+        assert not re.search(r"video4linux|media|cedrus", later), later
+    open_modes = {line for line in lines if 'MODE="0666"' in line}
+    assert open_modes == {
+        'SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="video", MODE="0666"',
+        v4l,
+        media,
+    }
+    assert 'SUBSYSTEM=="input", GROUP="root", MODE="0660"' in lines
+    assert 'KERNEL=="kvm", GROUP="root", MODE="0660"' in lines
+    assert 'SUBSYSTEM=="drm", KERNEL!="renderD*", GROUP="video", MODE="0660"' in lines
+
+
 def resolve(path):
     """Follow links inside ROOTFS."""
     for _ in range(10):

@@ -7,6 +7,11 @@ SUBSYSTEM=="input", GROUP="root", MODE="0660"
 # eudev gives these to group video, which albox-compositor is in. Nothing here needs it.
 SUBSYSTEM=="video4linux|media|cec|dvb", GROUP="root", MODE="0660"
 
+# Hardware video decoder (Allwinner Cedrus) is open to every local user on
+# purpose: albox-spawn drops all groups and apps open it directly.
+SUBSYSTEM=="video4linux", DRIVERS=="cedrus", MODE="0666"
+SUBSYSTEM=="media", DRIVERS=="cedrus", MODE="0666"
+
 # eudev opens this one to every user.
 KERNEL=="kvm", GROUP="root", MODE="0660"
 
