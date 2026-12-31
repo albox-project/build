@@ -9,6 +9,8 @@ ALBOX_ROOTFS_FSTYPE = "${ALBOX_GRAPHICS_ROOTFS_FSTYPE}"
 IMAGE_INSTALL:append = " seatd wayland wayland-utils libinput libdrm libgbm mesa-megadriver libegl-mesa libgles2-mesa libxkbcommon xkeyboard-config ir-keytable ttf-dejavu-sans albox-dispatcher albox-compositor albox-launcher albox-launcher-smoke-tools albox-session-init albox-registry albox-install albox-syslog albox-clock"
 # Libraries that many vendor apps need.
 IMAGE_INSTALL:append = " jpeg"
+# H.264 and friends with V4L2-Request hardware decode.
+IMAGE_INSTALL:append = " ffmpeg"
 # Bluetooth remotes and keyboards.
 IMAGE_INSTALL:append = "${@' bluez5' if d.getVar('ALBOX_BLUETOOTH_SUPPORTED') == '1' else ''}"
 inherit albox-spawn-table
