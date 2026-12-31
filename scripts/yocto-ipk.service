@@ -3,7 +3,7 @@ Description=Serve Yocto IPK package feeds over HTTP
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 -m http.server 8081 --bind 0.0.0.0 --directory %h/Projects/yocto/tmp/deploy/ipk
+ExecStart=/usr/bin/python3 -m http.server 8081 --bind 0.0.0.0 --directory %Y/../tmp/deploy/ipk
 Restart=on-failure
 
 [Install]

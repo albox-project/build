@@ -10,7 +10,7 @@ case "$_bitbake_mcp_build_dir/" in
 esac
 
 _bitbake_mcp_hash=$(printf '%s' "$_bitbake_mcp_build_dir" | sha1sum | cut -c1-12)
-_bitbake_mcp_image=solovox-yocto-host:scarthgap
+_bitbake_mcp_image=albox-yocto-host:scarthgap
 
 _bitbake_mcp_pid_alive() {
   kill -0 "$1" 2>/dev/null || return 1
